@@ -1,0 +1,17 @@
+{
+  "name": "NBA Player Strength Calculator (PSI v1.4)",
+  "short_name": "NBA PSI Lab",
+  "description": "All-Time (1947–2027) NBA Player Strength Rankings, Weight Lab & 8-Man Year-by-Year Simulation Lab.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F4F6FA",
+  "theme_color": "#1D428A",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

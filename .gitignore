@@ -1,0 +1,17 @@
+# Python environment & caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.tmp
+
+# Heavy local-only binaries / duplicate archives (keeps GitHub repo lean ~30 MB)
+data/raw/wheels/
+data/raw/sumitro.zip
+data/raw/billmill/*.parquet.tmp
+
+# Local planning notes & OS metadata
+Suggest
+data/processed/suggest_txt/
+.DS_Store
+Thumbs.db

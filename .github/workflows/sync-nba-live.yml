@@ -1,0 +1,53 @@
+name: Auto-Sync Live NBA Rankings
+
+on:
+  schedule:
+    # Check official NBA stats feed every 2 hours (UTC)
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Force full PSI database rebuild even if no new games'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  sync-nba-live:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install lightweight DuckDB dependency
+        run: pip install -r requirements.txt
+
+      - name: Sync official 2026-27 NBA feed & rebuild PSI database
+        run: |
+          if [ "${{ inputs.force_rebuild }}" = "true" ]; then
+            python scripts/live_nba_sync.py --force
+          else
+            python scripts/live_nba_sync.py
+          fi
+
+      - name: Commit & push updated live rankings (triggers Tencent EdgeOne Pages auto-redeploy)
+        run: |
+          git config user.name "nba-psi-sync-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add app/data/psi_database.json app/data/live_status.json app/data/rank_history.json data/processed/ data/raw/billmill/
+          if git diff --cached --quiet; then
+            echo "No newly finalized NBA games since last sync."
+          else
+            STAMP=$(date -u +"%Y-%m-%d %H:%M UTC")
+            git commit -m "chore(live-sync): auto-update NBA rankings ($STAMP)"
+            git push
+          fi
