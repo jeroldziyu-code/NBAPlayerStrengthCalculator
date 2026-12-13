@@ -569,6 +569,7 @@ html, body {
   font-weight: 800;
   font-family: var(--font-mono);
 }
+.filter-badge[hidden] { display: none; }
 
 .filter-popover {
   position: absolute;
