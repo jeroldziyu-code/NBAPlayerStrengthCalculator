@@ -1,10 +1,11 @@
 # NBA Player Strength Calculator (`PSI v1.4`) & Simulation Lab
 
+**English** · [简体中文](./README.zh-CN.md)
+
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-nba--psi--calculator.netlify.app-1D428A?style=flat-square)](https://nba-psi-calculator.netlify.app/)
-![Scope](https://img.shields.io/badge/Scope-1947--2027%20(5%2C481%20Players)-0F766E?style=flat-square)
-![Model](https://img.shields.io/badge/Engine-PSI%20v1.4%20(60%2F40%20Orthogonal)-C8102E?style=flat-square)
-![Stack](https://img.shields.io/badge/Frontend-Zero--Dependency%20ES%20Modules-0C1220?style=flat-square)
-![Languages](https://img.shields.io/badge/UI-English%20%2F%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155?style=flat-square)
+[![Formula Spec](https://img.shields.io/badge/Engine-PSI%20v1.4%20(60%2F40)-C8102E?style=flat-square)](./FORMULA_SPEC.md)
+[![Live Sync](https://img.shields.io/badge/Live%20Sync-GitHub%20Actions%202h-0F766E?style=flat-square)](https://github.com/jeroldziyu-code/NBAPlayerStrengthCalculator/actions)
+[![中文文档](https://img.shields.io/badge/Docs-English%20%2F%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155?style=flat-square)](./README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](./LICENSE)
 
 **Live App:** [https://nba-psi-calculator.netlify.app/](https://nba-psi-calculator.netlify.app/)
