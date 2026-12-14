@@ -39,6 +39,7 @@ import {
   renderMoversDrawerHTML,
 } from './views_extra.js';
 import { renderSimulationLabView } from './views_sim.js';
+import { pauseRulesVideo, renderRulesView } from './views_rules.js';
 import {
   renderCareerTrajectorySVG,
   renderDualTrajectorySVG,
@@ -2665,7 +2666,16 @@ function renderSim5v5Panel() {
   });
 }
 
+function renderRulesPanel() {
+  renderRulesView(document.getElementById('rules-body'), {
+    onNavigate: (viewId) => switchView(viewId),
+  });
+}
+
 function switchView(viewId) {
+  if (STATE.activeView === 'rules' && viewId !== 'rules') {
+    pauseRulesVideo();
+  }
   STATE.activeView = viewId;
   document.querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t.dataset.view === viewId));
   document.querySelectorAll('.view-panel').forEach((p) => p.classList.toggle('active', p.id === `view-${viewId}`));
@@ -2675,6 +2685,7 @@ function switchView(viewId) {
   if (viewId === 'sim5v5') renderSim5v5Panel();
   if (viewId === 'weightlab') { renderSavedProfilesBar(); syncLabTabUI(); renderLabPreview(); }
   if (viewId === 'whatif') renderWhatIfResult();
+  if (viewId === 'rules') renderRulesPanel();
 }
 
 function setScope(scope) {
@@ -2855,6 +2866,7 @@ async function init() {
         if (STATE.activeView === 'sim5v5') renderSim5v5Panel();
         if (STATE.activeView === 'weightlab') { syncLabTabUI(); renderLabPreview(); renderMonteCarloPanel(); }
         if (STATE.activeView === 'whatif') renderWhatIfResult();
+        if (STATE.activeView === 'rules') renderRulesPanel();
         if (STATE.dossierId) renderDossier(STATE.dossierId);
       })
     );

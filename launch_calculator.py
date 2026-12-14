@@ -111,6 +111,39 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
         if path_only == "/api/status":
             self._send_json(200, get_full_status())
             return
+        # Support HTTP Range (206 Partial Content) so <video> seeking & chapter jumps work smoothly locally
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            fs_path = Path(self.translate_path(self.path))
+            if fs_path.is_file():
+                file_size = fs_path.stat().st_size
+                try:
+                    spec = range_hdr.replace("bytes=", "", 1).split(",")[0].strip()
+                    s_str, e_str = spec.split("-", 1)
+                    start = int(s_str) if s_str else 0
+                    end = int(e_str) if e_str else file_size - 1
+                    end = min(end, file_size - 1)
+                    if start <= end < file_size:
+                        length = end - start + 1
+                        ctype = self.guess_type(str(fs_path))
+                        self.send_response(206)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                        self.send_header("Content-Length", str(length))
+                        self.end_headers()
+                        with fs_path.open("rb") as fh:
+                            fh.seek(start)
+                            rem = length
+                            while rem > 0:
+                                chunk = fh.read(min(65536, rem))
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                rem -= len(chunk)
+                        return
+                except Exception:
+                    pass
         super().do_GET()
 
     def do_POST(self):
