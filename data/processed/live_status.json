@@ -1,24 +1,54 @@
 {
-  "data_version": 10,
+  "data_version": 11,
   "live_season": 2027,
   "live_season_label": "2026-27",
   "source_mode": "Official stats.nba.com Automated Feed (via NBA Data Mirror)",
-  "source_updated_utc": "2026-12-13T06:36:58Z",
-  "last_sync_utc": "2026-12-13T06:41:51Z",
-  "last_checked_utc": "2026-12-13T12:10:36Z",
-  "latest_game_date": "2026-12-12",
-  "completed_games": 364,
-  "in_progress_games": 0,
+  "source_updated_utc": "2026-12-14T04:37:00Z",
+  "last_sync_utc": "2026-12-14T04:56:42Z",
+  "last_checked_utc": "2026-12-14T04:56:42Z",
+  "latest_game_date": "2026-12-13",
+  "completed_games": 369,
+  "in_progress_games": 1,
   "max_player_gp": 26,
   "season_progress": 0.3171,
-  "live_rs_players": 493,
+  "live_rs_players": 495,
   "live_po_players": 0,
   "has_live_playoffs": false,
   "direct_nba_cdn": {
     "reachable": false,
-    "reason": "<urlopen error timed out>"
+    "reason": "HTTP Error 403: Forbidden"
   },
   "recent_finals": [
+    {
+      "date": "2026-12-13",
+      "matchup": "LAC @ SAS",
+      "status": "Final/OT",
+      "label": ""
+    },
+    {
+      "date": "2026-12-13",
+      "matchup": "HOU @ CHI",
+      "status": "Final",
+      "label": ""
+    },
+    {
+      "date": "2026-12-13",
+      "matchup": "DET @ IND",
+      "status": "Final",
+      "label": ""
+    },
+    {
+      "date": "2026-12-13",
+      "matchup": "TOR @ OKC",
+      "status": "Final",
+      "label": ""
+    },
+    {
+      "date": "2026-12-13",
+      "matchup": "BOS @ BKN",
+      "status": "Final",
+      "label": ""
+    },
     {
       "date": "2026-12-12",
       "matchup": "ATL @ POR",
@@ -60,79 +90,21 @@
       "matchup": "CHA @ WAS",
       "status": "Final",
       "label": ""
-    },
-    {
-      "date": "2026-12-12",
-      "matchup": "MIL @ MEM",
-      "status": "Final",
-      "label": ""
-    },
-    {
-      "date": "2026-12-11",
-      "matchup": "SAS @ BOS",
-      "status": "Final",
-      "label": "Emirates NBA Cup"
-    },
-    {
-      "date": "2026-12-10",
-      "matchup": "HOU @ LAC",
-      "status": "Final",
-      "label": ""
-    },
-    {
-      "date": "2026-12-10",
-      "matchup": "UTA @ LAL",
-      "status": "Final",
-      "label": ""
-    },
-    {
-      "date": "2026-12-10",
-      "matchup": "MIN @ SAC",
-      "status": "Final",
-      "label": ""
     }
   ],
   "upcoming_games": [
     {
       "date": "2026-12-13",
-      "matchup": "BOS @ BKN",
-      "live": false,
-      "status": "3:00 pm ET",
+      "matchup": "NOP @ SAC",
+      "live": true,
+      "status": "4th Qtr",
       "label": ""
     },
     {
-      "date": "2026-12-13",
-      "matchup": "TOR @ OKC",
-      "live": false,
-      "status": "3:30 pm ET",
-      "label": ""
-    },
-    {
-      "date": "2026-12-13",
-      "matchup": "DET @ IND",
-      "live": false,
-      "status": "5:00 pm ET",
-      "label": ""
-    },
-    {
-      "date": "2026-12-13",
-      "matchup": "HOU @ CHI",
-      "live": false,
-      "status": "6:00 pm ET",
-      "label": ""
-    },
-    {
-      "date": "2026-12-13",
-      "matchup": "LAC @ SAS",
+      "date": "2026-12-14",
+      "matchup": "TOR @ CHA",
       "live": false,
       "status": "7:00 pm ET",
-      "label": ""
-    },
-    {
-      "date": "2026-12-13",
-      "matchup": "NOP @ SAC",
-      "live": false,
-      "status": "9:00 pm ET",
       "label": ""
     },
     {
@@ -145,13 +117,6 @@
     {
       "date": "2026-12-14",
       "matchup": "PHI @ ORL",
-      "live": false,
-      "status": "7:00 pm ET",
-      "label": ""
-    },
-    {
-      "date": "2026-12-14",
-      "matchup": "TOR @ CHA",
       "live": false,
       "status": "7:00 pm ET",
       "label": ""
@@ -176,8 +141,43 @@
       "live": false,
       "status": "8:00 pm ET",
       "label": ""
+    },
+    {
+      "date": "2026-12-14",
+      "matchup": "GSW @ MEM",
+      "live": false,
+      "status": "8:00 pm ET",
+      "label": ""
+    },
+    {
+      "date": "2026-12-14",
+      "matchup": "NYK @ HOU",
+      "live": false,
+      "status": "8:30 pm ET",
+      "label": ""
+    },
+    {
+      "date": "2026-12-14",
+      "matchup": "ATL @ PHX",
+      "live": false,
+      "status": "9:00 pm ET",
+      "label": ""
+    },
+    {
+      "date": "2026-12-14",
+      "matchup": "MIN @ UTA",
+      "live": false,
+      "status": "9:00 pm ET",
+      "label": ""
+    },
+    {
+      "date": "2026-12-14",
+      "matchup": "NOP @ LAL",
+      "live": false,
+      "status": "10:00 pm ET",
+      "label": ""
     }
   ],
-  "changed": false,
-  "elapsed_sec": 27.24
+  "changed": true,
+  "elapsed_sec": 7.66
 }
