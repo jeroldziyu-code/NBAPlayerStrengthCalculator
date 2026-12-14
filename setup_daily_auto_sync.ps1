@@ -1,17 +1,16 @@
 <#
 .SYNOPSIS
-    Optional: Registers a Windows Scheduled Task that runs live_nba_sync.py automatically
-    every day after NBA games conclude (15:00 Beijing / 02:00 ET and 18:00 Beijing / 05:00 ET),
-    even when the web calculator app is not open.
+    Optional: Registers a Windows Scheduled Task that runs scripts/live_nba_sync.py automatically
+    every day after NBA games conclude (15:00 & 18:00 local time), even when the app is closed.
 .USAGE
-    Right-click -> Run with PowerShell, or run in PowerShell:
-    powershell -ExecutionPolicy Bypass -File "D:\Work\GWork\S011_NBAPlayerStrengthCalculator\setup_daily_auto_sync.ps1"
+    powershell -ExecutionPolicy Bypass -File .\setup_daily_auto_sync.ps1
 #>
 
+$WorkDir = $PSScriptRoot
+$VenvPy = Join-Path $WorkDir ".venv\Scripts\python.exe"
+$PythonExe = if (Test-Path $VenvPy) { $VenvPy } else { (Get-Command python).Source }
+$ScriptPath = Join-Path $WorkDir "scripts\live_nba_sync.py"
 $TaskName = "NBA_PSI_Live_AutoSync"
-$PythonExe = "D:\Work\GWork\S011_NBAPlayerStrengthCalculator\.venv\Scripts\python.exe"
-$ScriptPath = "D:\Work\GWork\S011_NBAPlayerStrengthCalculator\scripts\live_nba_sync.py"
-$WorkDir = "D:\Work\GWork\S011_NBAPlayerStrengthCalculator"
 
 $Action = New-ScheduledTaskAction -Execute $PythonExe -Argument "`"$ScriptPath`"" -WorkingDirectory $WorkDir
 $Trigger1 = New-ScheduledTaskTrigger -Daily -At "15:00"

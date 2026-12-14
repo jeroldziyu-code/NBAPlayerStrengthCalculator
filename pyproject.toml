@@ -1,12 +1,8 @@
 [project]
 name = "nba-player-strength-calculator"
-version = "0.1.0"
-description = "Post-Merger NBA Player Strength Index (PSI v1.1) data pipeline and calculator"
+version = "1.4.0"
+description = "All-Time (1947–2027) NBA/ABA Player Strength Index (PSI v1.4) calculator, Weight Lab, and 8-Man Simulation Lab"
 requires-python = ">=3.11"
 dependencies = [
-    "pandas>=2.2",
-    "numpy>=1.26",
-    "duckdb>=1.1",
-    "requests>=2.32",
-    "beautifulsoup4>=4.12",
+    "duckdb>=1.1.0",
 ]

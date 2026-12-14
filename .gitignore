@@ -11,19 +11,9 @@ data/raw/wheels/
 data/raw/sumitro.zip
 data/raw/billmill/*.parquet.tmp
 
-# Local planning notes & OS metadata
+# Local planning notes, video production pipeline & OS metadata
 Suggest
 data/processed/suggest_txt/
-promo/build/
-promo/build_v2/
-promo/build_v3/
-promo/build_v4/
-promo/build_v5/
-promo/build_v5_bi/
-promo/v5_assets/
-promo/ref_analysis/
-promo/*.mp4
-promo/*.wav
-promo/*.mp3
+promo/
 .DS_Store
 Thumbs.db

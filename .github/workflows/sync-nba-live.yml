@@ -39,7 +39,7 @@ jobs:
             python scripts/live_nba_sync.py
           fi
 
-      - name: Commit & push updated live rankings (triggers Tencent EdgeOne Pages auto-redeploy)
+      - name: Commit & push updated live rankings (triggers Netlify auto-redeploy)
         run: |
           git config user.name "nba-psi-sync-bot"
           git config user.email "actions@users.noreply.github.com"

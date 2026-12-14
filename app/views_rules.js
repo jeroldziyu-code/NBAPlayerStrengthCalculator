@@ -142,8 +142,8 @@ const CORE_PILLARS = [
     enTitle: 'Context-Weighted Rings & Dynasty Bonus',
     zhTitle: '总冠军含金量解构与王朝连冠加成',
     formula: 'rw_i = clamp((0.08 + 0.92(s_i/0.28)^1.15)·M_sup, 0.08, 1.35) · M_dyn',
-    enDesc: 'Decomposes every title roster using uncapped playoff carry share and top-three teammate support—distinguishing 2011 Dirk’s Solo Carry (1.35×) from Big Threes (0.88×) and 2004 Detroit’s Ensemble (0.78×)—plus a capped +15% repeat / +25% 3-peat dynasty multiplier.',
-    zhDesc: '结合季后赛贡献占比与前三队友支援系数，自动归类单核（11 诺维茨基 1.35×）、双星、三巨头（0.88×）与全民皆兵（04 活塞 0.78×），并叠加封顶 +15%/+25% 王朝连冠加成。',
+    enDesc: 'Decomposes every title roster using uncapped playoff carry share and top-three teammate support—distinguishing 2011 Dirk’s Solo Carry (1.35×) from Big Threes (0.88×) and 2004 Detroit’s Ensemble (0.78×)—plus a capped +15% repeat / +30% 3-peat dynasty multiplier.',
+    zhDesc: '结合季后赛贡献占比与前三队友支援系数，自动归类单核（11 诺维茨基 1.35×）、双星、三巨头（0.88×）与全民皆兵（04 活塞 0.78×），并叠加封顶 +15%/+30% 王朝连冠加成。',
   },
   {
     num: '06',

@@ -692,9 +692,18 @@ export function playerShortName(playerOrName) {
   return parts[parts.length - 1];
 }
 
+function foldSearchText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`.]/g, '')
+    .toLowerCase();
+}
+
 export function matchesPlayerQuery(p, qLower) {
   if (!qLower) return true;
-  if (p.n.toLowerCase().includes(qLower)) return true;
+  const qFold = foldSearchText(qLower);
+  if (p.n.toLowerCase().includes(qLower) || foldSearchText(p.n).includes(qFold)) return true;
   const zh = PLAYER_NAME_ZH[p.n];
   if (zh && zh.toLowerCase().includes(qLower)) return true;
   if (p.s && p.s.some((s) => String(s[2]).toLowerCase().includes(qLower))) return true;

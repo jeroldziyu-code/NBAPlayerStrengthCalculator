@@ -1,6 +1,6 @@
 # All-Time & Post-Merger NBA Player Strength Index (`PSI`) — Formula Specification v1.4
 
-> **Dual Scope & Live Sync:** Covers **All-Time NBA/ABA/BAA (`1947–2027`, 5,423 players)** and **Post-Merger NBA (`1976–2027`, 3,990 players)** with automatic post-game live updates (`PROVISIONAL`), **Orthogonal 5-Dimension Skill Architecture** (zero defense double-counting), **7-Year Exponential Prime Kernel**, **Smooth Bayesian Consistency**, **Context-Weighted Championships (`Solo Carry` / `Star Duo` / `Big Three` / `Ensemble`)**, **Per-Season Objective Honors Pool Normalization**, **Top-5 Robust Anchor Scaling**, and **Monte Carlo Weight-Sensitivity Rank Intervals**.
+> **Dual Scope & Live Sync:** Covers **All-Time NBA/ABA/BAA (`1947–2027`, 5,481 players)** and **Post-Merger NBA (`1976–2027`, 4,048 players)** with automatic post-game live updates (`PROVISIONAL`), **Orthogonal 5-Dimension Skill Architecture** (zero defense double-counting), **7-Year Exponential Prime Kernel**, **Smooth Bayesian Consistency**, **Context-Weighted Championships (`Solo Carry` / `Star Duo` / `Big Three` / `Ensemble`)**, **Per-Season Objective Honors Pool Normalization**, **Top-5 Robust Anchor Scaling**, and **Monte Carlo Weight-Sensitivity Rank Intervals**.
 
 ---
 
@@ -87,8 +87,8 @@ For a player with $N$ seasons, participation weights $w_i = \text{clamp}((\text{
 
 ---
 
-## 4. Interactive Verification & Diagnostics (`http://127.0.0.1:8791/`)
+## 4. Interactive Verification & Diagnostics (`https://nba-psi-calculator.netlify.app/` · Local `http://127.0.0.1:8791/`)
 1. **Pillar Quick-Rank Tabs:** One-click switch between `Overall PSI`, `On-Court Ability`, `7-Yr Prime Kernel`, `Career Longevity`, `Bayesian Consistency`, `Earned Honors`, and `Playoff Risers`.
 2. **Monte Carlo Weight-Sensitivity Audit (300 Runs ±20%):** Perturbs Pillar, Playoff, Prime, 5-Dimension, and Era weights across 300 deterministic simulations to report `#1 GOAT` probability and **90% Rank Confidence Intervals** (`#p5–#p95`) in both Weight Lab and the Leaderboard.
 3. **Provisional Live Tagging (`PROVISIONAL`) & Pre-1977 `Est. PO` Transparency:** Clearly flags in-progress `2026–27` live stats and pre-1977 RS-estimated playoffs across the Leaderboard, Dossier, and SVG trajectories.
-4. **Full Feature Suite:** Live NBA Post-Game Auto-Sync, Overnight Movers & Shakers, Historical Time-Slider (`1955–2027`), Automated Additive H2H Verdict, Franchise Mt. Rushmore (`30` teams) + Draft Classes + All-Decade Teams, 5v5 Salary-Cap Lineup & Series Simulator, and Saved Custom Formula Profiles + Shareable URL Hash.
+4. **Full Feature Suite:** Live NBA Post-Game Auto-Sync, Overnight Movers & Shakers, Historical Time-Slider (`1955–2027`), Automated Additive H2H Verdict, Franchise Mt. Rushmore (`30` teams) + Draft Classes + All-Decade Teams, 3-Mode Experimental 8-Man Simulation Lab (5 Starters + 3 Subs, 82-Game Seasons & 16-Team Playoff Brackets), What-If Career Sandbox, Why This Ranking Explainer, and Saved Custom Formula Profiles + Shareable URL Hash.
