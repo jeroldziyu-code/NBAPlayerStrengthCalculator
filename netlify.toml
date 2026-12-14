@@ -17,7 +17,6 @@
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=604800"
-    Accept-Ranges = "bytes"
 
 [[headers]]
   for = "/*"

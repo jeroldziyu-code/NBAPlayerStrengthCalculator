@@ -368,8 +368,9 @@ export function renderRulesView(container, { onNavigate }) {
               x5-playsinline="true"
               preload="metadata"
               poster="assets/psi_v14_explainer_poster.jpg"
-              src="assets/psi_v14_explainer_bilingual.mp4"
             >
+              <source src="assets/psi_v14_explainer_bilingual.mp4" type="video/mp4" />
+              <source src="https://cdn.jsdelivr.net/gh/jeroldziyu-code/NBAPlayerStrengthCalculator@main/app/assets/psi_v14_explainer_bilingual.mp4" type="video/mp4" />
               Your browser does not support HTML5 MP4 video playback.
             </video>
           </div>
