@@ -14,8 +14,8 @@ export const RULES_CHAPTERS = [
     ver: 'v0.0',
     enTitle: 'The GOAT Debate Paradox',
     zhTitle: '历史最佳之争的尺子悖论',
-    enSub: '5,481 careers across 80 seasons—why every fan debate collapses into noise without open math.',
-    zhSub: '5,481 段跨越 80 载的生涯：为什么没有公开公式的排名之争最终都会沦为各执一词。',
+    enSub: '5,479 careers across 80 seasons—why every fan debate collapses into noise without open math.',
+    zhSub: '5,479 段跨越 80 载的生涯：为什么没有公开公式的排名之争最终都会沦为各执一词。',
   },
   {
     id: 'ch1',

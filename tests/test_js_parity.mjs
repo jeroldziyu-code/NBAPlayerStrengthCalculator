@@ -1,0 +1,212 @@
+/**
+ * Node.js 20+ Native Test Suite (`node --test tests/test_js_parity.mjs`)
+ * Verifies Python <-> JS exact parity, What-If zero-edit parity, pre-1977 Playoff Elevation,
+ * All-Decade positional lineups, exact 82-game scheduling, 2017 GSW KD starter, franchise lineage,
+ * preset ID integrity, weight sanitization, and SVG XSS escaping.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  cloneWeights,
+  computeDecadeTeams,
+  computeFranchiseRankings,
+  computePlayoffElevation,
+  decodeWeightsFromHash,
+  encodeWeightsToHash,
+  evaluateCustomPlayer,
+  recalculatePool,
+  sanitizeWeights,
+} from '../app/engine.js';
+import {
+  DYNASTY_SPECS_16,
+  SIM_PRESETS,
+  buildCrossEraLeague,
+  buildHistoricalYearLeague,
+  classifySimulatedRing,
+  simulateRegularSeason,
+} from '../app/sim5v5.js';
+import { renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '../app/charts.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dbPath = path.resolve(__dirname, '..', 'app', 'data', 'psi_database.json');
+const db = JSON.parse(fs.readFileSync(dbPath, 'utf-8'));
+const byId = new Map(db.players.map((p) => [p.id, p]));
+const optsBase = {
+  honorKeys: db.meta.honor_keys,
+  honorAvail: db.meta.honor_avail,
+  completedSeason: db.meta.completed_season || 2026,
+};
+
+test('Python <-> JS exact zero-mismatch rank parity (All-Time, Post-Merger, Completed-Only)', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+
+  const resAll = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+  let mismatchAll = 0;
+  for (const p of resAll.ranked) {
+    if (p._rank !== p.r) mismatchAll++;
+  }
+  assert.equal(mismatchAll, 0, `Expected 0 All-Time rank mismatches, got ${mismatchAll}`);
+
+  const resPm = recalculatePool(db.players, w, 'postmerger', true, hasLivePo, optsBase);
+  let mismatchPm = 0;
+  for (const p of resPm.ranked) {
+    if (p._rank !== p.rpm) mismatchPm++;
+  }
+  assert.equal(mismatchPm, 0, `Expected 0 Post-Merger rank mismatches, got ${mismatchPm}`);
+
+  const resComp = recalculatePool(db.players, w, 'alltime', false, hasLivePo, optsBase);
+  let mismatchComp = 0;
+  for (const p of resComp.ranked) {
+    if (p._rank !== p.rc) mismatchComp++;
+  }
+  assert.equal(mismatchComp, 0, `Expected 0 Completed-Only rank mismatches, got ${mismatchComp}`);
+});
+
+test('What-If zero-edit parity (0.00 PSI & Honors drift across all eras)', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+  const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+  for (const pid of ['ervinju01', 'russebi01', 'chambwi01', 'jordami01', 'jokicni01']) {
+    const p = byId.get(pid);
+    assert.ok(p, `Missing player ${pid}`);
+    const out = evaluateCustomPlayer(
+      p.s.map((r) => r.slice()),
+      { ...p.h },
+      w,
+      benchmarks,
+      ranked,
+      p.act === 1,
+      true,
+      hasLivePo,
+      {
+        basePlayer: p,
+        baseHonors: { ...p.h },
+        honorKeys: db.meta.honor_keys,
+        honorAvail: db.meta.honor_avail,
+        completedSeason: db.meta.completed_season || 2026,
+      }
+    );
+    assert.ok(Math.abs(out.psi - p._psi) < 1e-6, `${p.n} PSI drift: ${out.psi} vs ${p._psi}`);
+    assert.ok(Math.abs(out.hnIdx - p._hn) < 1e-6, `${p.n} Honors drift: ${out.hnIdx} vs ${p._hn}`);
+  }
+});
+
+test('Pre-1977 estimated playoffs never leak into Playoff Elevation', () => {
+  for (const pid of ['russebi01', 'chambwi01', 'westje01', 'roberos01', 'mikange01']) {
+    const p = byId.get(pid);
+    assert.ok(p, `Missing pre-77 legend ${pid}`);
+    const pe = computePlayoffElevation(p.s);
+    assert.equal(pe.elev, null, `${p.n} should have null Playoff Elevation`);
+    assert.equal(pe.qualified, false, `${p.n} should not qualify for observed Playoff Elevation`);
+  }
+});
+
+test('All-Decade positional accuracy (1990s Stockton/MJ, 2000s true PG/Kobe)', () => {
+  const w = cloneWeights(db.defaults);
+  const { ranked } = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+  const decs = computeDecadeTeams(ranked);
+  const d90 = decs.find((d) => d.id === '1990s');
+  const d00 = decs.find((d) => d.id === '2000s');
+
+  const slotMap = (d) => Object.fromEntries(d.starting5.map((x) => [x.slot, x.player?.id]));
+  const s90 = slotMap(d90);
+  const s00 = slotMap(d00);
+
+  assert.equal(s90.PG, 'stockjo01', `1990s PG should be Stockton, got ${s90.PG}`);
+  assert.equal(s90.SG, 'jordami01', `1990s SG should be Jordan, got ${s90.SG}`);
+  assert.notEqual(s00.PG, 'bryanko01', '2000s PG must NOT be Kobe Bryant');
+  assert.equal(s00.SG, 'bryanko01', `2000s SG should be Kobe Bryant, got ${s00.SG}`);
+});
+
+test('Exact 82-game schedule (41H / 41A) for even and odd league sizes', () => {
+  const w = cloneWeights(db.defaults);
+  const { ranked } = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+  const full30 = buildHistoricalYearLeague(2017, db.players, byId, db.meta.franchises);
+  assert.equal(full30.length, 30);
+
+  for (const n of [8, 9, 16, 17, 29, 30]) {
+    const sub = full30.slice(0, n);
+    const res = simulateRegularSeason(sub, byId, { ruleset: 'neutral', durability: true });
+    assert.ok(res, `simulateRegularSeason returned null for N=${n}`);
+    for (const st of res.overall) {
+      assert.equal(st.w + st.l, 82, `N=${n} team ${st.team.tm} played ${st.w + st.l} games instead of 82`);
+      assert.equal(st.homeW + st.homeL, 41, `N=${n} team ${st.team.tm} had ${st.homeW + st.homeL} home games`);
+      assert.equal(st.awayW + st.awayL, 41, `N=${n} team ${st.team.tm} had ${st.awayW + st.awayL} away games`);
+    }
+  }
+});
+
+test('2017 GSW starts Kevin Durant + franchise lineage & BKN conference + preset IDs', () => {
+  const w = cloneWeights(db.defaults);
+  const { ranked } = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+
+  const lg17 = buildHistoricalYearLeague(2017, db.players, byId, db.meta.franchises);
+  const gsw17 = lg17.find((t) => t.tm === 'GSW');
+  assert.ok(gsw17, '2017 GSW missing');
+  const starters17 = gsw17.roster.slice(0, 5).map((x) => x?.id);
+  for (const star of ['curryst01', 'thompkl01', 'duranke01', 'greendr01']) {
+    assert.ok(starters17.includes(star), `2017 GSW starters missing ${star}: ${starters17.join(',')}`);
+  }
+
+  const lg27 = buildHistoricalYearLeague(2027, db.players, byId, db.meta.franchises);
+  const bkn27 = lg27.find((t) => t.tm === 'BKN' || t.tm === 'BRK');
+  assert.ok(bkn27, '2027 BKN missing');
+  assert.equal(bkn27.conf, 'E', `2027 BKN must be East, got ${bkn27.conf}`);
+
+  // Franchise lineage all-time rosters + franchise rankings (SEA->OKC, PHW/SFW->GSW, MNL->LAL, NYA->BKN)
+  const { benchmarks } = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+  const fr16 = buildCrossEraLeague('franchises16', db.players, ranked, byId, db.meta);
+  const okc = fr16.find((t) => t.tm === 'OKC');
+  const gsw = fr16.find((t) => t.tm === 'GSW');
+  assert.ok(okc.roster.some((x) => x?.id === 'paytoga01'), 'OKC All-Time should include Gary Payton (SEA)');
+  assert.ok(gsw.roster.some((x) => x?.id === 'chambwi01'), 'GSW All-Time should include Wilt Chamberlain (PHW/SFW)');
+  const lalFr = computeFranchiseRankings(db.players, w, benchmarks, 'LAL', db.meta, true, false);
+  const bknFr = computeFranchiseRankings(db.players, w, benchmarks, 'BKN', db.meta, true, false);
+  assert.ok(lalFr.entries.slice(0, 15).some((e) => e.id === 'mikange01'), 'LAL franchise rankings should include George Mikan (MNL)');
+  assert.ok(bknFr.entries.slice(0, 10).some((e) => e.id === 'ervinju01'), 'BKN franchise rankings should include Julius Erving (NYA ABA)');
+
+  // All SIM_PRESETS player IDs valid & classifySimulatedRing within [0.08, 1.35]
+  for (const pr of SIM_PRESETS) {
+    for (const slot of [...pr.teamA, ...pr.teamB]) {
+      assert.ok(byId.has(slot.id), `Invalid player ID in preset ${pr.id}: ${slot.id}`);
+    }
+  }
+  const ringInfo = classifySimulatedRing(gsw17, 'duranke01', byId);
+  assert.ok(ringInfo.rolePts >= 0.08 && ringInfo.rolePts <= 1.35, `Ring pts out of bounds: ${ringInfo.rolePts}`);
+
+  // All 16 dynasty presets build cleanly
+  const dyn16 = buildCrossEraLeague('dynasties16', db.players, ranked, byId, db.meta);
+  assert.equal(dyn16.length, DYNASTY_SPECS_16.length);
+});
+
+test('Weight sanitization, URL hash codec & SVG XSS escaping', () => {
+  const malicious = JSON.parse('{"__proto__":{"polluted":true},"ability_share":999,"po_share":"NaN","norm_mode":"evil","honors":{"mvp":9999,"__proto__":5}}');
+  const clean = sanitizeWeights(malicious, db.defaults);
+  assert.equal(({}).polluted, undefined);
+  assert.ok(clean.ability_share >= 0.05 && clean.ability_share <= 0.95);
+  assert.ok(Math.abs(clean.ability_share + clean.honors_share - 1.0) < 1e-6);
+  assert.equal(clean.norm_mode, db.defaults.norm_mode);
+  assert.equal(clean.honors.mvp, 50);
+
+  const customW = cloneWeights(db.defaults);
+  customW.ability_share = 0.72;
+  customW.honors_share = 0.28;
+  const hash = encodeWeightsToHash(customW, db.defaults);
+  const decoded = decodeWeightsFromHash(hash, db.defaults);
+  assert.ok(Math.abs(decoded.ability_share - 0.72) < 1e-4);
+
+  const payload = '</title><svg onload="alert(1)">';
+  const radar = renderRadarSVG([{ label: payload, dims: [1, 1, 1, 1, 1], stroke: '#000', fill: '#fff' }]);
+  const dual = renderDualTrajectorySVG(payload, [1, 2], 'Safe', [1, 2]);
+  const traj = renderCareerTrajectorySVG([[2024, 0, payload, 70, 2000, 500, 20, 5, 5, 60, 5, 10, 2, 1, 2, 1, 3, 0, null, 0]], [2.0]);
+  assert.ok(!radar.includes('<svg onload='), 'Radar SVG must escape XSS payload');
+  assert.ok(!dual.includes('<svg onload='), 'Dual SVG must escape XSS payload');
+  assert.ok(!traj.includes('<svg onload='), 'Trajectory SVG must escape XSS payload');
+});

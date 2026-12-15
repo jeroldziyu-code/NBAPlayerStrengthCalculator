@@ -12,6 +12,7 @@ import {
   loadSavedProfiles,
   recalculatePool,
   runMonteCarloRankIntervals,
+  sanitizeWeights,
   saveFormulaProfile,
 } from './engine.js';
 import {
@@ -117,6 +118,7 @@ const STATE = {
   cmdMatches: [],
   dossierTab: 'overview',
   labTab: 'core',
+  labPreviewTab: 'top15',
   watchlist: ['bryanko01', 'curryst01', 'russebi01', 'nowitdi01', 'gilgesh01'],
   search: '',
   era: 'all',
@@ -184,8 +186,6 @@ const WHATIF_HONOR_FIELDS = [
   ['sportsmanship', 'Sportsmanship', '体育道德奖'],
 ];
 
-const PHASE_SHORT = ['NBA', 'ABA₁', 'ABA₂', 'PIO', 'CLS', 'EXP'];
-
 function esc(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -194,21 +194,15 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
+function completedSeason() {
+  return STATE.db?.meta?.completed_season || 2026;
+}
+
 function posBucket(pos) {
   const p = (pos || '').toUpperCase();
   if (p.startsWith('C')) return 'C';
   if (p.includes('G') && !p.startsWith('F') && !p.startsWith('C')) return 'G';
   return 'F';
-}
-
-function playerRings(p) {
-  return (p.h.champ_count || 0) + (p.h.aba_champ_count || 0);
-}
-function playerFmvps(p) {
-  return p.h.fmvp || 0;
-}
-function playerMvps(p) {
-  return p.h.mvp || 0;
 }
 
 function isDefaultWeights() {
@@ -248,7 +242,7 @@ function updateTopStatus() {
     pill.hidden = false;
   }
 
-  const liveEndYr = STATE.includeLive && STATE.db?.meta?.live?.season ? STATE.db.meta.live.season : 2026;
+  const liveEndYr = STATE.includeLive && STATE.db?.meta?.live?.season ? STATE.db.meta.live.season : completedSeason();
   const effEndYr = STATE.timeYear < liveEndYr ? STATE.timeYear : liveEndYr;
   const timeTag = STATE.timeYear < liveEndYr ? L(` · As of ${STATE.timeYear}`, ` · 截至 ${STATE.timeYear}`) : '';
   const scopeLabel = STATE.scope === 'alltime'
@@ -306,6 +300,63 @@ function showToast(msg, ms = 4800) {
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+function clearToast() {
+  const el = document.getElementById('live-toast');
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (el) el.hidden = true;
+}
+
+/* ===================================================
+   WECHAT SWIPE-BACK / HISTORY OVERLAY ROUTING
+   =================================================== */
+let suppressNextPop = false;
+
+function pushOverlayHistory(type, extra = {}) {
+  try {
+    if (window.history?.state?.psiOverlay === type) {
+      window.history.replaceState({ psiOverlay: type, view: STATE.activeView, ...extra }, '');
+    } else {
+      window.history.pushState({ psiOverlay: type, view: STATE.activeView, ...extra }, '');
+    }
+  } catch {
+    // ignore restricted history environments
+  }
+}
+
+function popOverlayHistoryIfActive(type) {
+  try {
+    if (window.history?.state?.psiOverlay === type) {
+      suppressNextPop = true;
+      window.history.back();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function navGroupOf(viewId) {
+  if (viewId === 'leaderboard' || viewId === 'franchises') return 'rankings';
+  if (viewId === 'weightlab' || viewId === 'whatif') return 'formula';
+  return viewId;
+}
+
+function openLiveHub() {
+  if (STATE.liveHubOpen) return;
+  STATE.liveHubOpen = true;
+  pushOverlayHistory('livehub');
+  renderLiveStrip();
+}
+
+function closeLiveHub(fromPop = false) {
+  if (!STATE.liveHubOpen) return;
+  STATE.liveHubOpen = false;
+  if (!fromPop) popOverlayHistoryIfActive('livehub');
+  renderLiveStrip();
+}
+
 function formatLocalTime(isoStr) {
   if (!isoStr) return '—';
   const d = new Date(isoStr);
@@ -343,8 +394,10 @@ function renderLiveStrip() {
         : L('2025–26', '截至 25–26');
   }
   const hubPanel = document.getElementById('live-hub-panel');
+  const hubBd = document.getElementById('live-hub-backdrop');
   const hubBtn = document.getElementById('btn-live-hub');
   if (hubPanel) hubPanel.hidden = !STATE.liveHubOpen;
+  if (hubBd) hubBd.hidden = !STATE.liveHubOpen;
   if (hubBtn) hubBtn.classList.toggle('open', STATE.liveHubOpen);
   badge.textContent = STATE.includeLive ? L(`${seasonLbl} LIVE`, `${seasonLbl} 实时`) : L('THROUGH 2025-26', '截至 2025-26');
   const provEl = document.getElementById('live-prov-badge');
@@ -455,18 +508,27 @@ const IS_LOCAL_SYNC_SERVER =
   typeof window !== 'undefined' &&
   ['localhost', '127.0.0.1'].includes(window.location.hostname) &&
   Boolean(window.location.port);
+let localApiUnavailable = false;
+let manualSyncSupported = false;
 
 async function pollLiveStatus() {
   try {
     let resp = null;
-    if (IS_LOCAL_SYNC_SERVER) {
+    if (IS_LOCAL_SYNC_SERVER && !localApiUnavailable) {
       resp = await fetch('/api/status', { cache: 'no-store' }).catch(() => null);
+      if (!resp || resp.status === 404 || resp.status === 405 || resp.status === 501) {
+        localApiUnavailable = true;
+        manualSyncSupported = false;
+      }
     }
     if (!resp || !resp.ok) {
       resp = await fetch(`data/live_status.json?t=${Date.now()}`, { cache: 'no-store' });
     }
     if (!resp.ok) return;
     const st = await resp.json();
+    if (st.capabilities && typeof st.capabilities.manual_sync === 'boolean') {
+      manualSyncSupported = st.capabilities.manual_sync;
+    }
     STATE.liveStatus = st;
     if (st.data_version && STATE.dataVersion && st.data_version > STATE.dataVersion) {
       await reloadDatabase(st.data_version, true);
@@ -484,7 +546,7 @@ async function triggerManualSync() {
   STATE.syncing = true;
   renderLiveStrip();
   try {
-    if (!IS_LOCAL_SYNC_SERVER) {
+    if (!IS_LOCAL_SYNC_SERVER || localApiUnavailable || !manualSyncSupported) {
       const resp = await fetch(`data/live_status.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const st = await resp.json();
@@ -527,7 +589,7 @@ function hasLivePlayoffs() {
 }
 
 function activeMaxYear() {
-  const liveEndYr = STATE.includeLive && STATE.db?.meta?.live?.season ? STATE.db.meta.live.season : 2026;
+  const liveEndYr = STATE.includeLive && STATE.db?.meta?.live?.season ? STATE.db.meta.live.season : completedSeason();
   return STATE.timeYear < liveEndYr ? STATE.timeYear : null;
 }
 
@@ -547,6 +609,7 @@ function recomputeAndRender() {
     maxYear: maxYr,
     honorKeys: STATE.db?.meta?.honor_keys || null,
     honorAvail: STATE.db?.meta?.honor_avail || null,
+    completedSeason: completedSeason(),
   });
   STATE.ranked = res.ranked;
   STATE.benchmarks = res.benchmarks;
@@ -666,6 +729,7 @@ function openCmdPalette() {
   const bd = document.getElementById('cmd-backdrop');
   const inp = document.getElementById('cmd-input');
   if (!bd || !inp) return;
+  if (!STATE.cmdOpen) pushOverlayHistory('cmd');
   STATE.cmdOpen = true;
   STATE.cmdIndex = 0;
   bd.classList.add('open');
@@ -675,12 +739,14 @@ function openCmdPalette() {
   setTimeout(() => inp.focus(), 10);
 }
 
-function closeCmdPalette() {
+function closeCmdPalette(fromPop = false) {
   const bd = document.getElementById('cmd-backdrop');
   if (!bd) return;
+  const wasOpen = STATE.cmdOpen;
   STATE.cmdOpen = false;
   bd.classList.remove('open');
   bd.setAttribute('aria-hidden', 'true');
+  if (wasOpen && !fromPop) popOverlayHistoryIfActive('cmd');
 }
 
 function renderCmdResults() {
@@ -782,11 +848,11 @@ function getFilteredPlayers() {
 
 function renderPodium(filtered) {
   const el = document.getElementById('lb-podium');
-  if (!el) return;
+  if (!el) return false;
   if (STATE.page !== 1 || STATE.search.trim() || filtered.length < 3) {
     el.hidden = true;
     el.innerHTML = '';
-    return;
+    return false;
   }
   el.hidden = false;
   const top3 = filtered.slice(0, 3);
@@ -802,7 +868,7 @@ function renderPodium(filtered) {
           const hnPctW = Math.max(0, Math.min(100 - abPctW, p._hn * hnShare));
           const pin = pinBtnMeta(p.id);
           return `
-            <div class="podium-card ${idx === 0 ? 'rank-1' : ''}" data-pid="${esc(p.id)}">
+            <div class="podium-card ${idx === 0 ? 'rank-1' : ''}" data-pid="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(playerDisplayName(p))} #${idx + 1} PSI ${p._psi.toFixed(2)}">
               <div class="podium-top">
                 <div class="podium-rank">#${idx + 1}${STATE.sortKey !== '_rank' ? `<span style="font-size:12px;color:var(--text-subtle);margin-left:5px;font-family:var(--font-mono)">(${L('PSI', '总榜')} #${p._rank})</span>` : ''}</div>
                 <div>
@@ -839,6 +905,12 @@ function renderPodium(filtered) {
       if (e.target.closest('.btn-pin-vs')) return;
       openDossier(card.dataset.pid);
     });
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDossier(card.dataset.pid);
+      }
+    });
   });
   el.querySelectorAll('.btn-pin-vs').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -846,15 +918,18 @@ function renderPodium(filtered) {
       pinPlayerToDock(btn.dataset.pid);
     });
   });
+  return true;
 }
 
 function renderLeaderboard() {
   const filtered = getFilteredPlayers();
-  renderPodium(filtered);
+  const podiumShown = renderPodium(filtered);
   const totalPages = Math.max(1, Math.ceil(filtered.length / STATE.pageSize));
   if (STATE.page > totalPages) STATE.page = totalPages;
   const start = (STATE.page - 1) * STATE.pageSize;
-  const slice = filtered.slice(start, start + STATE.pageSize);
+  // Deduplicate Top 3 on Page 1 when Podium is visible (table begins cleanly at #4)
+  const tableStart = podiumShown && STATE.page === 1 ? 3 : start;
+  const slice = filtered.slice(tableStart, start + STATE.pageSize);
 
   const scopeName = STATE.scope === 'alltime' ? L('all-time NBA/ABA/BAA', '全历史 NBA/ABA/BAA') : L('post-merger NBA', '合并后 NBA');
   document.getElementById('lb-count-label').textContent = isZh()
@@ -918,6 +993,7 @@ function renderLeaderboard() {
                 ${statusTag}
               </div>
               <div class="player-sub-row">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')})</div>
+              <div class="player-mobile-stats num"><span style="color:var(--nba-blue)">${L('AB', '实')} ${p._ab.toFixed(0)}</span> · <span style="color:var(--nba-red)">${L('HN', '荣')} ${p._hn.toFixed(0)}</span>${p._rings ? ` · ${p._rings}${L('R', '冠')}` : ''}</div>
             </div>
           </td>
           <td class="num col-detail" style="color:var(--text-muted)">${p.fr}–${String(effTo).slice(-2)} <span style="font-size:11px;color:var(--text-subtle)">(${effSn}${L('y', '季')})</span></td>
@@ -1089,7 +1165,16 @@ function renderHonorsLedgerHTML(p) {
 }
 
 function openDossier(pid) {
+  const wasOpen = Boolean(STATE.dossierId);
   STATE.dossierId = pid;
+  if (!wasOpen) pushOverlayHistory('dossier', { pid });
+  else {
+    try {
+      if (window.history?.state?.psiOverlay === 'dossier') {
+        window.history.replaceState({ psiOverlay: 'dossier', view: STATE.activeView, pid }, '');
+      }
+    } catch { /* ignore */ }
+  }
   renderDossier(pid);
   const bd = document.getElementById('dossier-backdrop');
   bd.classList.add('open');
@@ -1097,11 +1182,13 @@ function openDossier(pid) {
   renderLeaderboard();
 }
 
-function closeDossier() {
+function closeDossier(fromPop = false) {
+  const wasOpen = Boolean(STATE.dossierId);
   STATE.dossierId = null;
   const bd = document.getElementById('dossier-backdrop');
   bd.classList.remove('open');
   bd.setAttribute('aria-hidden', 'true');
+  if (wasOpen && !fromPop) popOverlayHistoryIfActive('dossier');
   renderLeaderboard();
 }
 
@@ -1308,28 +1395,30 @@ function renderDossier(pid) {
   el.innerHTML = `
     <div class="drawer-sticky-top">
       <div class="drawer-header">
-        <div>
-          <h2 class="drawer-title">
-            <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
-            <span>${esc(pDisp)}</span>
-            ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
-          </h2>
-          <div class="drawer-sub">
-            <span class="tag tag-pos">${esc(p.pos)}</span>
-            ${draftTag}
-            ${p.pm === 0 ? `<span class="tag tag-pre">${L('Pre-Merger', '合并前')}</span>` : ''}
-            ${estPoNoteTag}
-            ${p.aba ? `<span class="tag tag-aba">ABA + NBA</span>` : ''}
-            ${!maxYr && STATE.includeLive && p._hasLive ? `<span class="tag tag-live">${L('Provisional 2026–27', '2026–27 试运行')}</span>` : (p.act ? `<span class="tag tag-act">${L('Active', '现役')}</span>` : '')}
-            <span class="num">${p.fr}–${effTo} (${effSn}${L('y', '季')} · ${p.g.toLocaleString()} ${L('G', '场')} · ${Math.round(p._poMpEff || p.pomp).toLocaleString()} ${L('PO min', '季后赛分')}${liveShiftTxt})</span>
+        <div class="drawer-title-row">
+          <div style="min-width:0;flex:1">
+            <h2 class="drawer-title">
+              <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
+              <span>${esc(pDisp)}</span>
+              ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
+            </h2>
+            <div class="drawer-sub">
+              <span class="tag tag-pos">${esc(p.pos)}</span>
+              ${draftTag}
+              ${p.pm === 0 ? `<span class="tag tag-pre">${L('Pre-Merger', '合并前')}</span>` : ''}
+              ${estPoNoteTag}
+              ${p.aba ? `<span class="tag tag-aba">ABA + NBA</span>` : ''}
+              ${!maxYr && STATE.includeLive && p._hasLive ? `<span class="tag tag-live">${L('Provisional 2026–27', '2026–27 试运行')}</span>` : (p.act ? `<span class="tag tag-act">${L('Active', '现役')}</span>` : '')}
+              <span class="num">${p.fr}–${effTo} (${effSn}${L('y', '季')} · ${p.g.toLocaleString()} ${L('G', '场')} · ${Math.round(p._poMpEff || p.pomp).toLocaleString()} ${L('PO min', '季后赛分')}${liveShiftTxt})</span>
+            </div>
           </div>
+          <button id="dos-btn-close" class="btn btn-sm btn-ghost drawer-close-btn" type="button" aria-label="${L('Close Dossier', '关闭档案')}">✕</button>
         </div>
-        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
-          <button id="dos-btn-prev" class="btn btn-sm" ${hasPrev ? '' : 'disabled'} title="${L('Previous Ranked Player (←)', '上一位排名球员 (←)')}">←</button>
-          <button id="dos-btn-next" class="btn btn-sm" ${hasNext ? '' : 'disabled'} title="${L('Next Ranked Player (→)', '下一位排名球员 (→)')}">→</button>
-          <button id="dos-btn-pin" class="btn btn-sm btn-pin-vs ${pin.cls}" title="${L('Pin to Compare Dock', '加入对比栏')}">${pin.label}</button>
-          <button id="dos-btn-clone" class="btn btn-sm">${L('What-If', '推演')}</button>
-          <button id="dos-btn-close" class="btn btn-sm btn-ghost">✕</button>
+        <div class="drawer-action-bar">
+          <button id="dos-btn-prev" class="btn btn-sm" type="button" ${hasPrev ? '' : 'disabled'} title="${L('Previous Ranked Player (←)', '上一位排名球员 (←)')}">← ${L('Prev', '上一位')}</button>
+          <button id="dos-btn-next" class="btn btn-sm" type="button" ${hasNext ? '' : 'disabled'} title="${L('Next Ranked Player (→)', '下一位排名球员 (→)')}">${L('Next', '下一位')} →</button>
+          <button id="dos-btn-pin" class="btn btn-sm btn-pin-vs ${pin.cls}" type="button" title="${L('Pin to Compare Dock', '加入对比栏')}">${pin.label}</button>
+          <button id="dos-btn-clone" class="btn btn-sm" type="button">${L('What-If', '假设推演')}</button>
         </div>
       </div>
 
@@ -2074,6 +2163,7 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
   if (!p) return;
   const seasons = p.s.map((row) => row.slice());
   const honors = { ...p.h };
+  const baseHonors = { ...p.h };
   const titlePair = Array.isArray(customTitlePair)
     ? customTitlePair
     : customTitlePair
@@ -2084,6 +2174,8 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
     titlePair,
     seasons,
     honors,
+    basePlayer: p,
+    baseHonors,
     isActive: p.act === 1,
   };
   if (transformFn) transformFn(obj);
@@ -2208,7 +2300,23 @@ function renderWhatIfEditor() {
 
 function renderWhatIfResult() {
   const wi = STATE.whatIf;
-  const res = evaluateCustomPlayer(wi.seasons, wi.honors, STATE.weights, STATE.benchmarks, STATE.ranked, wi.isActive, STATE.includeLive, hasLivePlayoffs());
+  const res = evaluateCustomPlayer(
+    wi.seasons,
+    wi.honors,
+    STATE.weights,
+    STATE.benchmarks,
+    STATE.ranked,
+    wi.isActive,
+    STATE.includeLive,
+    hasLivePlayoffs(),
+    {
+      basePlayer: wi.basePlayer || null,
+      baseHonors: wi.baseHonors || null,
+      honorKeys: STATE.db?.meta?.honor_keys || null,
+      honorAvail: STATE.db?.meta?.honor_avail || null,
+      completedSeason: completedSeason(),
+    }
+  );
   const trajSvg = renderCareerTrajectorySVG(res.usedSeasons, res.aVals, 480, 175);
 
   document.getElementById('wi-result-col').innerHTML = `
@@ -2244,28 +2352,35 @@ function renderWhatIfResult() {
       <table class="season-mini-table">
         <thead><tr><th>${L('Rk', '排名')}</th><th>${L('Player', '球员')}</th><th class="r">PSI</th><th class="r">${L('Abil', '实力')}</th><th class="r">${L('Hon', '荣誉')}</th></tr></thead>
         <tbody>
-          ${res.neighbors
-            .map((p) => {
-              const before = p._rank === res.estRank;
-              const customRow = before
-                ? `<tr style="background:var(--accent-soft);font-weight:700">
-                    <td class="num" style="color:var(--accent)">#${res.estRank}</td>
-                    <td style="color:var(--accent)">★ ${esc(wi.name)}</td>
-                    <td class="r num" style="color:var(--accent)">${res.psi.toFixed(2)}</td>
-                    <td class="r num">${res.abIdx.toFixed(1)}</td>
-                    <td class="r num">${res.hnIdx.toFixed(1)}</td>
-                  </tr>`
-                : '';
-              return `${customRow}
-                <tr>
-                  <td class="num">#${p._rank}</td>
-                  <td>${esc(playerDisplayName(p))}</td>
-                  <td class="r num">${p._psi.toFixed(2)}</td>
-                  <td class="r num">${p._ab.toFixed(1)}</td>
-                  <td class="r num">${p._hn.toFixed(1)}</td>
-                </tr>`;
-            })
-            .join('')}
+          ${(() => {
+            const customRowHtml = `<tr style="background:var(--accent-soft);font-weight:700">
+              <td class="num" style="color:var(--accent)">#${res.estRank}</td>
+              <td style="color:var(--accent)">★ ${esc(wi.name)}</td>
+              <td class="r num" style="color:var(--accent)">${res.psi.toFixed(2)}</td>
+              <td class="r num">${res.abIdx.toFixed(1)}</td>
+              <td class="r num">${res.hnIdx.toFixed(1)}</td>
+            </tr>`;
+            let inserted = false;
+            const out = [];
+            for (const p of res.neighbors) {
+              if (!inserted && p._rank >= res.estRank) {
+                out.push(customRowHtml);
+                inserted = true;
+              }
+              const shifted = p._rank >= res.estRank;
+              const dispRk = shifted ? p._rank + 1 : p._rank;
+              const shiftTag = shifted ? ' <span class="rank-shift-dn" title="' + esc(L('Displaced down 1 spot by custom entry', '因自定义球员插入顺延 1 位')) + '">↓1</span>' : '';
+              out.push(`<tr>
+                <td class="num">#${dispRk}${shiftTag}</td>
+                <td>${esc(playerDisplayName(p))}</td>
+                <td class="r num">${p._psi.toFixed(2)}</td>
+                <td class="r num">${p._ab.toFixed(1)}</td>
+                <td class="r num">${p._hn.toFixed(1)}</td>
+              </tr>`);
+            }
+            if (!inserted) out.push(customRowHtml);
+            return out.join('');
+          })()}
         </tbody>
       </table>
     </div>
@@ -2275,19 +2390,25 @@ function renderWhatIfResult() {
 /* ===========================
    CSV EXPORT & NAVIGATION
    =========================== */
+function csvCell(v) {
+  const s = String(v ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 function exportFilteredCSV() {
   const rows = getFilteredPlayers();
   const header = ['Rank', 'Player', 'Pos', 'From', 'To', 'Seasons', 'PostMerger', 'ABA', 'PSI', 'Percentile', 'AbilityIdx', 'Prime7', 'Longevity', 'BayesCons', 'HonorsIdx', 'HonorsRaw', 'Rings', 'FMVP', 'MVP', 'PPG', 'RPG', 'APG'];
   const lines = [header.join(',')];
   for (const p of rows) {
     lines.push([
-      p._rank, `"${p.n.replace(/"/g, '""')}"`, p.pos, p.fr, p.to, p.sn, p.pm, p.aba,
+      p._rank, csvCell(p.n), csvCell(p.pos), p.fr, p.to, p.sn, p.pm, p.aba,
       p._psi.toFixed(2), (p._pct ?? 0).toFixed(2), p._ab.toFixed(2), p._pk.toFixed(2), p._cm.toFixed(2), p._mn.toFixed(2),
       p._hn.toFixed(2), p._hraw.toFixed(2), p._rings, p._fmvp, p._mvp,
       p.ppg.toFixed(1), p.rpg.toFixed(1), p.apg.toFixed(1),
     ].join(','));
   }
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -2322,7 +2443,7 @@ function renderSavedProfilesBar() {
       const hit = loadSavedProfiles().find((x) => x.id === btn.dataset.prid);
       if (!hit) return;
       STATE.activePreset = '';
-      STATE.weights = cloneWeights({ ...STATE.defaults, ...hit.weights, honors: { ...STATE.defaults.honors, ...(hit.weights.honors || {}) } });
+      STATE.weights = sanitizeWeights(hit.weights, STATE.defaults);
       buildWeightLabUI();
       recomputeAndRender();
       showToast(`Loaded saved formula profile "${hit.name}".`);
@@ -2479,7 +2600,12 @@ function renderSim5v5Panel() {
       }
       const odds = computeMatchupOdds(evA, evB, s.ruleset);
       s.lastSeries = simulatePlayoffSeries(evA, evB, odds, s.ruleset);
+      s.flashTarget = 'series';
       renderSim5v5Panel();
+      requestAnimationFrame(() => {
+        document.getElementById('sim-series-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      setTimeout(() => { s.flashTarget = null; }, 600);
     },
     runSeriesMC: () => {
       const s = STATE.sim5v5;
@@ -2491,7 +2617,12 @@ function renderSim5v5Panel() {
       }
       const odds = computeMatchupOdds(evA, evB, s.ruleset);
       s.lastMC = runMonteCarlo5v5(odds, 1000);
+      s.flashTarget = 'mc';
       renderSim5v5Panel();
+      requestAnimationFrame(() => {
+        document.getElementById('sim-mc-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      setTimeout(() => { s.flashTarget = null; }, 600);
     },
     setDuoAnchor: (pid, ver) => {
       STATE.sim5v5.duoAnchorId = pid;
@@ -2672,18 +2803,60 @@ function renderRulesPanel() {
   });
 }
 
-function switchView(viewId) {
+function syncLabPreviewTabUI() {
+  const active = STATE.labPreviewTab || 'top15';
+  document.querySelectorAll('#lab-preview-tabs .lab-ptab').forEach((b) =>
+    b.classList.toggle('active', b.dataset.ptab === active)
+  );
+  document.querySelectorAll('#lab-inspector-card .lab-ppane').forEach((pane) => {
+    const show = pane.dataset.ppane === active;
+    pane.classList.toggle('active', show);
+    pane.hidden = !show;
+  });
+}
+
+function syncSubbarsUI() {
+  const grp = navGroupOf(STATE.activeView);
+  const rBar = document.getElementById('rankings-subbar');
+  const fBar = document.getElementById('formula-subbar');
+  if (rBar) {
+    rBar.hidden = grp !== 'rankings';
+    const rActive = STATE.activeView === 'leaderboard' ? 'leaderboard' : STATE.franchiseSubtab;
+    rBar.querySelectorAll('.subbar-tab').forEach((b) =>
+      b.classList.toggle('active', b.dataset.rsub === rActive)
+    );
+  }
+  if (fBar) {
+    fBar.hidden = grp !== 'formula';
+    fBar.querySelectorAll('.subbar-tab').forEach((b) =>
+      b.classList.toggle('active', b.dataset.fsub === STATE.activeView)
+    );
+  }
+}
+
+function switchView(viewId, fromPop = false) {
+  clearToast();
   if (STATE.activeView === 'rules' && viewId !== 'rules') {
     pauseRulesVideo();
   }
+  const prevView = STATE.activeView;
   STATE.activeView = viewId;
-  document.querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t.dataset.view === viewId));
+  const grp = navGroupOf(viewId);
+  document.querySelectorAll('.nav-tab, .mb-tab').forEach((el) =>
+    el.classList.toggle('active', el.dataset.navGroup === grp)
+  );
   document.querySelectorAll('.view-panel').forEach((p) => p.classList.toggle('active', p.id === `view-${viewId}`));
+  syncSubbarsUI();
   renderCompareDock();
+  if (!fromPop && prevView !== viewId) {
+    try {
+      window.history.pushState({ view: viewId }, '');
+    } catch { /* ignore */ }
+  }
   if (viewId === 'compare') renderCompare();
   if (viewId === 'franchises') renderFranchisesPanel();
   if (viewId === 'sim5v5') renderSim5v5Panel();
-  if (viewId === 'weightlab') { renderSavedProfilesBar(); syncLabTabUI(); renderLabPreview(); }
+  if (viewId === 'weightlab') { renderSavedProfilesBar(); syncLabTabUI(); syncLabPreviewTabUI(); renderLabPreview(); }
   if (viewId === 'whatif') renderWhatIfResult();
   if (viewId === 'rules') renderRulesPanel();
 }
@@ -2717,16 +2890,15 @@ async function init() {
     document.getElementById('loading-banner').style.display = 'none';
 
     document.getElementById('btn-live-hub').addEventListener('click', () => {
-      STATE.liveHubOpen = !STATE.liveHubOpen;
-      renderLiveStrip();
+      if (STATE.liveHubOpen) closeLiveHub();
+      else openLiveHub();
     });
-    document.getElementById('btn-close-live-hub').addEventListener('click', () => {
-      STATE.liveHubOpen = false;
-      renderLiveStrip();
-    });
+    document.getElementById('btn-close-live-hub').addEventListener('click', () => closeLiveHub());
+    const hubBdEl = document.getElementById('live-hub-backdrop');
+    if (hubBdEl) hubBdEl.addEventListener('click', () => closeLiveHub());
     document.getElementById('btn-toggle-live').addEventListener('click', () => {
       STATE.includeLive = !STATE.includeLive;
-      const maxYrNow = STATE.includeLive ? (STATE.db?.meta?.live?.season || 2027) : 2026;
+      const maxYrNow = STATE.includeLive ? (STATE.db?.meta?.live?.season || 2027) : completedSeason();
       if (STATE.timeYear > maxYrNow) STATE.timeYear = maxYrNow;
       const sl = document.getElementById('sl-time-year');
       if (sl) { sl.max = String(maxYrNow); sl.value = String(STATE.timeYear); }
@@ -2829,8 +3001,9 @@ async function init() {
       if (!file) return;
       try {
         const parsed = JSON.parse(await file.text());
-        const src = parsed.weights || parsed;
-        STATE.weights = cloneWeights({ ...STATE.defaults, ...src, honors: { ...STATE.defaults.honors, ...(src.honors || {}) } });
+        const src = parsed && typeof parsed === 'object' ? (parsed.weights || parsed) : null;
+        if (!src || typeof src !== 'object') throw new Error('Expected a JSON weights object');
+        STATE.weights = sanitizeWeights(src, STATE.defaults);
         STATE.activePreset = '';
         buildWeightLabUI();
         recomputeAndRender();
@@ -2844,35 +3017,83 @@ async function init() {
     document.querySelectorAll('.scope-btn').forEach((btn) =>
       btn.addEventListener('click', () => setScope(btn.dataset.scope))
     );
+    const onSwitchLang = (targetLang) => {
+      setLang(targetLang);
+      applyStaticI18n();
+      if (STATE.whatIf?.titlePair) {
+        STATE.whatIf.name = L(STATE.whatIf.titlePair[0], STATE.whatIf.titlePair[1]);
+      }
+      buildH2HPresetsUI();
+      buildWeightLabUI();
+      renderSavedProfilesBar();
+      renderWhatIfEditor();
+      updateTopStatus();
+      applyDensityUI();
+      renderLiveStrip();
+      renderLeaderboard();
+      renderCompareDock();
+      if (STATE.cmdOpen) renderCmdResults();
+      if (STATE.activeView === 'compare') renderCompare();
+      if (STATE.activeView === 'franchises') renderFranchisesPanel();
+      if (STATE.activeView === 'sim5v5') renderSim5v5Panel();
+      if (STATE.activeView === 'weightlab') { syncLabTabUI(); syncLabPreviewTabUI(); renderLabPreview(); renderMonteCarloPanel(); }
+      if (STATE.activeView === 'whatif') renderWhatIfResult();
+      if (STATE.activeView === 'rules') renderRulesPanel();
+      if (STATE.dossierId) renderDossier(STATE.dossierId);
+    };
     document.querySelectorAll('.lang-btn').forEach((btn) =>
+      btn.addEventListener('click', () => onSwitchLang(btn.dataset.lang))
+    );
+    const langToggleBtn = document.getElementById('btn-lang-toggle');
+    if (langToggleBtn) {
+      langToggleBtn.addEventListener('click', () => onSwitchLang(isZh() ? 'en' : 'zh'));
+    }
+
+    document.querySelectorAll('.nav-tab, .mb-tab').forEach((btn) =>
       btn.addEventListener('click', () => {
-        setLang(btn.dataset.lang);
-        applyStaticI18n();
-        if (STATE.whatIf?.titlePair) {
-          STATE.whatIf.name = L(STATE.whatIf.titlePair[0], STATE.whatIf.titlePair[1]);
-        }
-        buildH2HPresetsUI();
-        buildWeightLabUI();
-        renderSavedProfilesBar();
-        renderWhatIfEditor();
-        updateTopStatus();
-        applyDensityUI();
-        renderLiveStrip();
-        renderLeaderboard();
-        renderCompareDock();
-        if (STATE.cmdOpen) renderCmdResults();
-        if (STATE.activeView === 'compare') renderCompare();
-        if (STATE.activeView === 'franchises') renderFranchisesPanel();
-        if (STATE.activeView === 'sim5v5') renderSim5v5Panel();
-        if (STATE.activeView === 'weightlab') { syncLabTabUI(); renderLabPreview(); renderMonteCarloPanel(); }
-        if (STATE.activeView === 'whatif') renderWhatIfResult();
-        if (STATE.activeView === 'rules') renderRulesPanel();
-        if (STATE.dossierId) renderDossier(STATE.dossierId);
+        if (STATE.liveHubOpen) closeLiveHub();
+        switchView(btn.dataset.view);
       })
     );
-    document.querySelectorAll('.nav-tab').forEach((btn) =>
-      btn.addEventListener('click', () => switchView(btn.dataset.view))
+
+    // Rankings contextual sub-bar (Leaderboard | Franchises | Drafts | All-Decade)
+    document.querySelectorAll('#rankings-subbar .subbar-tab').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const sub = btn.dataset.rsub;
+        if (sub === 'leaderboard') {
+          switchView('leaderboard');
+        } else {
+          STATE.franchiseSubtab = sub;
+          switchView('franchises');
+        }
+      })
     );
+    // Formula Lab contextual sub-bar (Weight Lab | What-If Sandbox)
+    document.querySelectorAll('#formula-subbar .subbar-tab').forEach((btn) =>
+      btn.addEventListener('click', () => switchView(btn.dataset.fsub))
+    );
+
+    // Consolidated Weight Lab 4-tab Inspector
+    document.querySelectorAll('#lab-preview-tabs .lab-ptab').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        STATE.labPreviewTab = btn.dataset.ptab;
+        syncLabPreviewTabUI();
+      })
+    );
+
+    // WeChat Swipe-Back & Browser Back Button overlay handling
+    window.addEventListener('popstate', (e) => {
+      if (suppressNextPop) {
+        suppressNextPop = false;
+        return;
+      }
+      if (STATE.cmdOpen) { closeCmdPalette(true); return; }
+      if (STATE.liveHubOpen) { closeLiveHub(true); return; }
+      if (STATE.dossierId) { closeDossier(true); return; }
+      if (e.state?.view && e.state.view !== STATE.activeView) {
+        switchView(e.state.view, true);
+      }
+    });
 
     // Filter Popover, Time-Travel Drawer & Column Density Controls
     const filterPop = document.getElementById('filter-popover');
@@ -3006,7 +3227,7 @@ async function init() {
       if (e.key === 'Escape') {
         if (STATE.cmdOpen) { closeCmdPalette(); return; }
         if (STATE.filtersOpen) { STATE.filtersOpen = false; filterPop.hidden = true; return; }
-        if (STATE.liveHubOpen) { STATE.liveHubOpen = false; renderLiveStrip(); return; }
+        if (STATE.liveHubOpen) { closeLiveHub(); return; }
         if (STATE.dossierId) { closeDossier(); return; }
       }
       if (STATE.dossierId && !STATE.cmdOpen && !inField) {
@@ -3044,6 +3265,7 @@ async function init() {
             maxYear: activeMaxYear(),
             honorKeys: STATE.db?.meta?.honor_keys || null,
             honorAvail: STATE.db?.meta?.honor_avail || null,
+            completedSeason: completedSeason(),
           }
         );
         const ms = Math.round(performance.now() - t0);
@@ -3124,7 +3346,8 @@ async function init() {
     clonePlayerIntoWhatIf('jordami01', (o) => {
       o.seasons = o.seasons.filter((s) => s[0] <= 1998);
     }, ['Michael Jordan (Bulls Only — No Wizards)', '迈克尔·乔丹（仅公牛时期，去除奇才两年）']);
-    switchView('leaderboard');
+    switchView('leaderboard', true);
+    try { window.history.replaceState({ view: 'leaderboard' }, ''); } catch { /* ignore */ }
     if (hashWeights) showToast('Loaded custom formula weights from shared URL!');
     await pollLiveStatus();
     setInterval(pollLiveStatus, 60000);

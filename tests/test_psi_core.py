@@ -1,0 +1,153 @@
+"""Automated Python Unit, Data Contract & Security Test Suite for NBA PSI v1.4."""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
+
+import build_psi_database as bpd
+import io_utils
+import launch_calculator as lc
+
+
+class TestNameNormalizationAndIO(unittest.TestCase):
+    def test_turkish_and_european_transliteration(self):
+        self.assertEqual(bpd.norm_name("Ömer Aşık"), "omer asik")
+        self.assertEqual(bpd.norm_name("Alperen Şengün"), "alperen sengun")
+        self.assertEqual(bpd.norm_name("Nikola Jokić"), "nikola jokic")
+        self.assertEqual(bpd.norm_name("Kristaps Porziņģis"), "kristaps porzingis")
+
+    def test_initial_collapse_and_aliases(self):
+        self.assertEqual(bpd.norm_name("A.J. Green"), "aj green")
+        self.assertEqual(bpd.norm_name("AJ Green"), "aj green")
+        self.assertEqual(bpd.norm_name("C.J. McCollum"), "cj mccollum")
+        self.assertEqual(bpd.norm_name("Ronald Holland II"), "ron holland")
+        self.assertEqual(bpd.norm_name("Micheal Ray Richardson"), "michael ray richardson")
+        self.assertEqual(bpd.norm_name("Flip Murray"), "ronald murray")
+        self.assertEqual(bpd.norm_name("World B. Free"), "world b free")
+
+    def test_atomic_write_and_os_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "sample.json"
+            io_utils.atomic_write_json(p, {"ok": True, "n": 42})
+            self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"ok": True, "n": 42})
+            # Ensure no leftover .tmp files exist
+            leftovers = [x for x in Path(td).iterdir() if x.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+            lock_path = Path(td) / ".test.lock"
+            with io_utils.os_file_lock(lock_path, blocking=False):
+                with self.assertRaises(io_utils.SyncLockError):
+                    with io_utils.os_file_lock(lock_path, blocking=False):
+                        pass
+
+
+class TestDatabaseContractsAndInvariants(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db_path = ROOT / "app" / "data" / "psi_database.json"
+        cls.db = json.loads(db_path.read_text(encoding="utf-8"))
+        cls.by_id = {p["id"]: p for p in cls.db["players"]}
+        audit_path = ROOT / "data" / "processed" / "build_audit_report.json"
+        cls.audit = json.loads(audit_path.read_text(encoding="utf-8"))
+
+    def test_meta_schema_and_franchise_lineage(self):
+        meta = self.db["meta"]
+        self.assertEqual(len(meta["season_cols"]), 22)
+        self.assertEqual(meta["season_cols"][20], "gs")
+        self.assertEqual(meta["season_cols"][21], "pos")
+        self.assertGreaterEqual(meta["completed_season"], 2026)
+
+        fr_by_id = {f["id"]: f for f in meta["franchises"]}
+        self.assertEqual(len(fr_by_id), 30)
+        for fid, f in fr_by_id.items():
+            self.assertIn(f["conference"], ("E", "W"), f"Missing conference on {fid}")
+            self.assertIn(fid, f["codes"], f"Missing self code on {fid}")
+
+        self.assertIn("SEA", fr_by_id["OKC"]["codes"])
+        self.assertIn("MNL", fr_by_id["LAL"]["codes"])
+        self.assertIn("PHW", fr_by_id["GSW"]["codes"])
+        self.assertIn("SFW", fr_by_id["GSW"]["codes"])
+        self.assertIn("NJN", fr_by_id["BKN"]["codes"])
+        self.assertIn("NYA", fr_by_id["BKN"]["codes"])
+        self.assertEqual(fr_by_id["BKN"]["conference"], "E")
+
+    def test_zero_nan_inf_and_unique_ids(self):
+        ids = [p["id"] for p in self.db["players"]]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate player IDs found")
+        for p in self.db["players"]:
+            for s in p["s"]:
+                self.assertEqual(len(s), 22, f"Bad season row len on {p['id']}")
+                for idx in (12, 13, 14, 15):
+                    v = s[idx]
+                    self.assertTrue(isinstance(v, (int, float)) and math.isfinite(v), f"Non-finite value on {p['id']}")
+
+    def test_no_split_active_players_and_preset_ids_valid(self):
+        self.assertNotIn("live_ajgreen", self.by_id)
+        self.assertNotIn("live_ronaldhollandii", self.by_id)
+        self.assertIn("greenaj01", self.by_id)
+        self.assertIn("hollaro01", self.by_id)
+        # Bill Wennington (1996 Bulls preset fix)
+        self.assertIn("wennibi01", self.by_id)
+        self.assertEqual(self.by_id["wennibi01"]["n"], "Bill Wennington")
+
+    def test_zero_unresolved_curated_honors(self):
+        unres = self.audit.get("unresolved_by_source", {})
+        curated_sources = {
+            "fmvp", "aba_fmvp", "cfmvp", "cup_mvp", "cup_all_tourn", "asg_mvp",
+            "aba_asg_mvp", "hustle", "teammate", "sportsmanship", "citizenship",
+            "social_justice", "asg_event", "pow_csv", "pow_supp", "pom_verified",
+            "dpom", "rom_verified", "nba_75", "nba_50", "extra_2026_awards",
+            "extra_2026_shares", "extra_2026_teams",
+        }
+        for src in curated_sources:
+            self.assertEqual(unres.get(src, []), [], f"Unresolved curated honor names in {src}: {unres.get(src)}")
+
+    def test_domain_invariants(self):
+        top3 = {self.db["players"][i]["id"] for i in range(3)}
+        self.assertEqual(top3, {"jordami01", "jamesle01", "abdulka01"})
+
+        # Context-weighted championship archetypes
+        def ring_arch(pid: str, yr: int) -> str:
+            for r in self.by_id[pid].get("rm", []):
+                if r[0] == yr:
+                    return r[2]
+            return ""
+
+        self.assertEqual(ring_arch("nowitdi01", 2011), "Solo Carry")
+        self.assertEqual(ring_arch("billuch01", 2004), "Ensemble")
+        self.assertEqual(ring_arch("duranke01", 2017), "Big Three")
+        self.assertEqual(ring_arch("jamesle01", 2012), "Star Duo")
+
+        # 2017 KD has exact gs & pos exported so he starts on 2017 GSW
+        kd17 = [s for s in self.by_id["duranke01"]["s"] if s[0] == 2017][0]
+        self.assertGreaterEqual(kd17[20], 60)
+        self.assertIn(kd17[21], ("SF", "PF"))
+
+
+class TestLauncherSecurity(unittest.TestCase):
+    def test_localhost_origin_guard(self):
+        self.assertTrue(lc._is_safe_local_origin(""))
+        self.assertTrue(lc._is_safe_local_origin("http://127.0.0.1:8765"))
+        self.assertTrue(lc._is_safe_local_origin("http://localhost:8765"))
+        self.assertFalse(lc._is_safe_local_origin("https://evil.example"))
+        self.assertFalse(lc._is_safe_local_origin("https://127.0.0.1.evil.example"))
+
+    def test_rfc9110_range_parser(self):
+        self.assertEqual(lc._parse_single_range("bytes=0-99", 1000), (0, 99))
+        self.assertEqual(lc._parse_single_range("bytes=500-", 1000), (500, 999))
+        self.assertEqual(lc._parse_single_range("bytes=-100", 1000), (900, 999))
+        self.assertIsNone(lc._parse_single_range("bytes=1200-1300", 1000))
+        self.assertIsNone(lc._parse_single_range("bytes=500-400", 1000))
+
+
+if __name__ == "__main__":
+    unittest.main()

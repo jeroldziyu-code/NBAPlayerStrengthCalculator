@@ -346,7 +346,7 @@ function renderMatchupMode(container, state, cb) {
     const winName = s.winnerSide === 'A' ? nameA : nameB;
     const winColor = s.winnerSide === 'A' ? 'var(--nba-blue)' : 'var(--nba-red)';
     simResultHtml += `
-      <div class="panel-card" style="margin-bottom:14px">
+      <div id="sim-series-result" class="panel-card ${sim.flashTarget === 'series' ? 'result-flash' : ''}" style="margin-bottom:14px">
         <div class="section-head">
           <h3 style="color:${winColor}">${L(`Series Result: ${esc(winName)} Wins ${Math.max(s.wA, s.wB)}–${Math.min(s.wA, s.wB)}`, `系列赛结果：${esc(winName)} 以 ${Math.max(s.wA, s.wB)}–${Math.min(s.wA, s.wB)} 胜出`)}</h3>
           <span class="psi-pill" style="background:${s.winnerSide === 'A' ? 'var(--nba-blue-soft)' : 'var(--nba-red-soft)'};color:${winColor};font-size:14px">
@@ -405,7 +405,7 @@ function renderMatchupMode(container, state, cb) {
   if (sim.lastMC && bothComplete) {
     const mc = sim.lastMC;
     simResultHtml += `
-      <div class="panel-card" style="margin-bottom:14px">
+      <div id="sim-mc-result" class="panel-card ${sim.flashTarget === 'mc' ? 'result-flash' : ''}" style="margin-bottom:14px">
         <div class="section-head">
           <h3>${L(`${mc.nTrials.toLocaleString()}-Series Monte Carlo Simulation`, `${mc.nTrials.toLocaleString()} 轮系列赛蒙特卡洛模拟`)}</h3>
           <span class="brand-meta">${L('Avg Series Length', '平均场次')}: ${mc.avgGames.toFixed(2)} ${L('games', '场')}</span>
@@ -492,6 +492,32 @@ function renderMatchupMode(container, state, cb) {
       </div>`
     : '';
 
+  const oddsRibbonHtml = bothComplete
+    ? (() => {
+        const pA = odds.seriesWinProbA * 100;
+        const pB = odds.seriesWinProbB * 100;
+        return `
+          <div id="sim-odds-ribbon" class="sim-odds-ribbon" role="region" aria-label="${L('Live Matchup Odds', '实时系列赛胜率')}">
+            <div class="sim-odds-side is-a">
+              <span class="sim-odds-name">${esc(nameA)}</span>
+              <strong class="num">${pA.toFixed(1)}%</strong>
+            </div>
+            <div class="sim-odds-meter" aria-hidden="true">
+              <span class="sim-odds-fill-a" style="width:${Math.max(8, Math.min(92, pA)).toFixed(1)}%"></span>
+              <span class="sim-odds-fill-b" style="width:${Math.max(8, Math.min(92, pB)).toFixed(1)}%"></span>
+            </div>
+            <div class="sim-odds-side is-b">
+              <strong class="num">${pB.toFixed(1)}%</strong>
+              <span class="sim-odds-name">${esc(nameB)}</span>
+            </div>
+            <div class="sim-odds-cta">
+              <button id="btn-ribbon-series" class="btn btn-sm btn-primary" type="button">${L('Sim 7-Game', '模拟7场')}</button>
+              <button id="btn-ribbon-mc" class="btn btn-sm btn-red" type="button">${L('1,000× MC', '千轮模拟')}</button>
+            </div>
+          </div>`;
+      })()
+    : '';
+
   container.innerHTML = `
     <div class="preset-chips" id="sim-presets">
       ${SIM_PRESETS.map((pr) => `<button class="chip ${sim.activePreset === pr.id ? 'active' : ''}" data-sp="${pr.id}">${esc(isZh() ? pr.nameZh : pr.name)}</button>`).join('')}
@@ -515,6 +541,8 @@ function renderMatchupMode(container, state, cb) {
       </div>
     </div>
 
+    ${oddsRibbonHtml}
+
     <div class="sim-rosters-grid">
       ${renderTeamCard('A', nameA, sim.teamA, evalA)}
       ${renderTeamCard('B', nameB, sim.teamB, evalB)}
@@ -534,6 +562,10 @@ function renderMatchupMode(container, state, cb) {
   document.getElementById('btn-sim-swap').addEventListener('click', () => cb.swapSides());
   document.getElementById('btn-sim-series').addEventListener('click', () => cb.runSeries());
   document.getElementById('btn-sim-mc').addEventListener('click', () => cb.runSeriesMC());
+  const rSer = document.getElementById('btn-ribbon-series');
+  if (rSer) rSer.addEventListener('click', () => cb.runSeries());
+  const rMc = document.getElementById('btn-ribbon-mc');
+  if (rMc) rMc.addEventListener('click', () => cb.runSeriesMC());
 
   container.querySelectorAll('.sim-team-name').forEach((inp) =>
     inp.addEventListener('change', () => cb.renameSide(inp.dataset.side, inp.value))

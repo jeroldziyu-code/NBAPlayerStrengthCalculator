@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="format-detection" content="telephone=no" />
-  <meta name="description" content="All-Time (1947–2027) NBA Player Strength Calculator (PSI v1.4) featuring 5,481 players, live 2026–27 rankings, Head-to-Head verdicts, interactive Weight Lab, and an 8-man Year-by-Year Simulation Lab." />
+  <meta name="description" content="All-Time (1947–2027) NBA Player Strength Calculator (PSI v1.4) featuring 5,479 players, live 2026–27 rankings, Head-to-Head verdicts, interactive Weight Lab, and an 8-man Year-by-Year Simulation Lab." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://nba-psi-calculator.netlify.app/" />
   <meta property="og:title" content="NBA Player Strength Calculator (PSI v1.4) &amp; Simulation Lab" />
-  <meta property="og:description" content="Explore all 5,481 NBA/ABA players (1947–2027), customize the ranking formula live, and simulate cross-era 8-man matchups, 82-game seasons, and 16-team playoff brackets." />
+  <meta property="og:description" content="Explore all 5,479 NBA/ABA players (1947–2027), customize the ranking formula live, and simulate cross-era 8-man matchups, 82-game seasons, and 16-team playoff brackets." />
   <meta property="og:image" content="https://nba-psi-calculator.netlify.app/assets/psi_v14_explainer_poster.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <title>NBA Player Strength Calculator (PSI v1.4 · Live All-Time, Franchises &amp; Simulation Lab)</title>
@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- SLIM NBA TRI-COLOR BROADCAST HEADER -->
+  <!-- SLIM 1-ROW NBA TRI-COLOR BROADCAST HEADER (5 PRIMARY TABS) -->
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -31,69 +31,87 @@
         </div>
       </div>
 
-      <nav class="nav-tabs" role="tablist">
-        <button class="nav-tab active" data-view="leaderboard" data-i18n="nav_leaderboard">Leaderboard</button>
-        <button class="nav-tab" data-view="compare" data-i18n="nav_compare">Head-to-Head</button>
-        <button class="nav-tab" data-view="franchises" data-i18n="nav_franchises">Franchises &amp; Drafts</button>
-        <button class="nav-tab" data-view="sim5v5" data-i18n="nav_sim5v5">Simulation Lab</button>
-        <button class="nav-tab" data-view="weightlab" data-i18n="nav_weightlab">Weight Lab</button>
-        <button class="nav-tab" data-view="whatif" data-i18n="nav_whatif">What-If</button>
-        <button class="nav-tab" data-view="rules" data-i18n="nav_rules">Why This Ranking</button>
+      <nav class="nav-tabs" role="tablist" aria-label="Primary Navigation">
+        <button class="nav-tab active" data-view="leaderboard" data-nav-group="rankings" data-i18n="nav_rankings">Rankings</button>
+        <button class="nav-tab" data-view="compare" data-nav-group="compare" data-i18n="nav_compare">Compare</button>
+        <button class="nav-tab" data-view="sim5v5" data-nav-group="sim5v5" data-i18n="nav_sim5v5">Sim Lab</button>
+        <button class="nav-tab" data-view="weightlab" data-nav-group="formula" data-i18n="nav_formula">Formula Lab</button>
+        <button class="nav-tab" data-view="rules" data-nav-group="rules" data-i18n="nav_rules">Why PSI</button>
       </nav>
 
       <div class="topbar-right">
-        <div class="scope-switch" role="group" aria-label="Era Scope">
-          <button class="scope-btn active" data-scope="alltime" data-i18n="scope_alltime">All-Time (1947–2027)</button>
-          <button class="scope-btn" data-scope="postmerger" data-i18n="scope_postmerger">Post-Merger (1976+)</button>
-        </div>
+        <div class="status-pill" id="weight-status-pill" hidden>PSI v1.4 Default</div>
 
-        <button id="btn-live-hub" class="live-trigger-btn" title="Open Live 2026–27 NBA Sync, Scoreboard &amp; Movers">
+        <button id="btn-live-hub" class="live-trigger-btn" type="button" title="Open Live 2026–27 NBA Sync, Scoreboard &amp; Movers">
           <span class="live-dot" id="live-dot"></span>
           <span id="live-trigger-label" class="num">2026–27 LIVE</span>
         </button>
 
-        <button id="btn-cmd-open" class="quick-jump-btn" title="Quick jump to any player (/ or Ctrl+K)">
-          <span data-i18n="btn_quick_jump">Quick Jump</span>
+        <button id="btn-cmd-open" class="quick-jump-btn" type="button" title="Quick jump to any player (/ or Ctrl+K)" aria-label="Quick player search">
+          <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <span class="kbd-key">/</span>
         </button>
 
-        <div class="lang-switch" role="group" aria-label="Language">
-          <button class="lang-btn active" data-lang="en">EN</button>
-          <button class="lang-btn" data-lang="zh">中文</button>
-        </div>
-
-        <div class="status-pill" id="weight-status-pill" hidden>PSI v1.4 Default</div>
-      </div>
-    </div>
-
-    <!-- ON-DEMAND COLLAPSIBLE LIVE NBA SYNC / SCOREBOARD / MOVERS PANEL -->
-    <div class="live-hub-panel" id="live-hub-panel" hidden>
-      <div class="live-hub-inner">
-        <div class="live-strip-main">
-          <div class="live-strip-left">
-            <span class="live-badge" id="live-badge">2026–27 LIVE</span>
-            <span class="tag tag-prov" id="live-prov-badge" data-i18n="live_prov" data-i18n-title="live_prov_title" title="In-progress 2026–27 stats are pro-rated and provisional until playoffs conclude">PROVISIONAL</span>
-            <span class="live-status-text" id="live-status-text">Checking official NBA feed…</span>
-          </div>
-          <div class="live-strip-actions">
-            <button id="btn-toggle-live" class="btn btn-sm btn-live-on">Live 2026–27: ON</button>
-            <button id="btn-toggle-movers" class="btn btn-sm" data-i18n="btn_movers" data-i18n-title="btn_movers_title">Movers</button>
-            <button id="btn-toggle-games" class="btn btn-sm" data-i18n="btn_scoreboard" data-i18n-title="btn_scoreboard_title">Scoreboard</button>
-            <button id="btn-sync-now" class="btn btn-sm btn-primary" data-i18n="btn_sync" data-i18n-title="btn_sync_title">Sync Now</button>
-            <button id="btn-close-live-hub" class="btn btn-sm btn-ghost" title="Close">✕</button>
-          </div>
-        </div>
-        <div class="live-games-drawer" id="live-movers-drawer" hidden></div>
-        <div class="live-games-drawer" id="live-games-drawer" hidden></div>
+        <button id="btn-lang-toggle" class="lang-toggle-btn" type="button" aria-label="Switch language">中文</button>
       </div>
     </div>
   </header>
+
+  <!-- DETACHED LIVE HUB OVERLAY (DESKTOP POPOVER / MOBILE BOTTOM SHEET) -->
+  <div id="live-hub-backdrop" class="live-hub-backdrop" hidden></div>
+  <div class="live-hub-panel" id="live-hub-panel" role="dialog" aria-label="Live NBA Sync &amp; Scoreboard" hidden>
+    <div class="live-hub-handle" aria-hidden="true"></div>
+    <div class="live-hub-inner">
+      <div class="live-strip-main">
+        <div class="live-strip-left">
+          <span class="live-badge" id="live-badge">2026–27 LIVE</span>
+          <span class="tag tag-prov" id="live-prov-badge" data-i18n="live_prov" data-i18n-title="live_prov_title" title="In-progress 2026–27 stats are pro-rated and provisional until playoffs conclude">PROVISIONAL</span>
+          <span class="live-status-text" id="live-status-text">Checking official NBA feed…</span>
+        </div>
+        <div class="live-strip-actions">
+          <button id="btn-toggle-live" class="btn btn-sm btn-live-on" type="button">Live 2026–27: ON</button>
+          <button id="btn-toggle-movers" class="btn btn-sm" type="button" data-i18n="btn_movers" data-i18n-title="btn_movers_title">Movers</button>
+          <button id="btn-toggle-games" class="btn btn-sm" type="button" data-i18n="btn_scoreboard" data-i18n-title="btn_scoreboard_title">Scoreboard</button>
+          <button id="btn-sync-now" class="btn btn-sm btn-primary" type="button" data-i18n="btn_sync" data-i18n-title="btn_sync_title">Sync Now</button>
+          <button id="btn-close-live-hub" class="btn btn-sm btn-ghost" type="button" title="Close" aria-label="Close Live Hub">✕</button>
+        </div>
+      </div>
+      <div class="live-games-drawer" id="live-movers-drawer" hidden></div>
+      <div class="live-games-drawer" id="live-games-drawer" hidden></div>
+    </div>
+  </div>
 
   <main class="container">
     <div id="live-toast" class="live-toast" role="status" aria-live="polite" hidden></div>
 
     <div id="loading-banner" class="loading-banner" data-i18n="loading_text">
       Loading full All-Time &amp; Live 2026–27 NBA/ABA dataset…
+    </div>
+
+    <!-- CONTEXTUAL SUB-BAR: RANKINGS GROUP (LEADERBOARD · FRANCHISES · DRAFTS · ALL-DECADE + ERA SCOPE) -->
+    <div id="rankings-subbar" class="section-subbar">
+      <div class="subbar-tabs" role="tablist" aria-label="Rankings Views">
+        <button class="subbar-tab active" data-rsub="leaderboard" data-i18n="sub_leaderboard">Leaderboard</button>
+        <button class="subbar-tab" data-rsub="franchise" data-i18n="sub_franchises">Franchises</button>
+        <button class="subbar-tab" data-rsub="drafts" data-i18n="sub_drafts">Draft Classes</button>
+        <button class="subbar-tab" data-rsub="decades" data-i18n="sub_decades">All-Decade</button>
+      </div>
+      <div class="scope-switch" role="group" aria-label="Era Scope">
+        <button class="scope-btn active" data-scope="alltime" data-i18n="scope_alltime">All-Time (1947–2027)</button>
+        <button class="scope-btn" data-scope="postmerger" data-i18n="scope_postmerger">Post-Merger (1976+)</button>
+      </div>
+    </div>
+
+    <!-- CONTEXTUAL SUB-BAR: FORMULA LAB GROUP (WEIGHT LAB · WHAT-IF SANDBOX) -->
+    <div id="formula-subbar" class="section-subbar" hidden>
+      <div class="subbar-tabs" role="tablist" aria-label="Formula Lab Modes">
+        <button class="subbar-tab active" data-fsub="weightlab" data-i18n="nav_weightlab">Weight Lab</button>
+        <button class="subbar-tab" data-fsub="whatif" data-i18n="nav_whatif">What-If Sandbox</button>
+      </div>
+      <div class="scope-switch" role="group" aria-label="Era Scope">
+        <button class="scope-btn active" data-scope="alltime" data-i18n="scope_alltime">All-Time (1947–2027)</button>
+        <button class="scope-btn" data-scope="postmerger" data-i18n="scope_postmerger">Post-Merger (1976+)</button>
+      </div>
     </div>
 
     <!-- VIEW 1: LEADERBOARD -->
@@ -157,8 +175,8 @@
           <span data-i18n="btn_time_travel">Time-Travel</span>: <strong class="num" id="time-cutoff-label">Live 2027</strong> <span>▾</span>
         </button>
 
-        <div style="margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <button id="btn-col-density" class="btn btn-sm" type="button" data-i18n="btn_density_full">All Columns</button>
+        <div class="lb-rail-right">
+          <button id="btn-col-density" class="btn btn-sm desktop-only-btn" type="button" data-i18n="btn_density_full">All Columns</button>
           <button id="btn-export-csv" class="btn btn-sm" type="button" data-i18n="btn_export_csv">Export CSV</button>
         </div>
       </div>
@@ -197,7 +215,7 @@
       <!-- TOP-3 EDITORIAL PODIUM STRIP -->
       <div id="lb-podium" class="podium-section"></div>
 
-      <!-- ZERO-OVERFLOW RESPONSIVE TABLE -->
+      <!-- ZERO-OVERFLOW RESPONSIVE TABLE (3-ZONE MOBILE LIST ON <= 640px) -->
       <div class="table-wrap">
         <table id="lb-table" class="rank-table compact-mode">
           <thead>
@@ -250,9 +268,9 @@
       <div id="compare-body"></div>
     </section>
 
-    <!-- VIEW 3: FRANCHISES, DRAFT CLASSES & ALL-DECADE TEAMS -->
+    <!-- VIEW 3: FRANCHISES, DRAFT CLASSES & ALL-DECADE TEAMS (SUB-VIEWS OF RANKINGS) -->
     <section id="view-franchises" class="view-panel">
-      <div class="subtab-bar" id="fr-subtabs">
+      <div id="fr-subtabs" hidden>
         <button class="chip active" data-sub="franchise" data-i18n="fr_tab_rushmore">Franchise Mt. Rushmore (30 Teams)</button>
         <button class="chip" data-sub="drafts" data-i18n="fr_tab_drafts">Greatest NBA Draft Classes (1947–2026)</button>
         <button class="chip" data-sub="decades" data-i18n="fr_tab_decades">All-Decade Starting 5s</button>
@@ -280,7 +298,7 @@
       <div id="sim5v5-body"></div>
     </section>
 
-    <!-- VIEW 5: SEGMENTED FORMULA WEIGHT LAB -->
+    <!-- VIEW 5: SEGMENTED FORMULA WEIGHT LAB (VIEWPORT-LOCKED 4-TAB INSPECTOR) -->
     <section id="view-weightlab" class="view-panel">
       <div class="panel-card" style="margin-bottom:12px;padding:11px 14px">
         <div class="profiles-bar">
@@ -308,40 +326,51 @@
           <div id="lab-sliders-col"></div>
         </div>
 
+        <!-- SINGLE VIEWPORT-LOCKED 4-TAB INSPECTOR CARD -->
         <div class="sticky-preview">
-          <div class="panel-card" style="margin-bottom:12px">
-            <div class="section-head">
-              <h3 data-i18n="lab_top15_title">Live Top 15 Preview</h3>
-              <button id="btn-reset-weights" class="btn btn-sm" data-i18n="btn_reset_v14">Reset to PSI v1.4</button>
+          <div class="panel-card lab-inspector-card" id="lab-inspector-card">
+            <div class="lab-inspector-head">
+              <div class="lab-preview-tabs" id="lab-preview-tabs" role="tablist">
+                <button class="lab-ptab active" data-ptab="top15" data-i18n="lab_ptab_top15">Top 15</button>
+                <button class="lab-ptab" data-ptab="watchlist" data-i18n="lab_ptab_watch">Watchlist</button>
+                <button class="lab-ptab" data-ptab="movers" data-i18n="lab_ptab_movers">Movers</button>
+                <button class="lab-ptab" data-ptab="mc" data-i18n="lab_ptab_mc">MC Audit</button>
+              </div>
+              <button id="btn-reset-weights" class="btn btn-sm" data-i18n="btn_reset_v14">Reset v1.4</button>
             </div>
-            <div id="lab-preview-table"></div>
-          </div>
 
-          <div class="panel-card" id="lab-watchlist-card" style="margin-bottom:12px">
-            <div class="section-head">
-              <h3 data-i18n="lab_watchlist_title">Pinned Watchlist Tracker</h3>
-              <div class="autocomplete-wrap" style="width:165px">
-                <input id="lab-watch-input" class="input" style="width:100%;height:26px;font-size:11.5px" data-i18n-placeholder="lab_watchlist_ph" placeholder="+ Pin player to watch…" />
-                <div id="lab-watch-list" class="autocomplete-list"></div>
+            <div class="lab-inspector-body">
+              <div class="lab-ppane active" data-ppane="top15">
+                <div id="lab-preview-table"></div>
+              </div>
+
+              <div class="lab-ppane" data-ppane="watchlist" hidden>
+                <div class="section-head" style="margin-bottom:8px">
+                  <span class="kpi-label" data-i18n="lab_watchlist_title">Pinned Watchlist Tracker</span>
+                  <div class="autocomplete-wrap" style="width:175px">
+                    <input id="lab-watch-input" class="input" style="width:100%;height:28px;font-size:12px" data-i18n-placeholder="lab_watchlist_ph" placeholder="+ Pin player to watch…" />
+                    <div id="lab-watch-list" class="autocomplete-list"></div>
+                  </div>
+                </div>
+                <div id="lab-watchlist-body"></div>
+              </div>
+
+              <div class="lab-ppane" data-ppane="movers" hidden>
+                <div class="section-head" style="margin-bottom:8px">
+                  <span class="kpi-label" data-i18n="lab_movers_title">Biggest Top-100 Movers</span>
+                  <span class="brand-meta" data-i18n="lab_movers_sub">vs. Default PSI v1.4</span>
+                </div>
+                <div id="lab-movers"></div>
+              </div>
+
+              <div class="lab-ppane" data-ppane="mc" hidden>
+                <div class="section-head" style="margin-bottom:8px">
+                  <span class="kpi-label" data-i18n="lab_mc_title">Monte Carlo Rank-Interval Audit</span>
+                  <button id="btn-run-mc-audit" class="btn btn-sm btn-primary" data-i18n="btn_run_mc">Run 300-Trial Audit</button>
+                </div>
+                <div id="lab-mc-body"></div>
               </div>
             </div>
-            <div id="lab-watchlist-body"></div>
-          </div>
-
-          <div class="panel-card" style="margin-bottom:12px">
-            <div class="section-head">
-              <h3 data-i18n="lab_movers_title">Biggest Top-100 Movers</h3>
-              <span class="brand-meta" data-i18n="lab_movers_sub">vs. Default PSI v1.4</span>
-            </div>
-            <div id="lab-movers"></div>
-          </div>
-
-          <div class="panel-card" id="lab-mc-card">
-            <div class="section-head">
-              <h3 data-i18n="lab_mc_title">Monte Carlo Rank-Interval Audit</h3>
-              <button id="btn-run-mc-audit" class="btn btn-sm btn-primary" data-i18n="btn_run_mc">Run 300-Trial Audit</button>
-            </div>
-            <div id="lab-mc-body"></div>
           </div>
         </div>
       </div>
@@ -371,6 +400,30 @@
     </section>
   </main>
 
+  <!-- MOBILE FIXED BOTTOM 5-TAB THUMB BAR (WECHAT / PHONE <= 640px) -->
+  <nav class="mobile-bottom-nav" role="tablist" aria-label="Mobile Navigation">
+    <button class="mb-tab active" data-view="leaderboard" data-nav-group="rankings" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+      <span data-i18n="mnav_rank">Rank</span>
+    </button>
+    <button class="mb-tab" data-view="compare" data-nav-group="compare" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>
+      <span data-i18n="mnav_h2h">H2H</span>
+    </button>
+    <button class="mb-tab" data-view="sim5v5" data-nav-group="sim5v5" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.93 4.93c4.08 2.64 10.06 2.64 14.14 0"/><path d="M4.93 19.07c4.08-2.64 10.06-2.64 14.14 0"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+      <span data-i18n="mnav_sim">Sim</span>
+    </button>
+    <button class="mb-tab" data-view="weightlab" data-nav-group="formula" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+      <span data-i18n="mnav_lab">Lab</span>
+    </button>
+    <button class="mb-tab" data-view="rules" data-nav-group="rules" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+      <span data-i18n="mnav_rules">Rules</span>
+    </button>
+  </nav>
+
   <!-- FLOATING 2-SLOT COMPARE DOCK -->
   <div id="compare-dock" class="compare-dock" hidden></div>
 
@@ -379,8 +432,8 @@
     <div class="cmd-dialog" role="dialog" aria-label="Quick Player Search">
       <div class="cmd-input-wrap">
         <span style="font-weight:800;color:var(--nba-blue);font-family:var(--font-mono)">/</span>
-        <input id="cmd-input" class="cmd-input" type="search" data-i18n-placeholder="cmd_placeholder" placeholder="Jump to any of 5,481 NBA/ABA players (EN / 中文 / Team)…" />
-        <button id="cmd-close" class="btn btn-sm btn-ghost">Esc</button>
+        <input id="cmd-input" class="cmd-input" type="search" data-i18n-placeholder="cmd_placeholder" placeholder="Jump to any of 5,479 NBA/ABA players (EN / 中文 / Team)…" />
+        <button id="cmd-close" class="btn btn-sm btn-ghost" type="button">Esc</button>
       </div>
       <div id="cmd-results" class="cmd-results"></div>
       <div class="cmd-foot" data-i18n="cmd_hint">↑↓ Navigate · Enter Open Dossier · Shift+Enter Pin to Compare · Esc Close</div>

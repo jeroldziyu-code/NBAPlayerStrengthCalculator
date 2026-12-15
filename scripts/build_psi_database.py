@@ -28,7 +28,9 @@ Outputs:
 
 from __future__ import annotations
 
+import argparse
 import csv
+import io
 import json
 import math
 import re
@@ -36,6 +38,7 @@ import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
+from io_utils import atomic_write_json, atomic_write_text
 from official_honors_registry import (
     ABA_ASG_MVP,
     ABA_CHAMPIONS,
@@ -72,6 +75,8 @@ SUMITRO = RAW / "sumitro"
 LIVE_STATUS = ROOT / "data" / "processed" / "live_status.json"
 LIVE_RS_CSV = RAW / "billmill" / "live_season_rs.csv"
 LIVE_PO_CSV = RAW / "billmill" / "live_season_po.csv"
+ALIASES_CONFIG = ROOT / "data" / "config" / "player_aliases.json"
+AUDIT_REPORT = ROOT / "data" / "processed" / "build_audit_report.json"
 RANK_HISTORY_PROC = ROOT / "data" / "processed" / "rank_history.json"
 RANK_HISTORY_APP = ROOT / "app" / "data" / "rank_history.json"
 OUT_JSON = ROOT / "app" / "data" / "psi_database.json"
@@ -87,46 +92,14 @@ SEASON_GAMES = {
     1999: 50, 2012: 66, 2020: 72, 2021: 72,
 }
 
-NAME_ALIASES = {
-    "tiny archibald": "nate archibald",
-    "anfernee hardaway": "penny hardaway",
-    "ron artest": "metta world peace",
-    "metta sandiford artest": "metta world peace",
-    "amare stoudemire": "amare stoudemire",
-    "world b free": "world b free",
-    "lloyd free": "world b free",
-    "c j mccollum": "cj mccollum",
-    "p j brown": "pj brown",
-    "j j barea": "jj barea",
-    "o g anunoby": "og anunoby",
-    "v j edgecombe": "vj edgecombe",
-    "shai gilgeous alexander": "shai gilgeous alexander",
-    "karl anthony towns": "karl anthony towns",
-    "nickeil alexander walker": "nickeil alexander walker",
-    "de aaron fox": "deaaron fox",
-    "isaiah stewart ii": "isaiah stewart",
-    "herbert jones": "herb jones",
-    "nic claxton": "nicolas claxton",
-    "cam thomas": "cameron thomas",
-    "mo williams": "maurice williams",
-    "fat lever": "lafayette lever",
-    "sleepy floyd": "eric floyd",
-    "spud webb": "anthony webb",
-    "muggsy bogues": "tyrone bogues",
-    "doc rivers": "glenn rivers",
-    "earvin johnson": "magic johnson",
-    "lew alcindor": "kareem abdul jabbar",
-    "akeem olajuwon": "hakeem olajuwon",
-    "predrag stojakovic": "peja stojakovic",
-    "nene hilario": "nene",
-    "j r smith": "jr smith",
-    "t j mcconnell": "tj mcconnell",
-    "p j tucker": "pj tucker",
-    "a c green": "ac green",
-    "b j armstrong": "bj armstrong",
-    "louis williams": "lou williams",
-    "donald watts": "slick watts",
-}
+def _load_alias_config() -> tuple[dict[str, str], set[str]]:
+    if ALIASES_CONFIG.exists():
+        cfg = json.loads(ALIASES_CONFIG.read_text(encoding="utf-8"))
+        return dict(cfg.get("aliases", {})), set(cfg.get("non_player_honors", []))
+    return {}, set()
+
+
+NAME_ALIASES, NON_PLAYER_HONORS = _load_alias_config()
 
 TEAM_ALIAS = {
     "CHH": "CHA", "CHO": "CHA", "NOH": "NOP", "NOK": "NOP",
@@ -141,37 +114,41 @@ TEAM_ALIAS = {
 }
 
 FRANCHISES_META = [
-    {"id": "ATL", "name": "Atlanta Hawks", "lineage": "ATL / STL / MLH / TRI"},
-    {"id": "BOS", "name": "Boston Celtics", "lineage": "BOS"},
-    {"id": "BKN", "name": "Brooklyn Nets", "lineage": "BKN / NJN / NYA (ABA)"},
-    {"id": "CHA", "name": "Charlotte Hornets", "lineage": "CHA / CHH / CHO"},
-    {"id": "CHI", "name": "Chicago Bulls", "lineage": "CHI"},
-    {"id": "CLE", "name": "Cleveland Cavaliers", "lineage": "CLE"},
-    {"id": "DAL", "name": "Dallas Mavericks", "lineage": "DAL"},
-    {"id": "DEN", "name": "Denver Nuggets", "lineage": "DEN / DNA / DNR (ABA)"},
-    {"id": "DET", "name": "Detroit Pistons", "lineage": "DET / FTW"},
-    {"id": "GSW", "name": "Golden State Warriors", "lineage": "GSW / SFW / PHW"},
-    {"id": "HOU", "name": "Houston Rockets", "lineage": "HOU / SDR"},
-    {"id": "IND", "name": "Indiana Pacers", "lineage": "IND / INA (ABA)"},
-    {"id": "LAC", "name": "LA Clippers", "lineage": "LAC / SDC / BUF"},
-    {"id": "LAL", "name": "Los Angeles Lakers", "lineage": "LAL / MNL"},
-    {"id": "MEM", "name": "Memphis Grizzlies", "lineage": "MEM / VAN"},
-    {"id": "MIA", "name": "Miami Heat", "lineage": "MIA"},
-    {"id": "MIL", "name": "Milwaukee Bucks", "lineage": "MIL"},
-    {"id": "MIN", "name": "Minnesota Timberwolves", "lineage": "MIN"},
-    {"id": "NOP", "name": "New Orleans Pelicans", "lineage": "NOP / NOH / NOK"},
-    {"id": "NYK", "name": "New York Knicks", "lineage": "NYK"},
-    {"id": "OKC", "name": "Oklahoma City Thunder", "lineage": "OKC / SEA SuperSonics"},
-    {"id": "ORL", "name": "Orlando Magic", "lineage": "ORL"},
-    {"id": "PHI", "name": "Philadelphia 76ers", "lineage": "PHI / SYR Nationals"},
-    {"id": "PHX", "name": "Phoenix Suns", "lineage": "PHX"},
-    {"id": "POR", "name": "Portland Trail Blazers", "lineage": "POR"},
-    {"id": "SAC", "name": "Sacramento Kings", "lineage": "SAC / KCK / CIN / ROC"},
-    {"id": "SAS", "name": "San Antonio Spurs", "lineage": "SAS / SAA / DLC (ABA)"},
-    {"id": "TOR", "name": "Toronto Raptors", "lineage": "TOR"},
-    {"id": "UTA", "name": "Utah Jazz", "lineage": "UTA / NOJ"},
-    {"id": "WAS", "name": "Washington Wizards", "lineage": "WAS / WSB / BAL Bullets"},
+    {"id": "ATL", "name": "Atlanta Hawks", "lineage": "ATL / STL / MLH / TRI", "conference": "E"},
+    {"id": "BOS", "name": "Boston Celtics", "lineage": "BOS", "conference": "E"},
+    {"id": "BKN", "name": "Brooklyn Nets", "lineage": "BKN / NJN / NYA (ABA)", "conference": "E"},
+    {"id": "CHA", "name": "Charlotte Hornets", "lineage": "CHA / CHH / CHO", "conference": "E"},
+    {"id": "CHI", "name": "Chicago Bulls", "lineage": "CHI", "conference": "E"},
+    {"id": "CLE", "name": "Cleveland Cavaliers", "lineage": "CLE", "conference": "E"},
+    {"id": "DAL", "name": "Dallas Mavericks", "lineage": "DAL", "conference": "W"},
+    {"id": "DEN", "name": "Denver Nuggets", "lineage": "DEN / DNA / DNR (ABA)", "conference": "W"},
+    {"id": "DET", "name": "Detroit Pistons", "lineage": "DET / FTW", "conference": "E"},
+    {"id": "GSW", "name": "Golden State Warriors", "lineage": "GSW / SFW / PHW", "conference": "W"},
+    {"id": "HOU", "name": "Houston Rockets", "lineage": "HOU / SDR", "conference": "W"},
+    {"id": "IND", "name": "Indiana Pacers", "lineage": "IND / INA (ABA)", "conference": "E"},
+    {"id": "LAC", "name": "LA Clippers", "lineage": "LAC / SDC / BUF", "conference": "W"},
+    {"id": "LAL", "name": "Los Angeles Lakers", "lineage": "LAL / MNL", "conference": "W"},
+    {"id": "MEM", "name": "Memphis Grizzlies", "lineage": "MEM / VAN", "conference": "W"},
+    {"id": "MIA", "name": "Miami Heat", "lineage": "MIA", "conference": "E"},
+    {"id": "MIL", "name": "Milwaukee Bucks", "lineage": "MIL", "conference": "E"},
+    {"id": "MIN", "name": "Minnesota Timberwolves", "lineage": "MIN", "conference": "W"},
+    {"id": "NOP", "name": "New Orleans Pelicans", "lineage": "NOP / NOH / NOK", "conference": "W"},
+    {"id": "NYK", "name": "New York Knicks", "lineage": "NYK", "conference": "E"},
+    {"id": "OKC", "name": "Oklahoma City Thunder", "lineage": "OKC / SEA SuperSonics", "conference": "W"},
+    {"id": "ORL", "name": "Orlando Magic", "lineage": "ORL", "conference": "E"},
+    {"id": "PHI", "name": "Philadelphia 76ers", "lineage": "PHI / SYR Nationals", "conference": "E"},
+    {"id": "PHX", "name": "Phoenix Suns", "lineage": "PHX", "conference": "W"},
+    {"id": "POR", "name": "Portland Trail Blazers", "lineage": "POR", "conference": "W"},
+    {"id": "SAC", "name": "Sacramento Kings", "lineage": "SAC / KCK / CIN / ROC", "conference": "W"},
+    {"id": "SAS", "name": "San Antonio Spurs", "lineage": "SAS / SAA / DLC (ABA)", "conference": "W"},
+    {"id": "TOR", "name": "Toronto Raptors", "lineage": "TOR", "conference": "E"},
+    {"id": "UTA", "name": "Utah Jazz", "lineage": "UTA / NOJ", "conference": "W"},
+    {"id": "WAS", "name": "Washington Wizards", "lineage": "WAS / WSB / BAL Bullets", "conference": "E"},
 ]
+
+for _f_meta in FRANCHISES_META:
+    _fid = _f_meta["id"]
+    _f_meta["codes"] = sorted({_fid} | {old for old, canon in TEAM_ALIAS.items() if canon == _fid})
 
 # Era Phase IDs:
 #   0 = Modern NBA (1977-2026)
@@ -263,13 +240,27 @@ DEFAULT_WEIGHTS = {
 }
 
 
+_ASCII_TRANSLIT = str.maketrans({
+    "ı": "i", "İ": "I", "ğ": "g", "Ğ": "G",
+    "ł": "l", "Ł": "L", "đ": "d", "Đ": "D",
+    "ø": "o", "Ø": "O", "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+})
+
+
 def norm_name(s: str) -> str:
     if not s:
         return ""
+    s = s.translate(_ASCII_TRANSLIT)
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = s.lower().replace("*", "").replace("'", "").replace("’", "")
     s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    # Collapse adjacent single-letter initials: "a j green" -> "aj green", "c j mccollum" -> "cj mccollum"
+    while True:
+        collapsed = re.sub(r"\b([a-z])\s+([a-z])\b", r"\1\2", s)
+        if collapsed == s:
+            break
+        s = collapsed
     return NAME_ALIASES.get(s, s)
 
 
@@ -444,7 +435,7 @@ def build_name_resolver(career_info: dict[str, dict]):
     return resolve
 
 
-def main():
+def main(staging_status_path: Path | None = None):
     print("1/8 Loading Sumitro Datta BBR CSVs (All-Time 1947-2026)...", flush=True)
     career_rows = read_csv_rows(SUMITRO / "Player Career Info.csv")
     career_info: dict[str, dict] = {}
@@ -458,7 +449,18 @@ def main():
             "to": ival(r.get("to"), 0),
             "hof": str(r.get("hof", "")).strip().upper() == "TRUE",
         }
-    resolve_pid = build_name_resolver(career_info)
+    _raw_resolve = build_name_resolver(career_info)
+    unresolved_by_source: dict[str, list[dict]] = defaultdict(list)
+
+    def resolve_pid(name: str, season: int | None = None, source: str = "other") -> str | None:
+        if not name or not str(name).strip():
+            return None
+        pid = _raw_resolve(name, season)
+        if pid is None:
+            n = norm_name(name)
+            if n and n not in NON_PLAYER_HONORS:
+                unresolved_by_source[source].append({"name": str(name).strip(), "norm": n, "season": season})
+        return pid
 
     # Load Team Summaries
     team_rows = read_csv_rows(SUMITRO / "Team Summaries.csv")
@@ -649,13 +651,16 @@ def main():
         raw_tm = adv.get("team", "").strip()
         disp_tm = "/".join(tms) if (is_multi_team(raw_tm) and tms) else raw_tm
         rap_pair = raptor_rs_map.get((pid, season)) if lg == "NBA" else None
+        gs_raw = fval(adv.get("gs"), None)
+        gs_val = int(round(gs_raw)) if gs_raw is not None else None
+        season_pos = adv.get("pos", "").strip() or career_info.get(pid, {}).get("pos", "G/F")
         rec = {
             "pid": pid, "lg": lg, "season": season,
             "team": disp_tm,
             "teams": tms or [raw_tm],
-            "pos": adv.get("pos", "").strip() or career_info.get(pid, {}).get("pos", "G/F"),
+            "pos": season_pos,
             "age": ival(adv.get("age"), 0),
-            "g": g, "mp": mp,
+            "g": g, "gs": gs_val, "mp": mp,
             "ppg": fval(pg.get("pts_per_game"), pts_tot / g if g else 0.0) or 0.0,
             "rpg": fval(pg.get("trb_per_game"), (trb_tot / g) if (trb_tot is not None and g) else 0.0) or 0.0,
             "apg": fval(pg.get("ast_per_game"), ast_tot / g if g else 0.0) or 0.0,
@@ -690,7 +695,7 @@ def main():
         def stats_of(field, subset=None):
             src = subset if subset is not None else qual
             pairs = [(r[field], r["mp"]) for r in src if r[field] is not None]
-            return weighted_mean_std(pairs) if len(pairs) >= 6 else (0.0, 1.0)
+            return robust_weighted_mean_std(pairs) if len(pairs) >= 6 else (0.0, 1.0)
 
         ms = {
             f: stats_of(f)
@@ -835,6 +840,14 @@ def main():
             r["live_prog"] = 0.0
             rs_season_scores[(pid, lg, season)] = r
 
+    # Track most recent historical per-season position per player for live-season fallback
+    last_hist_pos: dict[str, tuple[int, str]] = {}
+    for (pid_h, _lg_h, yr_h), rec_h in rs_season_scores.items():
+        if rec_h.get("pos"):
+            prev_p = last_hist_pos.get(pid_h)
+            if prev_p is None or yr_h >= prev_p[0]:
+                last_hist_pos[pid_h] = (yr_h, rec_h["pos"])
+
     # -----------------------------------------------------------------------
     # 3b. Live In-Progress NBA Season Integration (Official stats.nba.com Feed)
     # -----------------------------------------------------------------------
@@ -845,9 +858,10 @@ def main():
     live_rs_count = 0
     live_rookies_added = 0
 
-    if LIVE_STATUS.exists() and LIVE_RS_CSV.exists():
+    status_src = staging_status_path if (staging_status_path and staging_status_path.exists()) else LIVE_STATUS
+    if status_src.exists() and LIVE_RS_CSV.exists():
         try:
-            live_meta = json.loads(LIVE_STATUS.read_text(encoding="utf-8"))
+            live_meta = json.loads(status_src.read_text(encoding="utf-8"))
         except Exception:
             live_meta = {}
 
@@ -856,7 +870,7 @@ def main():
         live_prog = float(live_meta.get("season_progress", 0.30))
         has_live_po = bool(live_meta.get("has_live_playoffs", False))
         raw_live_rows = read_csv_rows(LIVE_RS_CSV)
-        live_by_pid: dict[str, dict] = {}
+        live_grouped: dict[str, list[dict]] = defaultdict(list)
         for row in raw_live_rows:
             s_yr = ival(row.get("season"), live_season)
             if s_yr <= MAX_COMPLETED_SEASON:
@@ -868,7 +882,7 @@ def main():
             pname = (row.get("player_name") or "").strip()
             if not pname:
                 continue
-            pid = resolve_pid(pname, s_yr)
+            pid = _raw_resolve(pname, s_yr)
             if not pid:
                 slug = re.sub(r"[^a-z0-9]+", "", norm_name(pname))
                 pid = f"live_{slug}"
@@ -887,46 +901,72 @@ def main():
                     live_rookies_added += 1
             all_pids.add(pid)
             post_merger_pids.add(pid)
+            live_grouped[pid].append((s_yr, gp, mp, row))
 
-            poss = fval(row.get("poss"), mp * 2.0) or (mp * 2.0)
-            pts = fval(row.get("pts"), 0.0) or 0.0
-            reb = fval(row.get("reb"), 0.0) or 0.0
-            ast = fval(row.get("ast"), 0.0) or 0.0
-            tov = fval(row.get("tov"), 0.0) or 0.0
-            stl = fval(row.get("stl"), 0.0) or 0.0
-            blk = fval(row.get("blk"), 0.0) or 0.0
-            dws = fval(row.get("def_ws"), 0.0) or 0.0
-            ts_pct = fval(row.get("ts_pct"), 0.57) or 0.57
+        live_by_pid: dict[str, dict] = {}
+        for pid, stint_list in live_grouped.items():
+            s_yr = stint_list[0][0]
+            # Sort stints by minutes desc and aggregate multi-team trades cleanly
+            stint_list.sort(key=lambda x: x[2], reverse=True)
+            gp = sum(x[1] for x in stint_list)
+            mp = sum(x[2] for x in stint_list)
+            poss = sum((fval(x[3].get("poss"), x[2] * 2.0) or (x[2] * 2.0)) for x in stint_list)
+            pts = sum((fval(x[3].get("pts"), 0.0) or 0.0) for x in stint_list)
+            reb = sum((fval(x[3].get("reb"), 0.0) or 0.0) for x in stint_list)
+            ast = sum((fval(x[3].get("ast"), 0.0) or 0.0) for x in stint_list)
+            tov = sum((fval(x[3].get("tov"), 0.0) or 0.0) for x in stint_list)
+            stl = sum((fval(x[3].get("stl"), 0.0) or 0.0) for x in stint_list)
+            blk = sum((fval(x[3].get("blk"), 0.0) or 0.0) for x in stint_list)
+            dws = sum((fval(x[3].get("def_ws"), 0.0) or 0.0) for x in stint_list)
 
-            rec = {
+            def wavg_live(col: str, default: float) -> float:
+                num = 0.0
+                den = 0.0
+                for _, _, smp, r_st in stint_list:
+                    v = fval(r_st.get(col), None)
+                    if v is not None:
+                        num += v * smp
+                        den += smp
+                return (num / den) if den > 0 else default
+
+            tms_uniq = []
+            for _, _, _, r_st in stint_list:
+                for tok in (r_st.get("team_abbrev") or "NBA").strip().split("/"):
+                    t = tok.strip()
+                    if t and t not in tms_uniq:
+                        tms_uniq.append(t)
+            if not tms_uniq:
+                tms_uniq = ["NBA"]
+            ts_pct = wavg_live("ts_pct", 0.57)
+            live_pos = last_hist_pos[pid][1] if pid in last_hist_pos else career_info.get(pid, {}).get("pos", "G/F")
+
+            live_by_pid[pid] = {
                 "pid": pid, "lg": "NBA", "season": s_yr,
-                "team": (row.get("team_abbrev") or "NBA").strip(),
-                "teams": [(row.get("team_abbrev") or "NBA").strip()],
-                "pos": career_info.get(pid, {}).get("pos", "G/F"),
-                "age": ival(row.get("age"), 0),
-                "g": gp, "mp": mp,
+                "team": "/".join(tms_uniq),
+                "teams": tms_uniq,
+                "pos": live_pos,
+                "age": ival(stint_list[0][3].get("age"), 0),
+                "g": gp, "gs": None, "mp": mp,
                 "ppg": pts / gp, "rpg": reb / gp, "apg": ast / gp,
                 "ts": ts_pct,
                 "pts75": (pts / poss * 75.0) if poss > 0 else 0.0,
-                "usg": fval(row.get("usg_pct"), 0.20) or 0.20,
-                "off_rtg": fval(row.get("off_rating"), 114.0) or 114.0,
-                "def_rtg": fval(row.get("def_rating"), 114.0) or 114.0,
+                "usg": wavg_live("usg_pct", 0.20),
+                "off_rtg": wavg_live("off_rating", 114.0),
+                "def_rtg": wavg_live("def_rating", 114.0),
                 "dws48": (dws / mp * 48.0) if mp > 0 else 0.0,
                 "stl75": (stl / poss * 75.0) if poss > 0 else 0.0,
                 "blk75": (blk / poss * 75.0) if poss > 0 else 0.0,
-                "ast_pct": fval(row.get("ast_pct"), 0.0) or 0.0,
-                "ast_tov": fval(row.get("ast_to"), ast / (tov + 4.0)) or 0.0,
-                "tov_pct": fval(row.get("tm_tov_pct"), 12.0) or 12.0,
-                "pie": fval(row.get("pie"), 0.08) or 0.08,
-                "net_rtg": fval(row.get("net_rating"), 0.0) or 0.0,
-                "orb_pct": fval(row.get("oreb_pct"), 0.0) or 0.0,
-                "drb_pct": fval(row.get("dreb_pct"), 0.0) or 0.0,
+                "ast_pct": wavg_live("ast_pct", 0.0),
+                "ast_tov": wavg_live("ast_to", ast / (tov + 4.0)) if len(stint_list) == 1 else (ast / (tov + 4.0)),
+                "tov_pct": wavg_live("tm_tov_pct", 12.0),
+                "pie": wavg_live("pie", 0.08),
+                "net_rtg": wavg_live("net_rating", 0.0),
+                "orb_pct": wavg_live("oreb_pct", 0.0),
+                "drb_pct": wavg_live("dreb_pct", 0.0),
                 "bpm": None,
                 "ws": 0.0,
                 "live_prog": live_prog,
             }
-            if pid not in live_by_pid or mp > live_by_pid[pid]["mp"]:
-                live_by_pid[pid] = rec
 
         live_items = list(live_by_pid.values())
         if live_items:
@@ -977,7 +1017,7 @@ def main():
                 z_rts = zscore(r["rts"], *lms["rts"])
                 z_usg = zscore(r["usg"], *lms["usg"])
                 usg_load = 0.16 * max(0.0, z_usg) * (1.0 + 0.25 * clamp(z_rts, 0.0, 2.5)) if r["rts"] >= -0.005 else 0.0
-                d_sc = 0.52 * z_pts75 + 0.48 * z_rts + (0.12 * z_pts75 * z_rts if z_pts75 > 0 else 0.0) + usg_load
+                d_sc = 0.52 * z_pts75 + 0.40 * z_rts + (0.10 * z_pts75 * z_rts if z_pts75 > 0 else 0.0) + usg_load
                 d_df = (
                     0.38 * (-lz_blend("def_rtg"))
                     + 0.30 * zscore(r["dws48"], *lms["dws48"])
@@ -1089,13 +1129,13 @@ def main():
         s_str = row.get("SEASON", "")
         if "-" in s_str:
             season = int(s_str.split("-")[0]) + 1
-            pid = resolve_pid(row.get("PLAYER_NAME", ""), season)
+            pid = resolve_pid(row.get("PLAYER_NAME", ""), season, "brescou_po_adv")
             if pid: brescou_adv[(pid, season)] = row
     for row in read_csv_rows(RAW / "brescou" / "player_stats_traditional_po.csv"):
         s_str = row.get("SEASON", "")
         if "-" in s_str:
             season = int(s_str.split("-")[0]) + 1
-            pid = resolve_pid(row.get("PLAYER_NAME", ""), season)
+            pid = resolve_pid(row.get("PLAYER_NAME", ""), season, "brescou_po_trad")
             if pid: brescou_trad[(pid, season)] = row
 
     nba_po_by_season: dict[int, list[dict]] = defaultdict(list)
@@ -1139,12 +1179,14 @@ def main():
     for po_src in po_csv_sources:
         for row in read_csv_rows(po_src):
             season = ival(row.get("season"))
-            pid = resolve_pid(row.get("player_name", ""), season)
+            raw_pnm = row.get("player_name", "")
+            pid = _raw_resolve(raw_pnm, season)
             if not pid:
-                slug = re.sub(r"[^a-z0-9]+", "", norm_name(row.get("player_name", "")))
+                slug = re.sub(r"[^a-z0-9]+", "", norm_name(raw_pnm))
                 cand = f"live_{slug}"
                 pid = cand if cand in career_info else None
             if not pid:
+                resolve_pid(raw_pnm, season, f"po_csv:{po_src.name}")
                 continue
             mp = fval(row.get("min"), 0.0) or 0.0
             gp = ival(row.get("gp"), 0)
@@ -1206,7 +1248,7 @@ def main():
             z_rts = zscore(x["rts"], *ms["rts"])
             z_usg = zscore(x["usg"], *ms["usg"])
             usg_load = 0.16 * max(0.0, z_usg) * (1.0 + 0.25 * clamp(z_rts, 0.0, 2.5)) if x["rts"] >= -0.005 else 0.0
-            d_sc = 0.52 * z_pts + 0.48 * z_rts + (0.12 * z_pts * z_rts if z_pts > 0 else 0.0) + usg_load
+            d_sc = 0.52 * z_pts + 0.40 * z_rts + (0.10 * z_pts * z_rts if z_pts > 0 else 0.0) + usg_load
             z_drtg = -zscore(x["def_rtg"], *ms["def_rtg"])
             z_stl = zscore(x["stl75"], *ms["stl75"])
             z_blk = zscore(x["blk75"], *ms["blk75"])
@@ -1375,12 +1417,12 @@ def main():
                 elif aw == "nba dpoy": add_honor(pid, "NBA", season, "dpoy_share_rem", sh)
 
     for season, aw, name in EXTRA_2026_MAJOR_AWARDS:
-        pid = resolve_pid(name, season)
+        pid = resolve_pid(name, season, "extra_2026_awards")
         k_map = {"nba mvp": "mvp", "nba dpoy": "dpoy", "nba roy": "roy", "nba smoy": "smoy", "nba mip": "mip", "nba clutch_poy": "clutch_poy"}
         add_honor(pid, "NBA", season, k_map[aw])
 
     for season, key, name, sh in EXTRA_2026_AWARD_SHARES:
-        add_honor(resolve_pid(name, season), "NBA", season, key, sh)
+        add_honor(resolve_pid(name, season, "extra_2026_shares"), "NBA", season, key, sh)
 
     # 5b. End of Season Teams (1947-2025 + 2026)
     for r in read_csv_rows(SUMITRO / "End of Season Teams.csv"):
@@ -1403,7 +1445,7 @@ def main():
             elif num == "2nd": add_honor(pid, lg, season, "all_rookie_2")
 
     for season, typ, num, name in EXTRA_2026_TEAMS:
-        pid = resolve_pid(name, season)
+        pid = resolve_pid(name, season, "extra_2026_teams")
         if typ == "All-NBA":
             add_honor(pid, "NBA", season, {"1st": "all_nba_1", "2nd": "all_nba_2", "3rd": "all_nba_3"}[num])
         elif typ == "All-Defense":
@@ -1426,18 +1468,18 @@ def main():
 
     # 5d. Finals MVP, ABA Playoff MVP, CFMVP, NBA Cup, ASG MVP, Tier 6
     for season, name in NBA_FINALS_MVP.items():
-        add_honor(resolve_pid(name, season), "NBA", season, "fmvp")
+        add_honor(resolve_pid(name, season, "fmvp"), "NBA", season, "fmvp")
     for season, name in ABA_PLAYOFFS_MVP.items():
-        add_honor(resolve_pid(name, season), "ABA", season, "fmvp")
+        add_honor(resolve_pid(name, season, "aba_fmvp"), "ABA", season, "fmvp")
     for season, name in CONFERENCE_FINALS_MVP:
-        add_honor(resolve_pid(name, season), "NBA", season, "cfmvp")
+        add_honor(resolve_pid(name, season, "cfmvp"), "NBA", season, "cfmvp")
     cup_max_season = max(MAX_COMPLETED_SEASON, live_season)
     for season, name in NBA_CUP_MVP:
         if season <= cup_max_season:
-            add_honor(resolve_pid(name, season), "NBA", season, "cup_mvp")
+            add_honor(resolve_pid(name, season, "cup_mvp"), "NBA", season, "cup_mvp")
     for season, name in NBA_CUP_ALL_TOURNAMENT:
         if season <= cup_max_season:
-            add_honor(resolve_pid(name, season), "NBA", season, "cup_all_tourn")
+            add_honor(resolve_pid(name, season, "cup_all_tourn"), "NBA", season, "cup_all_tourn")
     for season, tm in NBA_CUP_CHAMPION_TEAMS.items():
         if season <= cup_max_season:
             min_cup_mp = 150 if season > MAX_COMPLETED_SEASON else 300
@@ -1445,22 +1487,22 @@ def main():
                 if lg == "NBA" and s == season and tm in rs["teams"] and rs["mp"] >= min_cup_mp:
                     add_honor(pid, "NBA", season, "cup_champ")
     for season, name in NBA_ASG_MVP:
-        add_honor(resolve_pid(name, season), "NBA", season, "asg_mvp")
+        add_honor(resolve_pid(name, season, "asg_mvp"), "NBA", season, "asg_mvp")
     for season, name in ABA_ASG_MVP:
-        add_honor(resolve_pid(name, season), "ABA", season, "asg_mvp")
+        add_honor(resolve_pid(name, season, "aba_asg_mvp"), "ABA", season, "asg_mvp")
     for season, name in NBA_HUSTLE:
-        add_honor(resolve_pid(name, season), "NBA", season, "hustle")
+        add_honor(resolve_pid(name, season, "hustle"), "NBA", season, "hustle")
     for season, name in NBA_TEAMMATE:
-        add_honor(resolve_pid(name, season), "NBA", season, "teammate")
+        add_honor(resolve_pid(name, season, "teammate"), "NBA", season, "teammate")
     for season, name in NBA_SPORTSMANSHIP:
-        add_honor(resolve_pid(name, season), "NBA", season, "sportsmanship")
+        add_honor(resolve_pid(name, season, "sportsmanship"), "NBA", season, "sportsmanship")
     for season, name in NBA_CITIZENSHIP:
-        add_honor(resolve_pid(name, season), "NBA", season, "citizenship")
+        add_honor(resolve_pid(name, season, "citizenship"), "NBA", season, "citizenship")
     for season, name in NBA_SOCIAL_JUSTICE:
-        add_honor(resolve_pid(name, season), "NBA", season, "social_justice")
+        add_honor(resolve_pid(name, season, "social_justice"), "NBA", season, "social_justice")
     for season, lg, name in ALL_STAR_EVENTS:
         if season <= MAX_COMPLETED_SEASON:
-            add_honor(resolve_pid(name, season), lg, season, "asg_event")
+            add_honor(resolve_pid(name, season, "asg_event"), lg, season, "asg_event")
 
     # 5e. Context-Weighted Championships (Solo Carry / Star Duo / Big Three / Ensemble), Dynasty & Finals Runners-Up
     def norm_tm(t: str) -> str:
@@ -1659,34 +1701,34 @@ def main():
     # 5g. Periodic Awards (POW 1979-2026, POM, DPOM, ROM) — all Modern Phase 0
     for r in read_csv_rows(RAW / "honors" / "NBA_player_of_the_week_1984_2019.csv"):
         season = ival(r.get("Season short"), 0)
-        pid = resolve_pid(r.get("Player", ""), season or None)
+        pid = resolve_pid(r.get("Player", ""), season or None, "pow_csv")
         if not pid:
             continue
         conf = (r.get("Conference") or "").strip()
         add_honor(pid, "NBA", max(season, 1980), "pow_pre01" if (season <= 2001 or not conf) else "pow_post01")
 
     for name, extra in POW_POST_2020_SUPPLEMENTS.items():
-        add_honor(resolve_pid(name, 2024), "NBA", 2024, "pow_post01", extra, exact_year=False)
+        add_honor(resolve_pid(name, 2024, "pow_supp"), "NBA", 2024, "pow_post01", extra, exact_year=False)
 
     for name, (pre01, post01) in POM_CAREER_VERIFIED.items():
-        pid = resolve_pid(name, 2000 if pre01 > 0 else 2022)
+        pid = resolve_pid(name, 2000 if pre01 > 0 else 2022, "pom_verified")
         if pre01: add_honor(pid, "NBA", 1995, "pom_pre01", pre01, exact_year=False)
         if post01: add_honor(pid, "NBA", 2020, "pom_post01", post01, exact_year=False)
 
     for season, name in DEFENSIVE_POM:
-        add_honor(resolve_pid(name, season), "NBA", season, "dpom")
+        add_honor(resolve_pid(name, season, "dpom"), "NBA", season, "dpom")
 
     for name, (pre01, post01) in ROM_VERIFIED.items():
-        pid = resolve_pid(name, 1995 if pre01 > 0 else 2022)
+        pid = resolve_pid(name, 1995 if pre01 > 0 else 2022, "rom_verified")
         rookie_yr = career_info.get(pid, {}).get("from", 1995 if pre01 > 0 else 2020) if pid else 2020
         if pre01: add_honor(pid, "NBA", rookie_yr, "rom_pre01", pre01)
         if post01: add_honor(pid, "NBA", rookie_yr, "rom_post01", post01)
 
     # 5h. Toggleable Meta-Honors (Phase 0, default weight 0)
     for name in NBA_75TH_TEAM:
-        add_honor(resolve_pid(name), "NBA", 2021, "nba_75")
+        add_honor(resolve_pid(name, None, "nba_75"), "NBA", 2021, "nba_75")
     for name in NBA_50TH_TEAM:
-        add_honor(resolve_pid(name), "NBA", 1996, "nba_50")
+        add_honor(resolve_pid(name, None, "nba_50"), "NBA", 1996, "nba_50")
     for pid, info in career_info.items():
         if info["hof"]:
             hof_yr = max(1959, (info.get("to") or 2015) + 5)
@@ -1765,23 +1807,36 @@ def main():
         po_mp = po["po_mp"] if po else 0.0
         est_po = po["est_po"] if po else 0
         lp = rs.get("live_prog", 0.0)
-        a_score = base_a_score_map[(pid, lg, season)]
+
+        # Quantize once before scoring so Python and browser JS evaluate the EXACT same floats (0/5,481 drift!)
+        mp_q = int(round(rs["mp"]))
+        po_mp_q = int(round(po_mp))
+        rs_z_q = round(rs["rs_z"], 4)
+        rs_av_q = round(rs["rs_avail"], 4)
+        po_z_q = round(po_z, 4)
+        po_av_q = round(po_avail, 4)
+        lp_q = round(lp, 4)
+        a_q = calc_season_a_score(rs_z_q, rs_av_q, po_z_q, po_av_q, po_mp_q, lp_q, est_po, ph, DEFAULT_WEIGHTS, has_live_po)
 
         seasons_by_pid[pid].append({
             "y": season, "lg": lg, "ph": ph, "tm": rs["team"],
-            "g": rs["g"], "mp": round(rs["mp"], 1), "po_mp": round(po_mp, 1),
+            "g": rs["g"], "gs": rs.get("gs"), "pos": rs.get("pos", ""),
+            "mp": mp_q, "po_mp": po_mp_q,
             "ppg": round(rs["ppg"], 1), "rpg": round(rs["rpg"], 1), "apg": round(rs["apg"], 1),
             "ts": round(rs["ts"] * 100.0, 1), "rts": round(rs["rts"] * 100.0, 2),
             "bpm": round(rs["bpm"], 1) if rs["bpm"] is not None else None,
             "ws": round(rs["ws"], 1),
-            "rs_z": round(rs["rs_z"], 3), "rs_av": round(rs["rs_avail"], 3),
-            "po_z": round(po_z, 3), "po_av": round(po_avail, 3),
-            "a": round(a_score, 3),
+            "rs_z": rs_z_q, "rs_av": rs_av_q,
+            "po_z": po_z_q, "po_av": po_av_q,
+            "a": a_q,
             "dims": [round(d, 3) for d in rs["dims"]],
             "dims_opt": [round(d, 2) if d is not None else None for d in rs.get("dims_opt", rs["dims"])],
             "est_po": est_po,
-            "live_prog": round(lp, 4),
+            "live_prog": lp_q,
         })
+
+    honor_keys_list = list(DEFAULT_WEIGHTS["honors"].keys())
+    honor_key_idx = {k: i for i, k in enumerate(honor_keys_list)}
 
     def top5_anchor(vals: list[float], mode: str) -> float:
         s = sorted(vals, reverse=True)
@@ -1793,7 +1848,7 @@ def main():
         return sum(s[:k]) / k
 
     def score_pool(player_objs: list[dict], w: dict, include_live: bool = True) -> list[dict]:
-        """Score & normalize any subset (All-Time or Post-Merger) using PSI v1.4 math."""
+        """Score & normalize any subset (All-Time or Post-Merger) using exact quantized JSON parity math."""
         p_dec = w["prime_decay"]
         c_dec = w["cum_decay"]
         prior = w["bayes_prior"]
@@ -1814,7 +1869,10 @@ def main():
             for s in s_list:
                 lp = s.get("live_prog", 0.0)
                 is_live_rs_only = (lp > 0 and s["po_mp"] <= 0 and not has_live_po)
-                a = s["a"]
+                a = calc_season_a_score(
+                    s["rs_z"], s["rs_av"], s["po_z"], s["po_av"],
+                    s["po_mp"], lp, s["est_po"], s["ph"], w, has_live_po,
+                )
                 if is_live_rs_only:
                     sw = lp * clamp(s["mp"] / max(1000.0 * lp, 1.0), 0.25, 1.0)
                     prog_wt = lp
@@ -1852,11 +1910,12 @@ def main():
             p["_cum_raw"] = cum_val
             p["_mean_raw"] = consistency
 
-            # 4. Objective Per-Season Availability * Pure Era Competition Honors Score
+            # 4. Objective Per-Season Availability * Pure Era Competition Honors Score (from exact exported compact_hy!)
             h_raw = 0.0
-            for (yr, ph, k), val in p["hy_raw"].items():
+            for yr, ph, k_idx, val in p["compact_hy"]:
                 if (not include_live) and yr > MAX_COMPLETED_SEASON:
                     continue
+                k = honor_keys_list[k_idx]
                 wt = hw.get(k, 0.0)
                 if wt:
                     h_raw += val * wt * honors_phase_mult(ph, w) * honor_avail_mult(ph, yr)
@@ -1878,11 +1937,12 @@ def main():
 
         anc_ab = top5_anchor([p["_ab_blend"] for p in active_objs], norm_mode)
         for p in active_objs:
-            p["_ab_idx"] = round(robust_scale_value(p["_ab_blend"], anc_ab, norm_mode), 2)
-            p["_hn_idx"] = round(robust_scale_value(p["_honors_raw"], anc_hn, norm_mode), 2)
-            p["_psi"] = round(w["ability_share"] * p["_ab_idx"] + w["honors_share"] * p["_hn_idx"], 2)
+            p["_ab_idx"] = robust_scale_value(p["_ab_blend"], anc_ab, norm_mode)
+            p["_hn_idx"] = robust_scale_value(p["_honors_raw"], anc_hn, norm_mode) if anc_hn > 1e-6 else 0.0
+            p["_psi"] = w["ability_share"] * p["_ab_idx"] + w["honors_share"] * p["_hn_idx"]
 
-        ranked = sorted(active_objs, key=lambda x: x["_psi"], reverse=True)
+        # Full-precision canonical deterministic tie-breaker matching JS recalculatePool bit-for-bit
+        ranked = sorted(active_objs, key=lambda x: (-x["_psi"], -x["_ab_idx"], -x["_hn_idx"], x["id"]))
         for i, p in enumerate(ranked, 1):
             p["_rank"] = i
         return ranked
@@ -1930,6 +1990,13 @@ def main():
         if aba_d.get("all_nba_1") or aba_d.get("all_nba_2"):
             h_tot["all_aba_cnt"] = aba_d.get("all_nba_1", 0) + aba_d.get("all_nba_2", 0)
 
+        hy_raw = honors_by_year.get(pid, {})
+        compact_hy = []
+        for (yr, ph, k), v in sorted(hy_raw.items()):
+            if v and k in honor_key_idx:
+                v_clean = round(v, 4) if isinstance(v, float) and v != int(v) else int(v)
+                compact_hy.append([yr, ph, honor_key_idx[k], v_clean])
+
         players_all.append({
             "id": pid,
             "name": info["player"],
@@ -1938,7 +2005,7 @@ def main():
             "to": s_list[-1]["y"],
             "seasons_n": len(s_list),
             "pm": 1 if pid in post_merger_pids else 0,
-            "active": 1 if s_list[-1]["y"] >= 2026 else 0,
+            "active": 1 if s_list[-1]["y"] >= MAX_COMPLETED_SEASON else 0,
             "aba": 1 if any(s["lg"] == "ABA" for s in s_list) else 0,
             "g": tot_g,
             "mp": round(tot_mp),
@@ -1950,7 +2017,7 @@ def main():
             "peak_dims": peak_dims,
             "h_tot": dict(h_tot),
             "he_raw": {int(ph): dict(d) for ph, d in ph_map.items() if d},
-            "hy_raw": dict(honors_by_year.get(pid, {})),
+            "compact_hy": compact_hy,
             "ring_meta": sorted(ring_meta.get(pid, []), key=lambda x: x[0]),
             "seasons": s_list,
         })
@@ -1958,7 +2025,7 @@ def main():
     # Compute Completed-Only ranks (through 2025-26) first, then default Live All-Time & Post-Merger ranks
     ranked_all_comp = score_pool(players_all, DEFAULT_WEIGHTS, include_live=False)
     comp_rank_map = {p["id"]: p["_rank"] for p in ranked_all_comp}
-    comp_psi_map = {p["id"]: p["_psi"] for p in ranked_all_comp}
+    comp_psi_map = {p["id"]: round(p["_psi"], 2) for p in ranked_all_comp}
 
     ranked_all = score_pool(players_all, DEFAULT_WEIGHTS, include_live=True)
     all_rank_map = {p["id"]: (p["_rank"], p["_psi"], p["_ab_idx"], p["_hn_idx"], p["_pk_n"], p["_cm_n"], p["_mn_n"], p["_honors_raw"]) for p in ranked_all}
@@ -1968,14 +2035,11 @@ def main():
     pm_rank_map = {p["id"]: (p["_rank"], p["_psi"], p["_ab_idx"], p["_hn_idx"], p["_pk_n"], p["_cm_n"], p["_mn_n"], p["_honors_raw"]) for p in ranked_pm}
 
     # -----------------------------------------------------------------------
-    # 7. Export Compact JSON, Daily Rank Snapshot Archive & Audit CSVs
+    # 7. Export Compact JSON, Daily Rank Snapshot Archive, Audit Report & Top 100 CSVs
     # -----------------------------------------------------------------------
     print("7/8 Exporting All-Time + Post-Merger PSI v1.4 JSON database, rank snapshots and Top 100 CSVs...", flush=True)
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_CSV_ALL.parent.mkdir(parents=True, exist_ok=True)
-
-    honor_keys_list = list(DEFAULT_WEIGHTS["honors"].keys())
-    honor_key_idx = {k: i for i, k in enumerate(honor_keys_list)}
 
     export_players = []
     for p in ranked_all:
@@ -1993,26 +2057,22 @@ def main():
                 for ph, d in p["he_raw"].items()
             }
 
-        # Year-indexed honors for Historical Time-Slider, Franchise Mt. Rushmore & Per-Season Availability: [[yr, ph, k_idx, val], ...]
-        hy_raw = honors_by_year.get(p["id"], {})
-        compact_hy = []
-        for (yr, ph, k), v in sorted(hy_raw.items()):
-            if v and k in honor_key_idx:
-                v_clean = round(v, 3) if isinstance(v, float) and v != int(v) else int(v)
-                compact_hy.append([yr, ph, honor_key_idx[k], v_clean])
+        compact_hy = p["compact_hy"]
 
         # Official Draft Year & Pick
         d_info = draft_by_pid.get(p["id"]) or draft_by_name.get(norm_name(p["name"]))
 
-        # Compact season row (20 cols):
-        # [y, ph, tm, g, mp, po_mp, ppg, rpg, apg, ts, bpm, ws, rs_z, rs_av, po_z, po_av, rts, live_prog, dims10, est_po]
+        # Compact season row (22 cols):
+        # [y, ph, tm, g, mp, po_mp, ppg, rpg, apg, ts, bpm, ws, rs_z, rs_av, po_z, po_av, rts, live_prog, dims10, est_po, gs, pos]
         compact_seasons = [
             [
-                s["y"], s["ph"], s["tm"], s["g"], int(round(s["mp"])), int(round(s["po_mp"])),
+                s["y"], s["ph"], s["tm"], s["g"], s["mp"], s["po_mp"],
                 s["ppg"], s["rpg"], s["apg"], s["ts"], s["bpm"], s["ws"],
                 s["rs_z"], s["rs_av"], s["po_z"], s["po_av"], s["rts"], s.get("live_prog", 0),
                 [int(round(d * 10)) if d is not None else None for d in s["dims_opt"]],
                 s["est_po"],
+                s["gs"],
+                s["pos"],
             ]
             for s in p["seasons"]
         ]
@@ -2055,11 +2115,13 @@ def main():
         "meta": {
             "version": "PSI v1.4",
             "completed_through": "2025-26",
+            "completed_season": MAX_COMPLETED_SEASON,
+            "live_season": live_season,
             "alltime_count": len(export_players),
             "postmerger_count": len(ranked_pm),
             "season_cols": [
                 "y", "ph", "tm", "g", "mp", "po_mp", "ppg", "rpg", "apg", "ts", "bpm", "ws",
-                "rs_z", "rs_av", "po_z", "po_av", "rts", "live_prog", "dims10", "est_po",
+                "rs_z", "rs_av", "po_z", "po_av", "rts", "live_prog", "dims10", "est_po", "gs", "pos",
             ],
             "dim_labels": ["Scoring & Creation", "Defense", "Playmaking", "Off. Impact", "Rebounding"],
             "honor_keys": honor_keys_list,
@@ -2085,10 +2147,32 @@ def main():
         "players": export_players,
     }
 
-    tmp_json = OUT_JSON.with_suffix(".json.tmp")
-    with tmp_json.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, separators=(",", ":"), ensure_ascii=False)
-    tmp_json.replace(OUT_JSON)
+    atomic_write_json(OUT_JSON, payload)
+
+    # Emit structured build audit report (unresolved names, rookie splits, database counts)
+    unresolved_summary = {
+        src: sorted({(x["name"], x["norm"], x["season"]) for x in items})
+        for src, items in sorted(unresolved_by_source.items())
+        if items
+    }
+    audit_payload = {
+        "version": "PSI v1.4",
+        "alltime_count": len(export_players),
+        "postmerger_count": len(ranked_pm),
+        "live_rs_players": live_rs_count,
+        "live_rookies_added": live_rookies_added,
+        "unresolved_total": sum(len(v) for v in unresolved_summary.values()),
+        "unresolved_by_source": {
+            src: [{"name": n, "norm": nm, "season": yr} for n, nm, yr in lst]
+            for src, lst in unresolved_summary.items()
+        },
+    }
+    atomic_write_json(AUDIT_REPORT, audit_payload, indent=2)
+    print(
+        f"   Audit report: {audit_payload['unresolved_total']} unique unresolved rows across "
+        f"{len(unresolved_summary)} sources -> {AUDIT_REPORT}",
+        flush=True,
+    )
 
     # Maintain Rolling Daily Rank Snapshot Archive for "Overnight Movers & Shakers"
     hist_obj = {"snapshots": []}
@@ -2124,7 +2208,7 @@ def main():
             "updated_utc": live_meta.get("source_updated_utc", ""),
             "completed_games": live_meta.get("completed_games", 0),
             "players": {
-                pid: [all_rank_map[pid][0], all_rank_map[pid][1]]
+                pid: [all_rank_map[pid][0], round(all_rank_map[pid][1], 2)]
                 for pid in tracked_ids
                 if pid in all_rank_map
             },
@@ -2136,19 +2220,19 @@ def main():
             snaps = [snaps[0]] + snaps[-45:]
 
     hist_obj = {"snapshots": snaps}
-    hist_txt = json.dumps(hist_obj, separators=(",", ":"), ensure_ascii=False)
-    RANK_HISTORY_PROC.write_text(hist_txt, encoding="utf-8")
-    RANK_HISTORY_APP.write_text(hist_txt, encoding="utf-8")
+    atomic_write_json(RANK_HISTORY_PROC, hist_obj)
+    atomic_write_json(RANK_HISTORY_APP, hist_obj)
 
     def write_csv(path: Path, rlist: list[dict], rmap: dict):
-        with path.open("w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["Rank", "Player", "From", "To", "Seasons", "PostMerger", "ABA", "PSI", "AbilityIdx", "HonorsIdx", "Prime7", "Cumul", "BayesCons", "HonorsRaw", "Rings", "FMVP", "MVP"])
-            for p in rlist[:100]:
-                rk, psi, ab, hn, pk, cm, mn, hraw = rmap[p["id"]]
-                h = p["h_tot"]
-                rings = int(h.get("champ_count", 0) + h.get("aba_champ_count", 0))
-                w.writerow([rk, p["name"], p["from"], p["to"], p["seasons_n"], p["pm"], p["aba"], psi, ab, hn, round(pk, 1), round(cm, 1), round(mn, 1), round(hraw, 1), rings, int(h.get("fmvp", 0)), int(h.get("mvp", 0))])
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        w.writerow(["Rank", "Player", "From", "To", "Seasons", "PostMerger", "ABA", "PSI", "AbilityIdx", "HonorsIdx", "Prime7", "Cumul", "BayesCons", "HonorsRaw", "Rings", "FMVP", "MVP"])
+        for p in rlist[:100]:
+            rk, psi, ab, hn, pk, cm, mn, hraw = rmap[p["id"]]
+            h = p["h_tot"]
+            rings = int(h.get("champ_count", 0) + h.get("aba_champ_count", 0))
+            w.writerow([rk, p["name"], p["from"], p["to"], p["seasons_n"], p["pm"], p["aba"], round(psi, 2), round(ab, 2), round(hn, 2), round(pk, 1), round(cm, 1), round(mn, 1), round(hraw, 1), rings, int(h.get("fmvp", 0)), int(h.get("mvp", 0))])
+        atomic_write_text(path, buf.getvalue())
 
     write_csv(OUT_CSV_ALL, ranked_all, all_rank_map)
     write_csv(OUT_CSV_PM, ranked_pm, pm_rank_map)
@@ -2220,4 +2304,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    _ap = argparse.ArgumentParser(description="Build PSI v1.4 NBA/ABA Player Database")
+    _ap.add_argument("--staging-status", type=Path, default=None, help="Optional pending live_status.json staging path")
+    _args = _ap.parse_args()
+    main(staging_status_path=_args.staging_status)

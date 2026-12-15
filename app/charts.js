@@ -1,6 +1,14 @@
 /* Zero-dependency crisp SVG chart renderers for PSI v1.4 Calculator (Bilingual EN / 中文) */
 import { L, getDimLabels, isZh } from './i18n.js';
 
+function escXml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 /**
  * Render a 5-dimension skill radar SVG.
  * series: [{ label, dims: [d0..d4], stroke, fill, dashed? }]
@@ -43,12 +51,12 @@ export function renderRadarSVG(series, size = 280) {
     const offset = i === 0 ? 15 : 16;
     const [lx, ly] = pt(i, rMax + offset);
     const anchor = Math.abs(lx - cx) < 12 ? 'middle' : lx > cx ? 'start' : 'end';
-    axesSvg += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" class="svg-axis-label">${DIM_LABELS[i]}</text>`;
+    axesSvg += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" class="svg-axis-label">${escXml(DIM_LABELS[i])}</text>`;
   }
 
   // League avg label
   const [zx, zy] = pt(0, mapR(0.0));
-  axesSvg += `<text x="${(zx + 5).toFixed(1)}" y="${(zy - 2).toFixed(1)}" class="svg-micro-label">${L('Lg Avg (0)', '联盟均值 (0)')}</text>`;
+  axesSvg += `<text x="${(zx + 5).toFixed(1)}" y="${(zy - 2).toFixed(1)}" class="svg-micro-label">${escXml(L('Lg Avg (0)', '联盟均值 (0)'))}</text>`;
 
   // Data polygons
   let dataSvg = '';
@@ -57,7 +65,7 @@ export function renderRadarSVG(series, size = 280) {
     const polyPts = coords.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ');
     dataSvg += `<polygon points="${polyPts}" fill="${s.fill}" stroke="${s.stroke}" stroke-width="2" ${s.dashed ? 'stroke-dasharray="4 3"' : ''}/>`;
     coords.forEach(([x, y], i) => {
-      dataSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${s.stroke}" stroke="#FFFFFF" stroke-width="1.2"><title>${s.label} — ${DIM_LABELS[i]}: ${s.dims[i] >= 0 ? '+' : ''}${s.dims[i].toFixed(2)} SD</title></circle>`;
+      dataSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${s.stroke}" stroke="#FFFFFF" stroke-width="1.2"><title>${escXml(s.label)} — ${escXml(DIM_LABELS[i])}: ${s.dims[i] >= 0 ? '+' : ''}${s.dims[i].toFixed(2)} SD</title></circle>`;
     });
   }
 
@@ -140,7 +148,7 @@ export function renderCareerTrajectorySVG(seasons, aVals, width = 680, height = 
       : (isLive ? L('In Progress', '进行中') : L('Missed PO', '未进季后赛'));
     const tip = `${s[0]} (${lgTag} · ${s[2]}) | ${L('Season A', '赛季A值')}: ${a >= 0 ? '+' : ''}${a.toFixed(2)} | ${L('RS Z', '常规赛Z')}: ${s[12].toFixed(2)} | ${L('PO Z', '季后赛Z')}: ${poTxt}${rtsTxt} | ${s[6]}/${s[7]}/${s[8]}`;
 
-    bars += `<rect class="traj-bar" data-idx="${i}" x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}"><title>${tip}</title></rect>`;
+    bars += `<rect class="traj-bar" data-idx="${i}" x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}"><title>${escXml(tip)}</title></rect>`;
 
     if (i % stepLabel === 0 || i === n - 1) {
       const yrTxt = `'${String(s[0]).slice(-2)}`;
@@ -195,7 +203,7 @@ export function renderDualTrajectorySVG(nameA, aValsA, nameB, aValsB, width = 68
     const pts = vals.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
     let out = `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
     vals.forEach((v, i) => {
-      out += `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3.2" fill="${color}" stroke="#FFF" stroke-width="1.2"><title>${nm} — ${isZh() ? `第 ${i + 1} 年` : `Year ${i + 1}`}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}</title></circle>`;
+      out += `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3.2" fill="${color}" stroke="#FFF" stroke-width="1.2"><title>${escXml(nm)} — ${escXml(isZh() ? `第 ${i + 1} 年` : `Year ${i + 1}`)}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}</title></circle>`;
     });
     return out;
   };
@@ -208,18 +216,6 @@ export function renderDualTrajectorySVG(nameA, aValsA, nameB, aValsB, width = 68
       ${drawLine(aValsB, '#C8102E', nameB)}
     </svg>
   `;
-}
-
-/**
- * Render a minimalist NBA Blue vs. Crimson Spatial Full-Court 5v5 Formation SVG.
- * Team A (NBA Royal Blue #1D428A) attacks right from the left half; Team B (NBA Crimson #C8102E) attacks left from the right half.
- */
-function escXml(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 /**
@@ -315,8 +311,4 @@ export function renderCourt8ManSVG(teamAName, instsA, teamBName, instsB, display
       ${benchSlots.map((sl, i) => renderBenchChip(sl, instsB[5 + i], w / 2 + 12 + i * 121, courtH + 29, '#C8102E')).join('')}
     </svg>
   `;
-}
-
-export function renderCourt5v5SVG(teamAName, playersA, teamBName, playersB, displayNameFn) {
-  return renderCourt8ManSVG(teamAName, playersA, teamBName, playersB, displayNameFn);
 }

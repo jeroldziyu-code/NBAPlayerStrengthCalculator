@@ -197,8 +197,8 @@ export function top5Anchor(vals, mode = 'robust') {
   return s / topArr.length;
 }
 
-export function honorAvailMult(ph, yr, honorAvail = null) {
-  if (!honorAvail || yr <= 0 || yr > 2026) return 1.0;
+export function honorAvailMult(ph, yr, honorAvail = null, completedSeason = 2026) {
+  if (!honorAvail || yr <= 0 || yr > completedSeason) return 1.0;
   const key = (ph === 1 || ph === 2 ? 'ABA_' : 'NBA_') + yr;
   return honorAvail[key] !== undefined ? honorAvail[key] : 1.0;
 }
@@ -240,7 +240,15 @@ export function calcHonorsRaw(playerOrHonors, w, heOverride = null) {
  * with optional cutoff year (`maxYear`) and/or unified franchise (`teamId`).
  */
 export function calcHonorsFiltered(player, w, honorKeys, opts = {}) {
-  const { maxYear = null, teamId = null, aliasMap = null, usedSeasons = null, honorAvail = null } = opts;
+  const {
+    maxYear = null,
+    excludeLive = false,
+    completedSeason = 2026,
+    teamId = null,
+    aliasMap = null,
+    usedSeasons = null,
+    honorAvail = null,
+  } = opts;
   const hy = player.hy;
   if (!hy || !hy.length || !honorKeys) {
     if (!maxYear && !teamId) {
@@ -261,9 +269,11 @@ export function calcHonorsFiltered(player, w, honorKeys, opts = {}) {
     teamYearFrac = new Map();
     for (const s of player.s) {
       if (maxYear && s[0] > maxYear) continue;
+      if (excludeLive && (s[17] || 0) > 0) continue;
       const tms = canonTeams(s[2], aliasMap);
       if (tms.includes(teamId)) {
-        teamYearFrac.set(s[0], 1.0 / tms.length);
+        // Key by year + era phase so same-year NBA+ABA players never collide
+        teamYearFrac.set(`${s[0]}_${s[1]}`, 1.0 / tms.length);
       }
     }
   }
@@ -290,9 +300,11 @@ export function calcHonorsFiltered(player, w, honorKeys, opts = {}) {
     let effVal = val;
     if (yr > 0) {
       if (maxYear && yr > maxYear) continue;
+      if (excludeLive && yr > completedSeason) continue;
       if (teamYearFrac) {
-        if (!teamYearFrac.has(yr)) continue;
-        const frac = k === 'champ_role' || k === 'fmvp' || k === 'dynasty_bonus' ? 1.0 : teamYearFrac.get(yr);
+        const tyKey = `${yr}_${ph}`;
+        if (!teamYearFrac.has(tyKey)) continue;
+        const frac = k === 'champ_role' || k === 'fmvp' || k === 'dynasty_bonus' ? 1.0 : teamYearFrac.get(tyKey);
         effVal = val * frac;
       }
     } else if (isFiltered) {
@@ -305,7 +317,7 @@ export function calcHonorsFiltered(player, w, honorKeys, opts = {}) {
       effVal = val * ratio;
     }
 
-    const availM = honorAvailMult(ph, yr, honorAvail);
+    const availM = honorAvailMult(ph, yr, honorAvail, completedSeason);
     raw += effVal * hw[k] * honorsPhaseMult(ph, w) * availM;
     if (isFiltered) {
       if (k === 'champ_role') rings += 1;
@@ -343,7 +355,8 @@ export function computePlayoffElevation(seasons, poStats = null) {
 
   for (let i = 0; i < seasons.length; i++) {
     const s = seasons[i];
-    if (s[5] >= 40) {
+    // Exclude pre-1977 estimated playoffs (est_po === 1) so only observed playoffs count toward Playoff Elevation
+    if (s[5] >= 40 && s[19] !== 1) {
       const zRs = (s[12] - rsMu) / rsSd;
       const zPo = (s[14] - poMu) / poSd;
       num += (zPo - corr * zRs) * s[5];
@@ -518,6 +531,7 @@ export function recalculatePool(
   const maxYear = opts.maxYear || null;
   const honorKeys = opts.honorKeys || null;
   const honorAvail = opts.honorAvail || null;
+  const completedSeason = opts.completedSeason || 2026;
   const normMode = w.norm_mode || 'robust';
 
   const pool = allPlayers.filter((p) => {
@@ -576,8 +590,13 @@ export function recalculatePool(
     const p = pool[i];
     const effAct = maxYear ? p.s.some((s) => s[0] === maxYear) : p.act === 1;
     const ab = computeSeasonAbilityRaw(p.s, w, effAct, includeLive, hasLivePlayoffs, maxYear);
-    const effHonorMaxYr = maxYear || (!includeLive ? 2026 : null);
-    const hf = calcHonorsFiltered(p, w, honorKeys, { maxYear: effHonorMaxYr, usedSeasons: ab.usedSeasons, honorAvail });
+    const hf = calcHonorsFiltered(p, w, honorKeys, {
+      maxYear,
+      excludeLive: !includeLive,
+      completedSeason,
+      usedSeasons: ab.usedSeasons,
+      honorAvail,
+    });
     const pe = computePlayoffElevation(ab.usedSeasons, poStats);
 
     tmpPk[i] = ab.primeRaw;
@@ -632,7 +651,9 @@ export function recalculatePool(
     p._psi = abShare * p._ab + hnShare * p._hn;
   }
 
-  const ranked = pool.slice().sort((a, b) => b._psi - a._psi);
+  const ranked = pool.slice().sort(
+    (a, b) => (b._psi - a._psi) || (b._ab - a._ab) || (b._hn - a._hn) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
   const denomPct = Math.max(1, ranked.length - 1);
   for (let i = 0; i < ranked.length; i++) {
     const baseRk = scope === 'postmerger' ? ranked[i].rpm : ranked[i].r;
@@ -656,11 +677,35 @@ export function evaluateCustomPlayer(
   ranked,
   isActive = false,
   includeLive = true,
-  hasLivePlayoffs = false
+  hasLivePlayoffs = false,
+  opts = {}
 ) {
   const mode = benchmarks.normMode || w.norm_mode || 'robust';
   const ab = computeSeasonAbilityRaw(seasons, w, isActive, includeLive, hasLivePlayoffs);
-  const hr = calcHonorsRaw({ h: honorsObj }, w);
+  const { basePlayer = null, baseHonors = null, honorKeys = null, honorAvail = null, completedSeason = 2026 } = opts;
+
+  let hr;
+  if (basePlayer && baseHonors && honorKeys) {
+    // Exact zero-edit parity: start from player's era- and availability-calibrated baseline honors, then apply deltas
+    const baseRes = calcHonorsFiltered(basePlayer, w, honorKeys, {
+      excludeLive: !includeLive,
+      completedSeason,
+      usedSeasons: basePlayer.s,
+      honorAvail,
+    });
+    let deltaRaw = 0;
+    const hw = w.honors || {};
+    for (const k of Object.keys(hw)) {
+      const curV = Number(honorsObj?.[k] || 0);
+      const oldV = Number(baseHonors?.[k] || 0);
+      if (Math.abs(curV - oldV) > 1e-9) {
+        deltaRaw += (curV - oldV) * hw[k];
+      }
+    }
+    hr = Math.max(0, baseRes.raw + deltaRaw);
+  } else {
+    hr = calcHonorsRaw({ h: honorsObj }, w);
+  }
   const pkN = robustScaleValue(ab.primeRaw, benchmarks.maxPeak, mode);
   const cmN = robustScaleValue(ab.cum, benchmarks.maxCum, mode);
   const mnN = robustScaleValue(ab.mean, benchmarks.maxMean, mode);
@@ -789,39 +834,127 @@ export function computeH2HVerdict(pA, pB, w, benchmarks) {
 }
 
 /**
- * Pick a positional Starting 5 (PG / SG / SF / PF / C) from an ordered list of candidates.
+ * Compute per-slot positional fit bonus for a player using exact per-season positions (`s[21]`)
+ * weighted by minutes, falling back to career `pos` and skill profile when needed.
  */
-export function pickPositionalStartingFive(candidates) {
-  const slots = ['PG', 'SG', 'SF', 'PF', 'C'];
-  const matchesSlot = (pos, slot) => {
-    const p = (pos || '').toUpperCase();
-    if (slot === 'PG') return p === 'PG' || p === 'G' || p.startsWith('PG') || p === 'G-F';
-    if (slot === 'SG') return p === 'SG' || p === 'G' || p.includes('G') || p === 'F-G';
-    if (slot === 'SF') return p === 'SF' || p === 'F' || p === 'F-G' || p === 'G-F' || p === 'SF-PF';
-    if (slot === 'PF') return p === 'PF' || p === 'F' || p === 'F-C' || p === 'C-F' || p.includes('PF');
-    if (slot === 'C') return p === 'C' || p.startsWith('C') || p === 'F-C';
-    return true;
-  };
-  const used = new Set();
-  const lineup = {};
-  // Fill scarcest slots first (C, PG, PF, SG, SF) for best realistic balance
-  for (const sl of ['C', 'PG', 'PF', 'SG', 'SF']) {
-    const hit = candidates.find((c) => !used.has(c.id) && matchesSlot(c.pos, sl));
-    if (hit) {
-      lineup[sl] = hit;
-      used.add(hit.id);
+function slotFitBonus(player, slot) {
+  const counts = { PG: 0, SG: 0, SF: 0, PF: 0, C: 0 };
+  let totalMp = 0;
+  for (const s of player.s || []) {
+    const sp = String(s[21] || '').toUpperCase();
+    const mp = Math.max(1, s[4] || 1);
+    if (!sp) continue;
+    const parts = sp.split('-').filter((x) => counts[x] !== undefined);
+    if (parts.length) {
+      parts.forEach((pt, idx) => {
+        counts[pt] += mp * (idx === 0 ? 1.0 : 0.45);
+      });
+      totalMp += mp;
     }
   }
-  for (const sl of slots) {
-    if (!lineup[sl]) {
-      const fb = candidates.find((c) => !used.has(c.id));
-      if (fb) {
-        lineup[sl] = fb;
-        used.add(fb.id);
+
+  if (totalMp > 0) {
+    const share = counts[slot] / totalMp;
+    let bestSlot = 'SF';
+    let bestVal = -1;
+    for (const k of ['PG', 'SG', 'SF', 'PF', 'C']) {
+      if (counts[k] > bestVal) { bestVal = counts[k]; bestSlot = k; }
+    }
+    if (slot === bestSlot || share >= 0.42) return 58;
+    if (share >= 0.16) return 38;
+    if (share >= 0.06) return 14;
+    // Allow genuine natural adjacent stretch only (e.g., high-assist SG at PG, big PF at C)
+    if (slot === 'PG' && bestSlot === 'SG' && ((player.apg || 0) >= 6.5 || (player.pd?.[2] || 0) >= 2.2)) return 10;
+    if (slot === 'SG' && (bestSlot === 'PG' || bestSlot === 'SF')) return 6;
+    if (slot === 'SF' && (bestSlot === 'SG' || bestSlot === 'PF')) return 6;
+    if (slot === 'PF' && (bestSlot === 'SF' || bestSlot === 'C')) return 6;
+    if (slot === 'C' && bestSlot === 'PF' && ((player.rpg || 0) >= 8.5 || (player.pd?.[4] || 0) >= 1.2)) return 10;
+    return -130;
+  }
+
+  // Fallback when season-level pos is unavailable
+  const p = (player.pos || '').toUpperCase();
+  if (slot === 'PG') {
+    if (p === 'PG' || p.startsWith('PG')) return 58;
+    if (p === 'G' && ((player.apg || 0) >= 5.5 || (player.pd?.[2] || 0) >= 1.5)) return 46;
+    if (p === 'G-F' && (player.apg || 0) >= 6.8) return 12;
+    return -130;
+  }
+  if (slot === 'SG') {
+    if (p === 'SG' || p.startsWith('SG') || p === 'G-F' || p === 'G') return 52;
+    if (p === 'F-G' || p.includes('G')) return 34;
+    return -130;
+  }
+  if (slot === 'SF') {
+    if (p === 'SF' || p.startsWith('SF') || p === 'F-G') return 52;
+    if (p === 'F' || p === 'G-F' || p === 'SF-PF') return 36;
+    return -130;
+  }
+  if (slot === 'PF') {
+    if (p === 'PF' || p.startsWith('PF') || p === 'F-C') return 52;
+    if (p === 'F' || p === 'C-F') return 36;
+    return -130;
+  }
+  if (slot === 'C') {
+    if (p === 'C' || p.startsWith('C')) return 58;
+    if (p === 'F-C' || p === 'C-F') return 36;
+    return -130;
+  }
+  return -130;
+}
+
+/**
+ * Pick an optimal positional Starting 5 (PG / SG / SF / PF / C) via exact bitmask DP over the candidate pool.
+ */
+export function pickPositionalStartingFive(candidates, scoreFn = null) {
+  const slots = ['PG', 'SG', 'SF', 'PF', 'C'];
+  const pool = (candidates || []).filter(Boolean);
+  if (!pool.length) return slots.map((sl) => ({ slot: sl, player: null }));
+
+  const valOf = scoreFn || ((p) => p._psi || 0);
+  // Exact 5-slot bitmask DP (32 states × pool.length, < 0.05ms) finds globally optimal positional Starting 5
+  const dp = new Float64Array(32).fill(-1e12);
+  const picks = Array.from({ length: 32 }, () => null);
+  dp[0] = 0;
+  picks[0] = [null, null, null, null, null];
+
+  for (let i = 0; i < pool.length; i++) {
+    const p = pool[i];
+    const baseVal = valOf(p);
+    const fits = slots.map((sl) => slotFitBonus(p, sl));
+    for (let mask = 31; mask >= 0; mask--) {
+      if (dp[mask] < -1e11) continue;
+      for (let sIdx = 0; sIdx < 5; sIdx++) {
+        if (mask & (1 << sIdx)) continue;
+        const nMask = mask | (1 << sIdx);
+        const candScore = dp[mask] + baseVal + fits[sIdx];
+        if (candScore > dp[nMask]) {
+          dp[nMask] = candScore;
+          const nextArr = picks[mask].slice();
+          nextArr[sIdx] = p;
+          picks[nMask] = nextArr;
+        }
       }
     }
   }
-  return slots.map((sl) => ({ slot: sl, player: lineup[sl] || null }));
+
+  // Pick full 5-man mask if at least 5 players exist, else best filled popcount
+  let bestMask = 31;
+  if (!picks[bestMask]) {
+    let maxBits = -1;
+    let bestSc = -1e12;
+    for (let m = 1; m < 32; m++) {
+      if (!picks[m]) continue;
+      const bits = ((m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1) + ((m >> 4) & 1));
+      if (bits > maxBits || (bits === maxBits && dp[m] > bestSc)) {
+        maxBits = bits;
+        bestSc = dp[m];
+        bestMask = m;
+      }
+    }
+  }
+  const finalArr = picks[bestMask] || [null, null, null, null, null];
+  return slots.map((sl, idx) => ({ slot: sl, player: finalArr[idx] || null }));
 }
 
 /**
@@ -877,7 +1010,11 @@ export function computeFranchiseRankings(allPlayers, w, benchmarks, teamId, meta
   }
 
   entries.sort((a, b) => b.fPsi - a.fPsi);
-  const starting5 = pickPositionalStartingFive(entries.slice(0, 35).map((e) => e.player));
+  const fPsiById = new Map(entries.map((e) => [e.id, e.fPsi]));
+  const starting5 = pickPositionalStartingFive(
+    entries.slice(0, 35).map((e) => e.player),
+    (p) => fPsiById.get(p.id) || 0
+  );
   return { entries, starting5 };
 }
 
@@ -966,6 +1103,7 @@ export function runMonteCarloRankIntervals(
   const maxYear = opts.maxYear || null;
   const honorKeys = opts.honorKeys || null;
   const honorAvail = opts.honorAvail || null;
+  const completedSeason = opts.completedSeason || 2026;
   const normMode = baseW.norm_mode || 'robust';
 
   // Evaluate Top 120 candidates (guaranteed to contain Top-5 anchors for every pillar!)
@@ -1000,7 +1138,6 @@ export function runMonteCarloRankIntervals(
   const order = Array.from({ length: n }, (_, i) => i);
 
   const effActs = cands.map((p) => (maxYear ? p.s.some((s) => s[0] === maxYear) : p.act === 1));
-  const effHonorMaxYr = maxYear || (!includeLive ? 2026 : null);
 
   for (let r = 0; r < runs; r++) {
     const abS = jit(baseW.ability_share, 0.35, 0.85);
@@ -1048,7 +1185,13 @@ export function runMonteCarloRankIntervals(
     for (let i = 0; i < n; i++) {
       const p = cands[i];
       const ab = computeSeasonAbilityRaw(p.s, tw, effActs[i], includeLive, hasLivePlayoffs, maxYear);
-      const hf = calcHonorsFiltered(p, tw, honorKeys, { maxYear: effHonorMaxYr, usedSeasons: ab.usedSeasons, honorAvail });
+      const hf = calcHonorsFiltered(p, tw, honorKeys, {
+        maxYear,
+        excludeLive: !includeLive,
+        completedSeason,
+        usedSeasons: ab.usedSeasons,
+        honorAvail,
+      });
       tmpPk[i] = ab.primeRaw;
       tmpCm[i] = ab.cum;
       tmpMn[i] = ab.mean;
@@ -1135,14 +1278,138 @@ export function saveFormulaProfile(name, weights) {
     savedAt: new Date().toISOString(),
     weights: cloneWeights(weights),
   });
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 20)));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // Ignore private-mode / quota storage errors gracefully
+  }
   return list;
 }
 
 export function deleteFormulaProfile(id) {
   const list = loadSavedProfiles().filter((x) => x.id !== id);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage errors gracefully
+  }
   return list;
+}
+
+const WEIGHT_BOUNDS = {
+  ability_share: [0.05, 0.95],
+  honors_share: [0.05, 0.95],
+  rs_share: [0.10, 0.90],
+  po_share: [0.10, 0.90],
+  peak_share: [0.0, 1.0],
+  cum_share: [0.0, 1.0],
+  mean_share: [0.0, 1.0],
+  prime_decay: [0.40, 0.96],
+  cum_decay: [0.70, 0.99],
+  bayes_prior: [0.5, 16.0],
+  active_aging_tax: [0.0, 0.40],
+  weakness_mult: [1.0, 2.0],
+  dim_scoring: [0.0, 1.0],
+  dim_defense: [0.0, 1.0],
+  dim_playmaking: [0.0, 1.0],
+  dim_off_impact: [0.0, 1.0],
+  dim_rebounding: [0.0, 1.0],
+  aba_ability_early: [0.0, 1.2],
+  aba_ability_late: [0.0, 1.2],
+  aba_honors_early: [0.0, 1.2],
+  aba_honors_late: [0.0, 1.2],
+  nba_ability_pioneer: [0.0, 1.2],
+  nba_ability_classic: [0.0, 1.2],
+  nba_ability_expansion: [0.0, 1.2],
+  nba_honors_pioneer: [0.0, 1.4],
+  nba_honors_classic: [0.0, 1.4],
+  nba_honors_expansion: [0.0, 1.4],
+};
+
+/**
+ * Strict allowlist validator for untrusted formula weights (URL hash, JSON import, saved profiles).
+ * Prevents prototype pollution, NaN/Inf corruption, and out-of-range weight ratios.
+ */
+export function sanitizeWeights(untrusted, defaults) {
+  const w = cloneWeights(defaults);
+  if (!untrusted || typeof untrusted !== 'object') return w;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  for (const k of Object.keys(defaults)) {
+    if (k === 'honors') continue;
+    if (!hasOwn.call(untrusted, k)) continue;
+    if (k === 'norm_mode') {
+      if (untrusted[k] === 'robust' || untrusted[k] === 'linear') w.norm_mode = untrusted[k];
+      continue;
+    }
+    const raw = Number(untrusted[k]);
+    if (!Number.isFinite(raw)) continue;
+    const [lo, hi] = WEIGHT_BOUNDS[k] || [0, 100];
+    w[k] = clampNum(raw, lo, hi);
+  }
+
+  if (hasOwn.call(untrusted, 'honors') && untrusted.honors && typeof untrusted.honors === 'object') {
+    for (const hk of Object.keys(defaults.honors)) {
+      if (!hasOwn.call(untrusted.honors, hk)) continue;
+      const raw = Number(untrusted.honors[hk]);
+      if (Number.isFinite(raw)) w.honors[hk] = clampNum(raw, 0, 50);
+    }
+  }
+
+  // Enforce normalized simplex constraints
+  if (hasOwn.call(untrusted, 'ability_share') && !hasOwn.call(untrusted, 'honors_share')) {
+    w.honors_share = Math.max(0.05, 1.0 - w.ability_share);
+  } else if (hasOwn.call(untrusted, 'honors_share') && !hasOwn.call(untrusted, 'ability_share')) {
+    w.ability_share = Math.max(0.05, 1.0 - w.honors_share);
+  } else {
+    const abHn = w.ability_share + w.honors_share;
+    if (abHn > 1e-6) { w.ability_share /= abHn; w.honors_share /= abHn; }
+  }
+
+  if (hasOwn.call(untrusted, 'po_share') && !hasOwn.call(untrusted, 'rs_share')) {
+    w.rs_share = Math.max(0.10, 1.0 - w.po_share);
+  } else if (hasOwn.call(untrusted, 'rs_share') && !hasOwn.call(untrusted, 'po_share')) {
+    w.po_share = Math.max(0.10, 1.0 - w.rs_share);
+  } else {
+    const rsPo = w.rs_share + w.po_share;
+    if (rsPo > 1e-6) { w.rs_share /= rsPo; w.po_share /= rsPo; }
+  }
+
+  const pTot = w.peak_share + w.cum_share + w.mean_share;
+  if (pTot > 1e-6) { w.peak_share /= pTot; w.cum_share /= pTot; w.mean_share /= pTot; }
+  else { w.peak_share = defaults.peak_share; w.cum_share = defaults.cum_share; w.mean_share = defaults.mean_share; }
+
+  const dTot = w.dim_scoring + w.dim_defense + w.dim_playmaking + w.dim_off_impact + w.dim_rebounding;
+  if (dTot > 1e-6) {
+    w.dim_scoring /= dTot;
+    w.dim_defense /= dTot;
+    w.dim_playmaking /= dTot;
+    w.dim_off_impact /= dTot;
+    w.dim_rebounding /= dTot;
+  } else {
+    w.dim_scoring = defaults.dim_scoring;
+    w.dim_defense = defaults.dim_defense;
+    w.dim_playmaking = defaults.dim_playmaking;
+    w.dim_off_impact = defaults.dim_off_impact;
+    w.dim_rebounding = defaults.dim_rebounding;
+  }
+  return w;
+}
+
+function utf8ToBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToUtf8(b64url) {
+  const pad = b64url.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64url.length + 3) % 4);
+  const bin = atob(pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
 }
 
 export function encodeWeightsToHash(weights, defaults) {
@@ -1162,32 +1429,15 @@ export function encodeWeightsToHash(weights, defaults) {
     }
   }
   if (Object.keys(hDiff).length) diff.honors = hDiff;
-  const json = JSON.stringify(diff);
-  const b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `#w=${b64}`;
+  return `#w=${utf8ToBase64Url(JSON.stringify(diff))}`;
 }
 
 export function decodeWeightsFromHash(hashStr, defaults) {
   if (!hashStr || !hashStr.includes('w=')) return null;
   try {
     const raw = hashStr.split('w=')[1].split('&')[0];
-    const pad = raw.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((raw.length + 3) % 4);
-    const diff = JSON.parse(decodeURIComponent(escape(atob(pad))));
-    const w = cloneWeights(defaults);
-    for (const k of Object.keys(diff)) {
-      if (k === 'honors' && typeof diff.honors === 'object') {
-        for (const hk of Object.keys(diff.honors)) {
-          if (w.honors[hk] !== undefined && Number.isFinite(Number(diff.honors[hk]))) {
-            w.honors[hk] = Number(diff.honors[hk]);
-          }
-        }
-      } else if (typeof defaults[k] === 'string' && typeof diff[k] === 'string') {
-        w[k] = diff[k];
-      } else if (w[k] !== undefined && Number.isFinite(Number(diff[k]))) {
-        w[k] = Number(diff[k]);
-      }
-    }
-    return w;
+    const diff = JSON.parse(base64UrlToUtf8(raw));
+    return sanitizeWeights(diff, defaults);
   } catch {
     return null;
   }

@@ -28,6 +28,11 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Set up Node.js 20 (for JS parity test gate)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Install lightweight DuckDB dependency
         run: pip install -r requirements.txt
 
@@ -38,6 +43,11 @@ jobs:
           else
             python scripts/live_nba_sync.py
           fi
+
+      - name: Run Python & JS parity quality gates before publishing
+        run: |
+          python -m unittest discover -s tests -p "test_*.py" -v
+          node --test tests/test_js_parity.mjs
 
       - name: Commit & push updated live rankings (triggers Netlify auto-redeploy)
         run: |

@@ -10,6 +10,7 @@
  */
 
 import { L, playerDisplayName } from './i18n.js';
+import { canonTeams } from './engine.js';
 
 export const SLOTS_5V5 = ['PG', 'SG', 'SF', 'PF', 'C'];
 export const SLOTS_8MAN = ['PG', 'SG', 'SF', 'PF', 'C', '6TH', '7TH', '8TH'];
@@ -134,7 +135,7 @@ export const SIM_PRESETS = [
       { id: 'longllu01', ver: 1996 },
       { id: 'kukocto01', ver: 1996 },
       { id: 'kerrst01', ver: 1996 },
-      { id: 'weninbi01', ver: 1996 },
+      { id: 'wennibi01', ver: 1996 },
     ],
     teamB: [
       { id: 'curryst01', ver: 2017 },
@@ -213,14 +214,14 @@ export const SIM_PRESETS = [
 
 /* Conference mapping covering modern & historical NBA franchises (1947–2027) */
 const EAST_TEAMS = new Set([
-  'ATL', 'BAL', 'BOS', 'BRK', 'BUF', 'CAP', 'CHH', 'CHI', 'CHO', 'CIN', 'CLE',
-  'DET', 'IND', 'MIA', 'MIL', 'NJN', 'NYK', 'ORL', 'PHI', 'PHW', 'PRO', 'SYR',
-  'TOR', 'WAS', 'WSB', 'CHA', 'BLB', 'CHS', 'TRH', 'WSC', 'INO', 'FTW', 'ROC',
+  'ATL', 'BAL', 'BKN', 'BOS', 'BRK', 'BUF', 'CAP', 'CHH', 'CHI', 'CHO', 'CHP', 'CHZ', 'CIN', 'CLE',
+  'DET', 'INA', 'IND', 'MIA', 'MIL', 'NJA', 'NJN', 'NYA', 'NYK', 'NYN', 'ORL', 'PHI', 'PHW', 'PRO',
+  'SYR', 'TOR', 'WAS', 'WSB', 'CHA', 'BLB', 'CHS', 'TRH', 'WSC', 'INO', 'FTW', 'ROC',
 ]);
 const WEST_TEAMS = new Set([
-  'DAL', 'DEN', 'GSW', 'HOU', 'KCK', 'KCO', 'LAC', 'LAL', 'MEM', 'MIN', 'MNL',
-  'NOH', 'NOJ', 'NOK', 'NOP', 'OKC', 'PHO', 'PHX', 'POR', 'SAC', 'SAS', 'SDC',
-  'SDR', 'SEA', 'SFW', 'STL', 'UTA', 'VAN', 'MLH', 'TRI', 'AND', 'SHE', 'WAT',
+  'DAL', 'DEN', 'DLC', 'DNA', 'DNR', 'GSW', 'HOU', 'KCK', 'KCO', 'LAC', 'LAL', 'MEM', 'MIN', 'MNL',
+  'NOH', 'NOJ', 'NOK', 'NOP', 'OKC', 'PHO', 'PHX', 'POR', 'SAA', 'SAC', 'SAS', 'SDC',
+  'SDR', 'SEA', 'SFW', 'STL', 'TEX', 'UTA', 'VAN', 'MLH', 'TRI', 'AND', 'SHE', 'WAT',
 ]);
 
 /* Canonical 16 Greatest Historical Dynasties (8 East / 8 West by exact championship year) */
@@ -283,10 +284,11 @@ export function resolvePlayerInstance(entry, byId) {
   // Exact Single-Season Mode (e.g., 1996 Jordan, 2000 Shaq, 2016 Curry, 2027 Wemby)
   if (typeof ver === 'number' || /^\d{4}$/.test(String(ver))) {
     const yr = Number(ver);
-    const s = (p.s || []).find((row) => row[0] === yr) || (p.s || []).slice().sort((a, b) => b[12] - a[12])[0];
+    const sameYr = (p.s || []).filter((row) => row[0] === yr).sort((a, b) => (b[4] || 0) - (a[4] || 0));
+    const s = sameYr[0] || (p.s || []).slice().sort((a, b) => b[12] - a[12])[0];
     if (s) {
       const dims = Array.isArray(s[18]) && s[18].length === 5
-        ? s[18].map((v) => v / 10.0)
+        ? s[18].map((v) => (v === null || v === undefined ? 0 : v / 10.0))
         : (p.pd || [0, 0, 0, 0, 0]);
       const rsZ = s[12] || 0;
       const poZ = s[5] > 0 ? (s[14] || rsZ * 0.85) : rsZ * 0.85;
@@ -311,7 +313,7 @@ export function resolvePlayerInstance(entry, byId) {
         isSingleSeason: true,
         player: p,
         n: p.n,
-        pos: p.pos,
+        pos: s[21] || p.pos,
         tm: s[2] || '',
         psiCost,
         pkScore,
@@ -671,22 +673,6 @@ export function evaluateTeam8Man(rosterEntries, byId, options = {}) {
   };
 }
 
-/** Backwards-compatible alias */
-export function evaluateTeam5v5(players, cap = 0, byId = null, options = {}) {
-  if (byId) return evaluateTeam8Man(players, byId, { ...options, cap });
-  // If passed resolved player objects directly (legacy callers)
-  const fakeMap = new Map();
-  const entries = (players || []).map((p) => {
-    if (!p) return null;
-    if (typeof p === 'object' && p.id && p.s) {
-      fakeMap.set(p.id, p);
-      return { id: p.id, ver: 'prime' };
-    }
-    return p;
-  });
-  return evaluateTeam8Man(entries, fakeMap, { ...options, cap });
-}
-
 /**
  * Compute single-game win probabilities (Home/Away/Neutral) plus exact Best-of-7 DP odds.
  */
@@ -701,7 +687,7 @@ export function computeMatchupOdds(evalA, evalB, ruleset = 'neutral') {
   const netDiff = (evalA.powerRating - evalB.powerRating) + edgeOffDef * 1.1 + edgeGlassPm * 0.85;
 
   const hca = 2.2;
-  const logistic = (x) => 1.0 / (1.0 + Math.exp(-x / 16.5));
+  const logistic = (x) => 1.0 / (1.0 + Math.exp(-x / 12.5));
   const pHomeA = logistic(netDiff + hca);
   const pAwayA = logistic(netDiff - hca);
   const pNeutralA = logistic(netDiff);
@@ -1022,36 +1008,85 @@ export function autoBuildUnderCap(ranked, cap = 320, excludeIds = new Set()) {
 /* ===================================================
    YEAR-BY-YEAR AUTHENTIC HISTORICAL LEAGUE BUILDER (1955–2027)
    =================================================== */
+function seasonSlotFit(posStr, slot, player = null) {
+  const raw = String(posStr || player?.pos || '').toUpperCase();
+  const parts = raw.split('-').map((x) => x.trim()).filter(Boolean);
+  if (parts[0] === slot) return 45;
+  if (parts.includes(slot)) return 30;
+  // Secondary positional compatibility
+  if (isNaturalForSlot(raw, slot, player)) return 18;
+  // Adjacent emergency stretch
+  if (slot === 'SG' && (parts[0] === 'PG' || parts[0] === 'SF')) return 4;
+  if (slot === 'SF' && (parts[0] === 'SG' || parts[0] === 'PF')) return 4;
+  if (slot === 'PF' && (parts[0] === 'SF' || parts[0] === 'C')) return 4;
+  if (slot === 'C' && parts[0] === 'PF') return 2;
+  if (slot === 'PG' && parts[0] === 'SG' && ((player?.apg || 0) >= 5.5 || (player?.pd?.[2] || 0) >= 1.5)) return 4;
+  return -70;
+}
+
 export function assign8ManFromSeasonPool(candidates, year) {
-  // Candidates: [{ player, mp, poMp, rsZ }]
+  // Candidates: [{ player, mp, poMp, rsZ, g?, gs?, seasonPos? }]
+  const scoreStarterPriority = (c) => {
+    const g = Math.max(1, c.g || 1);
+    const hasGs = c.gs !== null && c.gs !== undefined && c.gs >= 0;
+    const gsBonus = hasGs ? c.gs * 24 + (c.gs / g) * 650 : (c.mp / g) * 28;
+    const impactBonus = Math.max(-1.5, c.rsZ || 0) * 340;
+    return (c.mp || 0) + (c.poMp || 0) * 1.55 + gsBonus + impactBonus;
+  };
+
   const sorted = candidates
     .slice()
-    .sort((a, b) => (b.mp + b.poMp * 1.45) - (a.mp + a.poMp * 1.45));
+    .sort((a, b) => scoreStarterPriority(b) - scoreStarterPriority(a));
 
-  const starters = Array(5).fill(null);
-  const used = new Set();
-  const topPool = sorted.slice(0, Math.min(8, sorted.length));
+  const topPool = sorted.slice(0, Math.min(9, sorted.length));
+  const maxPri = topPool.length ? Math.max(1, scoreStarterPriority(topPool[0])) : 1;
 
-  // First pass: assign natural positional fit from top rotation players
-  for (let sIdx = 0; sIdx < 5; sIdx++) {
-    const slot = SLOTS_5V5[sIdx];
-    const hit = topPool.find((c) => !used.has(c.player.id) && isNaturalForSlot(c.player.pos, slot, c.player));
-    if (hit) {
-      starters[sIdx] = { id: hit.player.id, ver: year };
-      used.add(hit.player.id);
-    }
-  }
-  // Second pass: fill any open starting slot with highest remaining minute-earner
-  for (let sIdx = 0; sIdx < 5; sIdx++) {
-    if (!starters[sIdx]) {
-      const hit = sorted.find((c) => !used.has(c.player.id));
-      if (hit) {
-        starters[sIdx] = { id: hit.player.id, ver: year };
-        used.add(hit.player.id);
+  // Exact 5-slot bitmask DP over top rotation players (32 states × <=9 players, < 0.02ms)
+  const dp = new Float64Array(32).fill(-1e12);
+  const picks = Array.from({ length: 32 }, () => null);
+  dp[0] = 0;
+  picks[0] = [null, null, null, null, null];
+
+  for (let i = 0; i < topPool.length; i++) {
+    const c = topPool[i];
+    const normPri = (scoreStarterPriority(c) / maxPri) * 100;
+    const fits = SLOTS_5V5.map((sl) => seasonSlotFit(c.seasonPos || c.player.pos, sl, c.player));
+    for (let mask = 31; mask >= 0; mask--) {
+      if (dp[mask] < -1e11) continue;
+      for (let sIdx = 0; sIdx < 5; sIdx++) {
+        if (mask & (1 << sIdx)) continue;
+        const nMask = mask | (1 << sIdx);
+        const sc = dp[mask] + normPri + fits[sIdx];
+        if (sc > dp[nMask]) {
+          dp[nMask] = sc;
+          const nextArr = picks[mask].slice();
+          nextArr[sIdx] = c;
+          picks[nMask] = nextArr;
+        }
       }
     }
   }
-  // Bench 6TH, 7TH, 8TH = top 3 remaining rotation players by minutes
+
+  let bestMask = 31;
+  if (!picks[bestMask]) {
+    let bestBits = -1;
+    let bestSc = -1e12;
+    for (let m = 1; m < 32; m++) {
+      if (!picks[m]) continue;
+      const bits = ((m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1) + ((m >> 4) & 1));
+      if (bits > bestBits || (bits === bestBits && dp[m] > bestSc)) {
+        bestBits = bits;
+        bestSc = dp[m];
+        bestMask = m;
+      }
+    }
+  }
+
+  const chosenStarters = picks[bestMask] || [null, null, null, null, null];
+  const used = new Set(chosenStarters.filter(Boolean).map((c) => c.player.id));
+  const starters = chosenStarters.map((c) => (c ? { id: c.player.id, ver: year } : null));
+
+  // Bench 6TH, 7TH, 8TH = top 3 remaining rotation players by starter/rotation priority
   const bench = [];
   for (const c of sorted) {
     if (bench.length >= 3) break;
@@ -1064,7 +1099,9 @@ export function assign8ManFromSeasonPool(candidates, year) {
   return [...starters, ...bench];
 }
 
-function teamConference(tm, fallbackIdx = 0) {
+function teamConference(tm, frMap = null, fallbackIdx = 0) {
+  const f = frMap?.get(tm);
+  if (f && (f.conference === 'E' || f.conference === 'W')) return f.conference;
   if (EAST_TEAMS.has(tm)) return 'E';
   if (WEST_TEAMS.has(tm)) return 'W';
   return fallbackIdx % 2 === 0 ? 'E' : 'W';
@@ -1087,11 +1124,19 @@ export function buildHistoricalYearLeague(year, players, byId, franchisesMeta = 
       const tm = rawTm.includes('/') ? rawTm.split('/').pop() : rawTm;
       if (s[4] < 60 && s[5] < 30) continue;
       if (!byTeam.has(tm)) byTeam.set(tm, []);
-      byTeam.get(tm).push({ player: p, mp: s[4] || 0, poMp: s[5] || 0, rsZ: s[12] || 0 });
+      byTeam.get(tm).push({
+        player: p,
+        g: s[3] || 0,
+        mp: s[4] || 0,
+        poMp: s[5] || 0,
+        rsZ: s[12] || 0,
+        gs: s[20] !== undefined ? s[20] : null,
+        seasonPos: s[21] || p.pos,
+      });
     }
   }
 
-  // Build franchise display lookup
+  // Build franchise display & conference lookup
   const frMap = new Map();
   for (const f of franchisesMeta || []) {
     frMap.set(f.id, f);
@@ -1117,7 +1162,7 @@ export function buildHistoricalYearLeague(year, players, byId, franchisesMeta = 
       id: `${yr}_${tm}`,
       tm,
       year: yr,
-      conf: teamConference(tm, idx++),
+      conf: teamConference(tm, frMap, idx++),
       name: `${yr} ${tm}`,
       fullName: `${yr} ${baseName}`,
       roster,
@@ -1202,6 +1247,7 @@ export function buildCrossEraLeague(presetId, players, ranked, byId, meta) {
     ['LAL', 'W'], ['SAS', 'W'], ['GSW', 'W'], ['HOU', 'W'], ['DAL', 'W'], ['DEN', 'W'], ['OKC', 'W'], ['UTA', 'W'],
   ];
   const frList = meta?.franchises || [];
+  const aliasMap = meta?.team_alias || {};
   return frIds.map(([fid, conf]) => {
     const fInfo = frList.find((x) => x.id === fid) || { id: fid, name: fid, codes: [fid] };
     const codeSet = new Set(fInfo.codes || [fid]);
@@ -1210,17 +1256,19 @@ export function buildCrossEraLeague(presetId, players, ranked, byId, meta) {
       let yrs = 0;
       let mp = 0;
       for (const s of p.s || []) {
-        const tm = String(s[2] || '').split('/').pop();
-        if (codeSet.has(tm)) {
+        const rawTms = String(s[2] || '').split('/').map((x) => x.trim().toUpperCase()).filter(Boolean);
+        const canonTms = canonTeams(s[2], aliasMap);
+        if (rawTms.some((t) => codeSet.has(t)) || canonTms.includes(fid)) {
           yrs++;
-          mp += s[4] || 0;
+          mp += (s[4] || 0) / Math.max(1, rawTms.length);
         }
       }
       if (yrs >= 2 && mp >= 2500) {
         const weight = p._psi * Math.min(1.0, yrs / 5.5) * 40 + mp * 0.01;
-        scored.push({ player: p, mp: weight, poMp: 0, rsZ: p._ab });
+        scored.push({ player: p, mp: weight, poMp: 0, rsZ: p._ab, g: 82, gs: null });
       }
     }
+    scored.sort((a, b) => b.mp - a.mp);
     const roster = assign8ManFromSeasonPool(scored.slice(0, 30), 'prime');
     return {
       id: `fr_${fid}`,
@@ -1233,6 +1281,66 @@ export function buildCrossEraLeague(presetId, players, ranked, byId, meta) {
       custom: false,
     };
   });
+}
+
+/**
+ * Exact 82-game schedule generator using directed 1-regular cycle factors.
+ * Mathematically guarantees EVERY team plays EXACTLY 82 games (41 Home / 41 Away)
+ * with zero self-games for ANY even OR odd league size N >= 2!
+ */
+export function buildExact82Schedule(leagueTeams) {
+  const nTeams = leagueTeams.length;
+  if (nTeams < 2) return [];
+  const schedule = [];
+  const shuffled = (arr) => {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  const addDirectedFactor = (group, step) => {
+    const m = group.length;
+    if (m < 2) return;
+    const d = ((step - 1) % (m - 1)) + 1;
+    for (let i = 0; i < m; i++) {
+      schedule.push([group[i], group[(i + d) % m]]);
+    }
+  };
+
+  const east = [];
+  const west = [];
+  for (let i = 0; i < nTeams; i++) {
+    if (leagueTeams[i].conf === 'E') east.push(i);
+    else west.push(i);
+  }
+  const canSplitConf = east.length >= 2 && west.length >= 2;
+  const allOrder = shuffled(Array.from({ length: nTeams }, (_, i) => i));
+
+  // Target: 41 directed factors => exact 41 Home + 41 Away = 82 games per team.
+  // First play full league-wide cycles (1H+1A vs every opponent), then intra-conference rivals for remaining rounds.
+  const fullLeagueCycles = Math.min(41, Math.floor(41 / (nTeams - 1)) * (nTeams - 1));
+  let roundsDone = 0;
+  for (let r = 0; r < fullLeagueCycles; r++) {
+    addDirectedFactor(allOrder, (r % (nTeams - 1)) + 1);
+    roundsDone++;
+  }
+
+  const remaining = 41 - roundsDone;
+  if (remaining > 0) {
+    const eastOrd = shuffled(east);
+    const westOrd = shuffled(west);
+    for (let r = 0; r < remaining; r++) {
+      if (canSplitConf) {
+        addDirectedFactor(eastOrd, (r % (eastOrd.length - 1)) + 1);
+        addDirectedFactor(westOrd, (r % (westOrd.length - 1)) + 1);
+      } else {
+        addDirectedFactor(allOrder, ((roundsDone + r) % (nTeams - 1)) + 1);
+      }
+    }
+  }
+  return schedule;
 }
 
 /* ===================================================
@@ -1259,65 +1367,8 @@ export function simulateRegularSeason(leagueTeams, byId, options = {}) {
     ptsAg: 0,
   }));
 
-  // Build exact 82-game schedule (41 Home / 41 Away per team)
-  const gamesPlayed = Array(nTeams).fill(0);
-  const homeCount = Array(nTeams).fill(0);
-  const schedule = [];
-
-  // Prefer conference opponents slightly (like NBA schedule) while keeping exact 82 games
-  const makeMatchups = () => {
-    const pairs = [];
-    for (let i = 0; i < nTeams; i++) {
-      for (let j = i + 1; j < nTeams; j++) {
-        const sameConf = leagueTeams[i].conf === leagueTeams[j].conf;
-        pairs.push([i, j, sameConf ? 2 : 1]);
-      }
-    }
-    return pairs;
-  };
-  const allPairs = makeMatchups();
-
-  // Fill schedule greedily until every team reaches 82 games
-  let guard = 0;
-  while (guard < 4000) {
-    guard++;
-    const need = stats.filter((s) => gamesPlayed[s.teamIdx] < 82);
-    if (need.length < 2) break;
-    // Shuffle pairs softly each round
-    const roundPairs = allPairs.slice().sort(() => Math.random() - 0.5);
-    let added = 0;
-    for (const [i, j, weight] of roundPairs) {
-      if (gamesPlayed[i] >= 82 || gamesPlayed[j] >= 82) continue;
-      if (weight === 1 && Math.random() < 0.35 && nTeams >= 16) continue;
-      const iHome = homeCount[i] <= homeCount[j];
-      const h = iHome ? i : j;
-      const a = iHome ? j : i;
-      schedule.push([h, a]);
-      gamesPlayed[h]++;
-      gamesPlayed[a]++;
-      homeCount[h]++;
-      added++;
-      if (gamesPlayed[h] < 82 && gamesPlayed[a] < 82 && nTeams <= 16) {
-        schedule.push([a, h]);
-        gamesPlayed[h]++;
-        gamesPlayed[a]++;
-        homeCount[a]++;
-        added++;
-      }
-    }
-    if (!added) {
-      // Pair any remaining teams needing games
-      const rem = stats.filter((s) => gamesPlayed[s.teamIdx] < 82).map((s) => s.teamIdx);
-      for (let k = 0; k + 1 < rem.length; k += 2) {
-        const h = rem[k];
-        const a = rem[k + 1];
-        schedule.push([h, a]);
-        gamesPlayed[h]++;
-        gamesPlayed[a]++;
-        homeCount[h]++;
-      }
-    }
-  }
+  // Exact 82-game schedule (41 Home / 41 Away per team for every even or odd N >= 2)
+  const schedule = buildExact82Schedule(leagueTeams);
 
   // Precompute pairwise home win probabilities for blazing-fast simulation
   const pHomeMat = Array.from({ length: nTeams }, () => new Float32Array(nTeams));
@@ -1665,8 +1716,9 @@ export function classifySimulatedRing(champTeam, heroId, byId) {
   const eliteStars = others.filter((x) => x.pkScore >= 72).length;
   const strongAllStars = others.filter((x) => x.pkScore >= 62).length;
 
-  if (eliteStars >= 2 || (eliteStars === 1 && strongAllStars >= 3)) return { arch: 'Big Three', rolePts: 1.05 };
-  if (hero.pkScore >= 72 && (eliteStars === 1 || strongAllStars >= 1)) return { arch: 'Star Duo', rolePts: 1.32 };
-  if (hero.pkScore >= 72 && strongAllStars === 0) return { arch: 'Solo Carry', rolePts: 1.65 };
-  return { arch: 'Ensemble', rolePts: 1.15 };
+  // Calibrated to the exact [0.08, 1.35] context-weighted ring scale of build_psi_database.py
+  if (eliteStars >= 2 || (eliteStars === 1 && strongAllStars >= 3)) return { arch: 'Big Three', rolePts: 0.90 };
+  if (hero.pkScore >= 72 && (eliteStars === 1 || strongAllStars >= 1)) return { arch: 'Star Duo', rolePts: 1.08 };
+  if (hero.pkScore >= 72 && strongAllStars === 0) return { arch: 'Solo Carry', rolePts: 1.30 };
+  return { arch: 'Ensemble', rolePts: 0.78 };
 }

@@ -58,13 +58,28 @@ export const I18N_TEXT = {
     app_title: 'NBA Player Strength Calculator',
     scope_alltime: 'All-Time (1947–2027)',
     scope_postmerger: 'Post-Merger (1976+)',
+    nav_rankings: 'Rankings',
     nav_leaderboard: 'Leaderboard',
-    nav_compare: 'Head-to-Head',
+    nav_compare: 'Compare',
     nav_franchises: 'Franchises & Drafts',
-    nav_sim5v5: 'Simulation Lab',
+    nav_sim5v5: 'Sim Lab',
+    nav_formula: 'Formula Lab',
     nav_weightlab: 'Weight Lab',
-    nav_whatif: 'What-If',
-    nav_rules: 'Why This Ranking',
+    nav_whatif: 'What-If Sandbox',
+    nav_rules: 'Why PSI',
+    sub_leaderboard: 'Leaderboard',
+    sub_franchises: 'Franchises',
+    sub_drafts: 'Draft Classes',
+    sub_decades: 'All-Decade',
+    mnav_rank: 'Rank',
+    mnav_h2h: 'H2H',
+    mnav_sim: 'Sim',
+    mnav_lab: 'Lab',
+    mnav_rules: 'Rules',
+    lab_ptab_top15: 'Top 15',
+    lab_ptab_watch: 'Watchlist',
+    lab_ptab_movers: 'Movers',
+    lab_ptab_mc: 'MC Audit',
     live_prov: 'PROVISIONAL',
     live_prov_title: 'In-progress 2026–27 stats are pro-rated and provisional until playoffs conclude',
     btn_movers: 'Movers',
@@ -168,7 +183,7 @@ export const I18N_TEXT = {
     dock_empty_b: 'Pin a 2nd player to compare…',
     dock_compare_now: 'Compare Now →',
     dock_clear: 'Clear',
-    cmd_placeholder: 'Jump to any of 5,481 NBA/ABA players (EN / 中文 / Team)…',
+    cmd_placeholder: 'Jump to any of 5,479 NBA/ABA players (EN / 中文 / Team)…',
     cmd_hint: '↑↓ Navigate · Enter Open Dossier · Shift+Enter Pin to Compare · Esc Close',
     dos_tab_overview: 'Overview & Radar',
     dos_tab_honors: 'Honors Ledger',
@@ -194,13 +209,28 @@ export const I18N_TEXT = {
     app_title: 'NBA 球员实力计算器',
     scope_alltime: '历史全时代 (1947–2027)',
     scope_postmerger: '合并后现代 (1976+)',
+    nav_rankings: '历史总榜',
     nav_leaderboard: '历史总榜',
     nav_compare: '球星对比',
     nav_franchises: '队史与选秀',
-    nav_sim5v5: '模拟实验室',
+    nav_sim5v5: '模拟实验',
+    nav_formula: '公式实验',
     nav_weightlab: '权重实验室',
     nav_whatif: '假设推演',
-    nav_rules: '排名理念',
+    nav_rules: '排名规则',
+    sub_leaderboard: '总榜排行',
+    sub_franchises: '队史总统山',
+    sub_drafts: '选秀大年',
+    sub_decades: '年代一阵',
+    mnav_rank: '榜单',
+    mnav_h2h: '对比',
+    mnav_sim: '模拟',
+    mnav_lab: '公式',
+    mnav_rules: '规则',
+    lab_ptab_top15: '前 15 榜',
+    lab_ptab_watch: '关注列表',
+    lab_ptab_movers: '涨跌榜',
+    lab_ptab_mc: '蒙特卡洛',
     live_prov: '试运行',
     live_prov_title: '2026–27 赛季进行中的数据按赛程比例折算，在季后赛结束前为临时数据',
     btn_movers: '涨跌榜',
@@ -304,7 +334,7 @@ export const I18N_TEXT = {
     dock_empty_b: '再固定 1 位球员即可对比…',
     dock_compare_now: '立即对比 →',
     dock_clear: '清空',
-    cmd_placeholder: '全局直达 5,481 位 NBA/ABA 球员（支持中文 / 英文 / 队名）…',
+    cmd_placeholder: '全局直达 5,479 位 NBA/ABA 球员（支持中文 / 英文 / 队名）…',
     cmd_hint: '↑↓ 切换 · Enter 打开档案 · Shift+Enter 加入对比栏 · Esc 关闭',
     dos_tab_overview: '总览与五维雷达',
     dos_tab_honors: '官方荣誉账本',
@@ -349,6 +379,11 @@ export function applyStaticI18n() {
   document.querySelectorAll('.lang-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.lang === currentLang);
   });
+  const langToggle = document.getElementById('btn-lang-toggle');
+  if (langToggle) {
+    langToggle.textContent = currentLang === 'zh' ? 'EN' : '中文';
+    langToggle.title = currentLang === 'zh' ? 'Switch to English' : '切换为简体中文';
+  }
 }
 
 /* ===================================================
@@ -445,14 +480,6 @@ export const HONOR_ITEM_ZH = {
   nba_75: '[元荣誉] NBA 历史 75 大巨星',
   nba_50: '[元荣誉] NBA 历史 50 大巨星',
   hof: '[元荣誉] 奈史密斯篮球名人堂',
-};
-
-export const SIM_PRESETS_ZH = {
-  alltime_1v2: { name: '历史一阵 vs 历史二阵', teamAName: '历史一阵', teamBName: '历史二阵' },
-  cap_250: { name: '250 PSI 工资帽对决', teamAName: '攻防一体季后赛队 ($250)', teamBName: '现代空间与护筐队 ($250)' },
-  lal_vs_bos: { name: '队史湖人 vs 凯尔特人', teamAName: '湖人队史一阵', teamBName: '凯尔特人队史一阵' },
-  '90s_vs_2020s': { name: '90 年代传奇 vs 2020s 独角兽', teamAName: '90 年代黄金阵容', teamBName: '2020s 现代独角兽' },
-  live_2627: { name: '2026–27 现役全明星大战', teamAName: '2026–27 西部超级阵', teamBName: '2026–27 东部超级阵' },
 };
 
 export const DECADES_ZH = {
@@ -662,7 +689,6 @@ export const PLAYER_NAME_ZH = {
   'Brandon Roy': '布兰登·罗伊',
   'Arvydas Sabonis': '阿维达斯·萨博尼斯',
   'Andre Iguodala': '安德烈·伊戈达拉',
-  'Robert Horry': '罗伯特·霍里',
   'Steve Kerr': '史蒂夫·科尔',
   'Ron Harper': '罗恩·哈珀',
   'Luc Longley': '卢克·朗利',

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "path": "sumitro/Advanced.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Advanced.csv",
+      "bytes": 4697831,
+      "sha256": "e84b8ac8ddb8ab75395bef890a73bb9dc8e27f56bcebb713b785818e50114fbb"
+    },
+    {
+      "path": "sumitro/Per 100 Poss.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Per%20100%20Poss.csv",
+      "bytes": 4302496,
+      "sha256": "8783590a12c7f0f10da95df9932c990898cf9b4cde6429a2407a20bc0aeb3eba"
+    },
+    {
+      "path": "sumitro/Player Totals.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Player%20Totals.csv",
+      "bytes": 4554462,
+      "sha256": "8b8233f6af13e0bfb11dc48a3e71363bdd9c97c62a1548038f1f8995390c41ac"
+    },
+    {
+      "path": "sumitro/Player Per Game.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Player%20Per%20Game.csv",
+      "bytes": 4757583,
+      "sha256": "3d3eb4bcc6aea317b8555090be6b7cee815616040057c9f3efb184ed3642dea4"
+    },
+    {
+      "path": "sumitro/Player Career Info.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Player%20Career%20Info.csv",
+      "bytes": 516182,
+      "sha256": "18a07c47d9d6ab79cf9102088a08eec08fea787cd8e978f21eb59ecdd115f132"
+    },
+    {
+      "path": "sumitro/Player Award Shares.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Player%20Award%20Shares.csv",
+      "bytes": 210382,
+      "sha256": "2d7b59bfce52548467d4071c7bb242e6bf098e73e5b2f5d74b904b8d4001e643"
+    },
+    {
+      "path": "sumitro/End of Season Teams.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/End%20of%20Season%20Teams.csv",
+      "bytes": 108765,
+      "sha256": "865a9f6aace7566ff36316dfcf4b36ffdbc30700f5b69577817d1012e34d0e7c"
+    },
+    {
+      "path": "sumitro/All-Star Selections.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/All-Star%20Selections.csv",
+      "bytes": 90558,
+      "sha256": "0638a940f8e40aacb2a51e7314e7fe6ba964892cd1323bc5f0ec93a003251069"
+    },
+    {
+      "path": "sumitro/Draft Pick History.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Draft%20Pick%20History.csv",
+      "bytes": 456643,
+      "sha256": "2730ea9ca01bb2b06e43a1cf21326d784c44d892c3bc05565b9c27f75407a464"
+    },
+    {
+      "path": "sumitro/Team Summaries.csv",
+      "url": "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data/Team%20Summaries.csv",
+      "bytes": 339782,
+      "sha256": "138260a4d806301ec1bb28ca0b89e61f805518f8abc465ca0f077882ff0c0663"
+    },
+    {
+      "path": "raptor/historical_RAPTOR_by_team.csv",
+      "url": "https://raw.githubusercontent.com/fivethirtyeight/data/master/nba-raptor/historical_RAPTOR_by_team.csv",
+      "bytes": 4827676,
+      "sha256": "61db6d4a99b72ecd018c5504816d5885d9b9d5215725e8b5e59799730a6b985d"
+    },
+    {
+      "path": "honors/NBA_player_of_the_week_1984_2019.csv",
+      "url": "https://raw.githubusercontent.com/jacobbaruch/NBA_data_scraping_and_analysis/master/Player%20of%20the%20week/NBA_player_of_the_week.csv",
+      "bytes": 152849,
+      "sha256": "218f0a8f678aff8d65b6d9a757ceb6aa6a139c7c605f01e3d1e1888abfc38973"
+    },
+    {
+      "path": "brescou/player_stats_advanced_po.csv",
+      "url": "https://raw.githubusercontent.com/Brescou/NBA-dataset-stats-player-team/main/player/player_stats_advanced_po.csv",
+      "bytes": 1937408,
+      "sha256": "5b3109bafcabfa64f41eaf689639d8defaaa3fe0e2fbbee98b7ae7eede53b71c"
+    },
+    {
+      "path": "brescou/player_stats_traditional_po.csv",
+      "url": "https://raw.githubusercontent.com/Brescou/NBA-dataset-stats-player-team/main/player/player_stats_traditional_po.csv",
+      "bytes": 1483806,
+      "sha256": "b3b61cace114d626a5531988a1c9344fa496cd29d5bc8d85b040c79dbd726a0b"
+    },
+    {
+      "path": "billmill/playoffs_2024_2026.csv",
+      "url": "https://raw.githubusercontent.com/jeroldziyu-code/NBAPlayerStrengthCalculator/main/data/raw/billmill/playoffs_2024_2026.csv",
+      "bytes": 100040,
+      "sha256": "b48799891b9e694c8eff5f1ddc90648347df294164bbfbb33a104f9454f5fa9d"
+    }
+  ]
+}

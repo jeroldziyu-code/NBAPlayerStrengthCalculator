@@ -1,0 +1,24 @@
+{
+  "version": "PSI v1.4",
+  "alltime_count": 5479,
+  "postmerger_count": 4046,
+  "live_rs_players": 495,
+  "live_rookies_added": 5,
+  "unresolved_total": 2,
+  "unresolved_by_source": {
+    "brescou_po_adv": [
+      {
+        "name": "Luca Vildoza",
+        "norm": "luca vildoza",
+        "season": 2022
+      }
+    ],
+    "brescou_po_trad": [
+      {
+        "name": "Luca Vildoza",
+        "norm": "luca vildoza",
+        "season": 2022
+      }
+    ]
+  }
+}

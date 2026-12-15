@@ -1,6 +1,6 @@
 # All-Time & Post-Merger NBA Player Strength Index (`PSI`) — Formula Specification v1.4
 
-> **Dual Scope & Live Sync:** Covers **All-Time NBA/ABA/BAA (`1947–2027`, 5,481 players)** and **Post-Merger NBA (`1976–2027`, 4,048 players)** with automatic post-game live updates (`PROVISIONAL`), **Orthogonal 5-Dimension Skill Architecture** (zero defense double-counting), **7-Year Exponential Prime Kernel**, **Smooth Bayesian Consistency**, **Context-Weighted Championships (`Solo Carry` / `Star Duo` / `Big Three` / `Ensemble`)**, **Per-Season Objective Honors Pool Normalization**, **Top-5 Robust Anchor Scaling**, and **Monte Carlo Weight-Sensitivity Rank Intervals**.
+> **Dual Scope & Live Sync:** Covers **All-Time NBA/ABA/BAA (`1947–2027`, 5,479 players)** and **Post-Merger NBA (`1976–2027`, 4,046 players)** with automatic post-game live updates (`PROVISIONAL`), **Orthogonal 5-Dimension Skill Architecture** (zero defense double-counting), **7-Year Exponential Prime Kernel**, **Smooth Bayesian Consistency**, **Context-Weighted Championships (`Solo Carry` / `Star Duo` / `Big Three` / `Ensemble`)**, **Per-Season Objective Honors Pool Normalization**, **Top-5 Robust Anchor Scaling**, and **Monte Carlo Weight-Sensitivity Rank Intervals**.
 
 ---
 

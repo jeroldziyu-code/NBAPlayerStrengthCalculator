@@ -1,15 +1,29 @@
-"""Resilient chunked HTTP-Range downloader for large GitHub raw NBA/ABA CSVs."""
+"""Manifest-driven resilient chunked HTTP-Range downloader for NBA/ABA historical CSVs.
+
+Usage:
+  python scripts/download_data.py                  # Verify / download all required raw CSVs
+  python scripts/download_data.py --write-manifest # Recompute SHA-256 manifest from local raw files
+"""
+from __future__ import annotations
+
+import argparse
 import gzip
+import json
 import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
-SUMITRO_BASE = "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data"
+from io_utils import atomic_write_bytes, atomic_write_json, sha256_file
 
-FILES = [
+ROOT = Path(__file__).resolve().parent.parent
+BASE_DIR = ROOT / "data" / "raw"
+MANIFEST_PATH = ROOT / "data" / "config" / "sources_manifest.json"
+SUMITRO_BASE = "https://raw.githubusercontent.com/sumitrodatta/bball-reference-datasets/master/Data"
+BILLMILL_BASE = "https://basketball-data.billmill.org/nba"
+
+DEFAULT_SOURCES = [
     ("sumitro/Advanced.csv", f"{SUMITRO_BASE}/Advanced.csv"),
     ("sumitro/Per 100 Poss.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Per 100 Poss.csv')}"),
     ("sumitro/Player Totals.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Player Totals.csv')}"),
@@ -18,15 +32,11 @@ FILES = [
     ("sumitro/Player Award Shares.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Player Award Shares.csv')}"),
     ("sumitro/End of Season Teams.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('End of Season Teams.csv')}"),
     ("sumitro/All-Star Selections.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('All-Star Selections.csv')}"),
+    ("sumitro/Draft Pick History.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Draft Pick History.csv')}"),
     ("sumitro/Team Summaries.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Team Summaries.csv')}"),
-    ("sumitro/Team Abbrev.csv", f"{SUMITRO_BASE}/{urllib.parse.quote('Team Abbrev.csv')}"),
     (
-        "raptor/historical_RAPTOR_by_player.csv",
-        "https://raw.githubusercontent.com/fivethirtyeight/data/master/nba-raptor/historical_RAPTOR_by_player.csv",
-    ),
-    (
-        "raptor/modern_RAPTOR_by_player.csv",
-        "https://raw.githubusercontent.com/fivethirtyeight/data/master/nba-raptor/modern_RAPTOR_by_player.csv",
+        "raptor/historical_RAPTOR_by_team.csv",
+        "https://raw.githubusercontent.com/fivethirtyeight/data/master/nba-raptor/historical_RAPTOR_by_team.csv",
     ),
     (
         "honors/NBA_player_of_the_week_1984_2019.csv",
@@ -40,10 +50,34 @@ FILES = [
         "brescou/player_stats_traditional_po.csv",
         "https://raw.githubusercontent.com/Brescou/NBA-dataset-stats-player-team/main/player/player_stats_traditional_po.csv",
     ),
+    (
+        "billmill/playoffs_2024_2026.csv",
+        "https://raw.githubusercontent.com/jeroldziyu-code/NBAPlayerStrengthCalculator/main/data/raw/billmill/playoffs_2024_2026.csv",
+    ),
 ]
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 CHUNK_SIZE = 200_000
+
+
+def write_manifest_from_local() -> None:
+    entries = []
+    for rel, url in DEFAULT_SOURCES:
+        p = BASE_DIR / rel
+        entries.append({
+            "path": rel,
+            "url": url,
+            "bytes": p.stat().st_size if p.exists() else 0,
+            "sha256": sha256_file(p) if p.exists() else "",
+        })
+    atomic_write_json(MANIFEST_PATH, {"schema_version": 1, "sources": entries}, indent=2)
+    print(f"Wrote {MANIFEST_PATH} ({len(entries)} sources)", flush=True)
+
+
+def load_sources() -> list[dict]:
+    if MANIFEST_PATH.exists():
+        return json.loads(MANIFEST_PATH.read_text(encoding="utf-8")).get("sources", [])
+    return [{"path": rel, "url": url, "bytes": 0, "sha256": ""} for rel, url in DEFAULT_SOURCES]
 
 
 def get_remote_size(url: str) -> int:
@@ -75,18 +109,27 @@ def fetch_chunk(url: str, start: int, end: int) -> bytes:
     raise RuntimeError(f"Chunk {start}-{end} failed for {url}")
 
 
-def download_file(rel_path: str, url: str) -> str:
+def download_file(entry: dict, *, verify_sha: bool = True) -> str:
+    rel_path = entry["path"]
+    url = entry["url"]
+    expected_sha = (entry.get("sha256") or "").strip().lower()
     dst = BASE_DIR / rel_path
     dst.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+
+    if dst.exists():
+        if expected_sha and verify_sha and sha256_file(dst) == expected_sha:
+            return f"OK (sha256 cache): {rel_path} ({dst.stat().st_size:,} B)"
+        if not expected_sha and entry.get("bytes") and dst.stat().st_size == int(entry["bytes"]):
+            return f"OK (size cache): {rel_path} ({dst.stat().st_size:,} B)"
+
     total = get_remote_size(url)
     if total <= 0:
         return f"FAIL (HEAD): {rel_path}"
 
-    if dst.exists() and dst.stat().st_size == total:
-        return f"OK (exact cache): {rel_path} ({total:,} B)"
+    if dst.exists() and dst.stat().st_size == total and not expected_sha:
+        return f"OK (exact size): {rel_path} ({total:,} B)"
 
-    # Small file: single gzip request
     if total <= 400_000:
         for attempt in range(4):
             try:
@@ -98,41 +141,38 @@ def download_file(rel_path: str, url: str) -> str:
                     enc = (r.headers.get("Content-Encoding") or "").lower()
                     data = gzip.decompress(raw) if "gzip" in enc else raw
                 if len(data) == total:
-                    dst.write_bytes(data)
+                    atomic_write_bytes(dst, data)
                     return f"OK (small): {rel_path} ({total:,} B, {time.time()-t0:.1f}s)"
             except Exception:
                 time.sleep(1.0 * (attempt + 1))
 
-    # Chunked parallel Range download for larger files
-    ranges = [
-        (i, min(i + CHUNK_SIZE - 1, total - 1))
-        for i in range(0, total, CHUNK_SIZE)
-    ]
+    ranges = [(i, min(i + CHUNK_SIZE - 1, total - 1)) for i in range(0, total, CHUNK_SIZE)]
     parts = [b""] * len(ranges)
     with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = {
-            ex.submit(fetch_chunk, url, s, e): idx
-            for idx, (s, e) in enumerate(ranges)
-        }
+        futs = {ex.submit(fetch_chunk, url, s, e): idx for idx, (s, e) in enumerate(ranges)}
         for fut in as_completed(futs):
-            idx = futs[fut]
-            parts[idx] = fut.result()
+            parts[futs[fut]] = fut.result()
 
     blob = b"".join(parts)
     if len(blob) != total:
         return f"FAIL (size {len(blob)} != {total}): {rel_path}"
-    tmp = dst.with_suffix(dst.suffix + ".tmp")
-    tmp.write_bytes(blob)
-    tmp.replace(dst)
+    atomic_write_bytes(dst, blob)
     return f"OK (chunked {len(ranges)}x): {rel_path} ({total:,} B, {time.time()-t0:.1f}s)"
 
 
-def main():
-    for rel, url in FILES:
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Manifest-driven raw NBA/ABA dataset downloader")
+    ap.add_argument("--write-manifest", action="store_true", help="Write SHA-256 manifest from local files")
+    ap.add_argument("--no-verify", action="store_true", help="Skip SHA-256 strict cache verification")
+    args = ap.parse_args()
+    if args.write_manifest:
+        write_manifest_from_local()
+        return
+    for entry in load_sources():
         try:
-            print(download_file(rel, url), flush=True)
+            print(download_file(entry, verify_sha=not args.no_verify), flush=True)
         except Exception as e:
-            print(f"FAIL: {rel} -> {e}", flush=True)
+            print(f"FAIL: {entry['path']} -> {e}", flush=True)
 
 
 if __name__ == "__main__":

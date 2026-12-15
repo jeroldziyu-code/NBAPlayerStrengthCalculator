@@ -1,0 +1,301 @@
+"""Local Chromium V8 runner for the ES-module JS parity & invariant suite (when Node is not on PATH)."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import http.server
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import aiohttp
+
+ROOT = Path(__file__).resolve().parent.parent
+CHROME_PATHS = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
+
+
+def find_browser() -> str:
+    for p in CHROME_PATHS:
+        if os.path.exists(p):
+            return p
+    raise RuntimeError("Neither Chrome nor Edge found for local JS V8 test execution.")
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+TEST_HARNESS_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><title>PSI JS Parity Runner</title></head>
+<body>
+<script type="module">
+import {
+  cloneWeights, computeDecadeTeams, computeFranchiseRankings, computePlayoffElevation,
+  decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
+  recalculatePool, sanitizeWeights
+} from '/app/engine.js';
+import {
+  DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague,
+  buildHistoricalYearLeague, classifySimulatedRing, simulateRegularSeason
+} from '/app/sim5v5.js';
+import { renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
+
+const results = [];
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+async function runTest(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (err) {
+    results.push({ name, ok: false, error: String(err && err.stack || err) });
+  }
+}
+
+(async () => {
+  const db = await (await fetch('/app/data/psi_database.json')).json();
+  const byId = new Map(db.players.map((p) => [p.id, p]));
+  const optsBase = {
+    honorKeys: db.meta.honor_keys,
+    honorAvail: db.meta.honor_avail,
+    completedSeason: db.meta.completed_season || 2026,
+  };
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+
+  await runTest('Python <-> JS 0-mismatch rank parity (All-Time, Post-Merger, Completed-Only)', () => {
+    const resAll = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    let mAll = 0;
+    for (const p of resAll.ranked) if (p._rank !== p.r) mAll++;
+    assert(mAll === 0, `All-Time mismatches: ${mAll}`);
+
+    const resPm = recalculatePool(db.players, w, 'postmerger', true, hasLivePo, optsBase);
+    let mPm = 0;
+    for (const p of resPm.ranked) if (p._rank !== p.rpm) mPm++;
+    assert(mPm === 0, `Post-Merger mismatches: ${mPm}`);
+
+    const resComp = recalculatePool(db.players, w, 'alltime', false, hasLivePo, optsBase);
+    let mComp = 0;
+    for (const p of resComp.ranked) if (p._rank !== p.rc) mComp++;
+    assert(mComp === 0, `Completed-Only mismatches: ${mComp}`);
+  });
+
+  await runTest('What-If zero-edit 0.00 PSI & Honors parity', () => {
+    const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    for (const pid of ['ervinju01', 'russebi01', 'chambwi01', 'jordami01', 'jokicni01']) {
+      const p = byId.get(pid);
+      assert(p, `Missing ${pid}`);
+      const out = evaluateCustomPlayer(
+        p.s.map((r) => r.slice()), { ...p.h }, w, benchmarks, ranked, p.act === 1, true, hasLivePo,
+        { basePlayer: p, baseHonors: { ...p.h }, ...optsBase }
+      );
+      assert(Math.abs(out.psi - p._psi) < 1e-6, `${p.n} PSI drift: ${out.psi} vs ${p._psi}`);
+      assert(Math.abs(out.hnIdx - p._hn) < 1e-6, `${p.n} Honors drift: ${out.hnIdx} vs ${p._hn}`);
+    }
+  });
+
+  await runTest('Pre-1977 estimated PO excluded from Playoff Elevation', () => {
+    for (const pid of ['russebi01', 'chambwi01', 'westje01', 'roberos01', 'mikange01']) {
+      const p = byId.get(pid);
+      const pe = computePlayoffElevation(p.s);
+      assert(pe.elev === null && pe.qualified === false, `${p.n} leaked Est PO elev=${pe.elev}`);
+    }
+  });
+
+  await runTest('All-Decade positional accuracy (1990s Stockton/MJ, 2000s true PG/Kobe)', () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const decs = computeDecadeTeams(ranked);
+    const s90 = Object.fromEntries(decs.find((d) => d.id === '1990s').starting5.map((x) => [x.slot, x.player?.id]));
+    const s00 = Object.fromEntries(decs.find((d) => d.id === '2000s').starting5.map((x) => [x.slot, x.player?.id]));
+    assert(s90.PG === 'stockjo01', `1990s PG=${s90.PG}`);
+    assert(s90.SG === 'jordami01', `1990s SG=${s90.SG}`);
+    assert(s00.PG !== 'bryanko01', `2000s PG was Kobe`);
+    assert(s00.SG === 'bryanko01', `2000s SG=${s00.SG}`);
+  });
+
+  await runTest('Exact 82-game (41H/41A) schedule for even & odd N in {8,9,16,17,29,30}', () => {
+    recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const full30 = buildHistoricalYearLeague(2017, db.players, byId, db.meta.franchises);
+    assert(full30.length === 30, `2017 league had ${full30.length} teams`);
+    for (const n of [8, 9, 16, 17, 29, 30]) {
+      const res = simulateRegularSeason(full30.slice(0, n), byId, { ruleset: 'neutral', durability: true });
+      for (const st of res.overall) {
+        assert(st.w + st.l === 82, `N=${n} ${st.team.tm} gp=${st.w + st.l}`);
+        assert(st.homeW + st.homeL === 41, `N=${n} ${st.team.tm} home=${st.homeW + st.homeL}`);
+        assert(st.awayW + st.awayL === 41, `N=${n} ${st.team.tm} away=${st.awayW + st.awayL}`);
+      }
+    }
+  });
+
+  await runTest('2017 GSW KD starter, 2027 BKN East, Franchise lineage & SIM_PRESETS integrity', () => {
+    const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const lg17 = buildHistoricalYearLeague(2017, db.players, byId, db.meta.franchises);
+    const gsw17 = lg17.find((t) => t.tm === 'GSW');
+    const st17 = gsw17.roster.slice(0, 5).map((x) => x?.id);
+    for (const star of ['curryst01', 'thompkl01', 'duranke01', 'greendr01']) {
+      assert(st17.includes(star), `2017 GSW starters missing ${star}: ${st17.join(',')}`);
+    }
+    const lg27 = buildHistoricalYearLeague(2027, db.players, byId, db.meta.franchises);
+    const bkn27 = lg27.find((t) => t.tm === 'BKN' || t.tm === 'BRK');
+    assert(bkn27 && bkn27.conf === 'E', `2027 BKN conf=${bkn27?.conf}`);
+
+    const fr16 = buildCrossEraLeague('franchises16', db.players, ranked, byId, db.meta);
+    assert(fr16.find((t) => t.tm === 'OKC').roster.some((x) => x?.id === 'paytoga01'), 'OKC missing Payton');
+    assert(fr16.find((t) => t.tm === 'GSW').roster.some((x) => x?.id === 'chambwi01'), 'GSW missing Wilt');
+    const lalFr = computeFranchiseRankings(db.players, w, benchmarks, 'LAL', db.meta, true, hasLivePo);
+    const bknFr = computeFranchiseRankings(db.players, w, benchmarks, 'BKN', db.meta, true, hasLivePo);
+    assert(lalFr.entries.slice(0, 15).some((e) => e.id === 'mikange01'), 'LAL franchise missing Mikan');
+    assert(bknFr.entries.slice(0, 10).some((e) => e.id === 'ervinju01'), 'BKN franchise missing Dr J');
+
+    for (const pr of SIM_PRESETS) {
+      for (const sl of [...pr.teamA, ...pr.teamB]) assert(byId.has(sl.id), `Bad preset ID ${sl.id}`);
+    }
+    const ring = classifySimulatedRing(gsw17, 'duranke01', byId);
+    assert(ring.rolePts >= 0.08 && ring.rolePts <= 1.35, `Ring pts=${ring.rolePts}`);
+    const dyn16 = buildCrossEraLeague('dynasties16', db.players, ranked, byId, db.meta);
+    assert(dyn16.length === DYNASTY_SPECS_16.length, `dyn16 len=${dyn16.length}`);
+  });
+
+  await runTest('Weight sanitization, URL hash codec & SVG XSS escaping', () => {
+    const mal = JSON.parse('{"__proto__":{"polluted":true},"ability_share":999,"po_share":"NaN","norm_mode":"evil","honors":{"mvp":9999}}');
+    const clean = sanitizeWeights(mal, db.defaults);
+    assert(({}).polluted === undefined, 'Prototype polluted');
+    assert(Math.abs(clean.ability_share + clean.honors_share - 1.0) < 1e-6, 'Shares not normalized');
+    assert(clean.honors.mvp === 50, `Expected clamped 50, got ${clean.honors.mvp}`);
+
+    const cw = cloneWeights(db.defaults);
+    cw.ability_share = 0.72; cw.honors_share = 0.28;
+    const dec = decodeWeightsFromHash(encodeWeightsToHash(cw, db.defaults), db.defaults);
+    assert(Math.abs(dec.ability_share - 0.72) < 1e-4, 'Hash roundtrip failed');
+
+    const xss = '</title><svg onload="alert(1)">';
+    assert(!renderRadarSVG([{ label: xss, dims: [1,1,1,1,1], stroke: '#000', fill: '#fff' }]).includes('<svg onload='));
+    assert(!renderDualTrajectorySVG(xss, [1,2], 'Safe', [1,2]).includes('<svg onload='));
+    assert(!renderCareerTrajectorySVG([[2024,0,xss,70,2000,500,20,5,5,60,5,10,2,1,2,1,3,0,null,0]], [2]).includes('<svg onload='));
+  });
+
+  window.__TEST_RESULTS__ = results;
+})();
+</script>
+</body></html>
+"""
+
+
+class HarnessHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/__harness.html":
+            data = TEST_HARNESS_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        super().do_GET()
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+async def run_cdp(http_port: int, cdp_port: int) -> list[dict]:
+    async with aiohttp.ClientSession() as session:
+        targets = None
+        for _ in range(40):
+            try:
+                async with session.get(f"http://127.0.0.1:{cdp_port}/json/list", timeout=aiohttp.ClientTimeout(total=1)) as r:
+                    targets = await r.json()
+                    if any(t.get("type") == "page" for t in targets):
+                        break
+            except Exception:
+                pass
+            await asyncio.sleep(0.15)
+        page = next(t for t in targets if t.get("type") == "page")
+        ws_url = page["webSocketDebuggerUrl"]
+
+        async with session.ws_connect(ws_url, max_msg_size=16 * 1024 * 1024) as ws:
+            mid = 0
+
+            async def send(method: str, params: dict | None = None):
+                nonlocal mid
+                mid += 1
+                await ws.send_json({"id": mid, "method": method, "params": params or {}})
+                while True:
+                    msg = await ws.receive_json()
+                    if msg.get("id") == mid:
+                        return msg
+
+            await send("Page.enable")
+            await send("Runtime.enable")
+            await send("Page.navigate", {"url": f"http://127.0.0.1:{http_port}/__harness.html"})
+
+            for _ in range(120):
+                res = await send("Runtime.evaluate", {
+                    "expression": "window.__TEST_RESULTS__ ? JSON.stringify(window.__TEST_RESULTS__) : null",
+                    "returnByValue": True,
+                })
+                val = res.get("result", {}).get("result", {}).get("value")
+                if val:
+                    return json.loads(val)
+                await asyncio.sleep(0.2)
+            raise TimeoutError("Timed out waiting for JS test results in Chromium")
+
+
+def main() -> int:
+    http_port = free_port()
+    cdp_port = free_port()
+    handler = functools.partial(HarnessHandler, directory=str(ROOT))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", http_port), handler)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+
+    browser = find_browser()
+    with tempfile.TemporaryDirectory() as prof:
+        proc = subprocess.Popen(
+            [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                f"--remote-debugging-port={cdp_port}",
+                f"--user-data-dir={prof}",
+                "about:blank",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            results = asyncio.run(run_cdp(http_port, cdp_port))
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            httpd.shutdown()
+            httpd.server_close()
+
+    failed = 0
+    for r in results:
+        status = "PASS" if r["ok"] else "FAIL"
+        print(f"  [{status}] {r['name']}")
+        if not r["ok"]:
+            failed += 1
+            print(f"         {r.get('error')}")
+    print(f"\nJS Parity Suite: {len(results) - failed}/{len(results)} passed.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

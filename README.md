@@ -10,7 +10,7 @@
 
 **Live App:** [https://nba-psi-calculator.netlify.app/](https://nba-psi-calculator.netlify.app/)
 
-An interactive, full-career **All-Time & Live NBA/ABA Player Strength Calculator** and **8-Man Experimental Simulation Lab** covering all **5,481 NBA, ABA, and BAA players (1947–2027)**.
+An interactive, full-career **All-Time & Live NBA/ABA Player Strength Calculator** and **8-Man Experimental Simulation Lab** covering all **5,479 NBA, ABA, and BAA players (1947–2027)**.
 
 Built around two focused goals:
 1. **Transparent All-Time Rankings:** Evaluate every player's *entire* professional career (peaks, playoffs, longevity, twilight seasons, and official NBA.com honors) with every parameter exposed and editable in the browser.
