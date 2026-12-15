@@ -63,6 +63,7 @@ from psi_core import (
     weighted_mean_std,
     weighted_median,
     write_audit_report,
+    write_intelligence_artifacts,
     write_rank_history,
     write_split_chunks_and_manifest,
     write_top100_csv,
@@ -1948,6 +1949,21 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
         all_rank_map=all_rank_map,
         live_rs_count=live_rs_count,
         live_meta=live_meta,
+    )
+
+    aging_payload, pulse_payload = write_intelligence_artifacts(
+        OUT_JSON.parent,
+        ranked_all=ranked_all,
+        all_rank_map=all_rank_map,
+        franchises=FRANCHISES_META,
+        live_meta=live_meta,
+        completed_season=MAX_COMPLETED_SEASON,
+    )
+    print(
+        f"   Intelligence artifacts ready: aging_curves ({len(aging_payload['overall'])} yrs) | "
+        f"live_pulse ({len(pulse_payload['mvp_ladder'])} MVP, {len(pulse_payload['title_equity'])} teams, "
+        f"{len(pulse_payload['milestones'])} milestones) -> {OUT_JSON.parent}",
+        flush=True,
     )
 
     write_top100_csv(OUT_CSV_ALL, ranked_all, all_rank_map)

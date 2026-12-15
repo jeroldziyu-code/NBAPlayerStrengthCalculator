@@ -58,6 +58,19 @@ import { computeMoversDiffs } from '/app/views_extra.js';
 import { renderRulesView } from '/app/views_rules.js';
 import { decodeRouteHash, encodeRouteHash } from '/app/router.js';
 import {
+  classifyPlayerArchetype, computePositionalPercentiles,
+  findStatisticalTwins, forecastActiveCareer
+} from '/app/lab/dataLab.js';
+import { decodeLabHash, encodeLabHash } from '/app/lab/routerLab.js';
+import { advanceDynastyLeagueOneYear, evaluateTradeScenario } from '/app/lab/views_gm.js';
+import { SCATTER_PRESETS } from '/app/lab/views_archive.js';
+import { renderEssaysView } from '/app/lab/views_essays.js';
+import {
+  generateBlindPosterDataUrl, generateDynastyPosterDataUrl,
+  generatePulsePosterDataUrl, generateScatterPosterDataUrl,
+  generateScoutPosterDataUrl, generateTradePosterDataUrl
+} from '/app/lab/shareLab.js';
+import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
   generateH2HShareCardDataUrl,
@@ -363,6 +376,68 @@ async function runTest(name, fn) {
     assert(vidEl.getAttribute('poster') === 'assets/psi_v14_explainer_poster.jpg', `Expected ZH JPG poster, got ${vidEl?.getAttribute('poster')}`);
     setLang('en');
     rulesHost.remove();
+  });
+
+  await runTest('v2.0 Intelligence Lab Analytics, Trade/Dynasty Engine, Router & All 6 Lab PNG Posters', async () => {
+    const pulse = await (await fetch('/app/data/live_pulse.json')).json();
+    const aging = await (await fetch('/app/data/aging_curves.json')).json();
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Archetype, Percentiles, Twins, Aging Forecaster
+    const jokic = byId.get('jokicni01');
+    const arch = classifyPlayerArchetype(jokic);
+    assert(arch && arch.en && arch.zh, 'Archetype classification failed');
+    const twins = findStatisticalTwins(jokic, ranked, 5);
+    assert(twins.length === 5 && twins[0].simPct >= 60, `Expected 5 twins, got ${twins.length}`);
+    const fc = forecastActiveCareer(jokic, aging, ranked, 7);
+    assert(fc && fc.points.length >= 2 && fc.psiP90 >= fc.psiP50 && fc.psiP50 >= fc.psiP10, 'Aging forecaster monotonicity failed');
+
+    // 2. Trade Impact Machine & 5-Yr Dynasty aging step
+    const lg27 = buildHistoricalYearLeague(2027, db.players, byId, db.meta.franchises);
+    const lal = lg27.find((t) => t.tm === 'LAL');
+    const mia = lg27.find((t) => t.tm === 'MIA');
+    assert(lal && mia, 'Missing LAL/MIA in 2027 league');
+    const tr = evaluateTradeScenario(lg27, 'LAL', 'MIA', [lal.roster[0].id], [mia.roster[0].id], byId, 'neutral');
+    assert(tr && Number.isFinite(tr.winDeltaA) && Number.isFinite(tr.postTitleA), 'Trade evaluation invalid');
+    const aged = advanceDynastyLeagueOneYear(tr.postLeague, 2028, byId, aging);
+    assert(aged.length === lg27.length && aged[0].year === 2028, 'Dynasty +1yr advance failed');
+
+    // 3. Lab Router roundtrip
+    const lh = encodeLabHash({ view: 'scout', scoutTab: 'profile', scoutId: 'wembavi01' });
+    assert(lh === '#v=scout&id=wembavi01', `Bad lab hash: ${lh}`);
+    const ld = decodeLabHash(lh);
+    assert(ld.view === 'scout' && ld.scoutId === 'wembavi01', 'Lab hash decode failed');
+
+    // 4. All 6 Lab 1080x1350 PNG Share Posters
+    const pngs = [
+      await generatePulsePosterDataUrl(pulse),
+      await generateScatterPosterDataUrl({ spec: SCATTER_PRESETS.mountain_river, spKey: 'mountain_river', pts: ranked.slice(0, 60).map((p) => ({ p, x: p._cm, y: p._pk, col: '#1D428A' })) }),
+      await generateScoutPosterDataUrl({ player: jokic, arch, pcts: [98, 72, 99, 99, 94], twins, fc }),
+      await generateBlindPosterDataUrl({ pA: byId.get('duncati01'), pB: byId.get('bryanko01'), choice: 'A', history: [{ agreed: true, pickedHigherPeak: true, pickedMoreRings: false }] }),
+      await generateTradePosterDataUrl(tr, 2027, byId),
+      await generateDynastyPosterDataUrl({ focusTm: 'LAL', log: [{ year: 2027, champTm: 'LAL', champName: '2027 LAL', fmvpName: 'LeBron James', mvpName: 'Victor Wembanyama', focusW: 58, focusL: 24, focusOutcome: 'NBA Champion' }] }, 2027),
+    ];
+    pngs.forEach((u, idx) => {
+      assert(u.startsWith('data:image/png;base64,') && u.length > 15000, `Lab poster #${idx + 1} failed len=${u.length}`);
+    });
+
+    // 5. All 3 Interactive Visual Essays render cleanly (including Solo Carry bubble chart!)
+    const eHost = document.createElement('div');
+    document.body.appendChild(eHost);
+    const eData = {
+      players: db.players,
+      ranked,
+      defaults: db.defaults,
+      recalculateCustom: (cw) => recalculatePool(db.players, cw, 'alltime', true, hasLivePo, optsBase),
+    };
+    const noopCb = { rerender: () => {}, showTooltip: () => {}, moveTooltip: () => {}, hideTooltip: () => {}, openScout: () => {} };
+    for (const eid of ['mountain', 'solo', 'prime']) {
+      renderEssaysView(eHost, { data: eData, essayId: eid, essayPeakPct: 40, essayArchFilter: 'all', essayPriorK: 6.0 }, noopCb);
+      if (eid === 'solo') {
+        assert(eHost.querySelectorAll('circle.scatter-dot').length >= 25, 'Solo Carry essay bubble chart missing dots');
+      }
+    }
+    eHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

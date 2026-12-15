@@ -17,6 +17,11 @@ from .exporter import (
     write_split_chunks_and_manifest,
     write_top100_csv,
 )
+from .intelligence import (
+    compute_aging_curves,
+    compute_live_pulse,
+    write_intelligence_artifacts,
+)
 from .math_utils import (
     ability_phase_mult,
     build_name_resolver,
@@ -78,6 +83,9 @@ __all__ = [
     "weighted_mean_std",
     "weighted_median",
     "write_audit_report",
+    "compute_aging_curves",
+    "compute_live_pulse",
+    "write_intelligence_artifacts",
     "write_rank_history",
     "write_split_chunks_and_manifest",
     "write_top100_csv",

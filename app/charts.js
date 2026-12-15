@@ -16,11 +16,11 @@ function escXml(s) {
  */
 export function renderRadarSVG(series, size = 280) {
   const DIM_LABELS = getDimLabels();
-  const vw = Math.round(size * 1.28);
+  const vw = Math.round(size * 1.40);
   const vh = size;
   const cx = vw / 2;
   const cy = vh / 2 + 6;
-  const rMax = vh * 0.31;
+  const rMax = vh * 0.30;
   const n = 5;
   const zMin = -1.5;
   const zMax = 4.0;

@@ -357,5 +357,49 @@ class TestV15HardeningAndContracts(unittest.TestCase):
         self.assertIn('"Defense"', prov_src, "SwarNbaApiProvider must fetch Defense measure for DEF_WS")
 
 
+class TestV20IntelligenceLabContracts(unittest.TestCase):
+    def test_v20_intelligence_json_artifacts_and_calibration(self):
+        aging_path = ROOT / "app" / "data" / "aging_curves.json"
+        pulse_path = ROOT / "app" / "data" / "live_pulse.json"
+        self.assertTrue(aging_path.exists(), "Missing app/data/aging_curves.json")
+        self.assertTrue(pulse_path.exists(), "Missing app/data/live_pulse.json")
+
+        aging = json.loads(aging_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(aging["overall"]), 20)
+        for tier in ("superstar", "allstar", "starter", "role"):
+            self.assertIn(tier, aging["tiers"])
+            self.assertEqual(len(aging["tiers"][tier]), 20)
+        # Year 1->2 superstars should show empirical positive progression
+        self.assertGreater(aging["tiers"]["superstar"]["1"]["p50"], 0.1)
+
+        pulse = json.loads(pulse_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(pulse["mvp_ladder"]), 15)
+        self.assertEqual(len(pulse["dpoy_ladder"]), 12)
+        self.assertEqual(len(pulse["all_nba"]), 15)
+        self.assertEqual(len(pulse["title_equity"]), 30)
+        self.assertGreaterEqual(len(pulse["milestones"]), 8)
+        tot_title_pct = sum(t["title_pct"] for t in pulse["title_equity"])
+        self.assertAlmostEqual(tot_title_pct, 100.0, delta=1.5)
+
+    def test_v20_sibling_lab_files_and_crosslink(self):
+        lab_dir = ROOT / "app" / "lab"
+        expected = [
+            "index.html", "lab.css", "lab.js", "routerLab.js", "dataLab.js",
+            "views_pulse.js", "views_archive.js", "views_scout.js",
+            "views_gm.js", "views_essays.js", "shareLab.js",
+        ]
+        for fname in expected:
+            self.assertTrue((lab_dir / fname).exists(), f"Missing Intelligence Lab file app/lab/{fname}")
+
+        calc_html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="lab/"', calc_html, "Missing cross-link from Calculator to /lab/")
+        lab_html = (lab_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="../"', lab_html, "Missing return link from /lab/ to Calculator")
+
+        wf_yml = (ROOT / ".github" / "workflows" / "sync-nba-live.yml").read_text(encoding="utf-8")
+        self.assertIn("app/data/live_pulse.json", wf_yml)
+        self.assertIn("app/data/aging_curves.json", wf_yml)
+
+
 if __name__ == "__main__":
     unittest.main()

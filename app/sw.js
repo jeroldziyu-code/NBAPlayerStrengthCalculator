@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v15-2';
+const CACHE_VERSION = 'psi-v14-v20-1';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -138,7 +138,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cache.match(req).then((cached) => cached || (req.mode === 'navigate' ? cache.match('./index.html') : undefined)))
+        .catch(() => cache.match(req).then((cached) => cached || (req.mode === 'navigate' ? cache.match(url.pathname.startsWith('/lab') ? './lab/index.html' : './index.html') : undefined)))
     )
   );
 });
