@@ -4,7 +4,7 @@
  *   1. Install `@netlify/blobs` in package.json (`npm install @netlify/blobs`)
  *   2. Copy this file to `netlify/functions/data-proxy.mjs`
  *   3. Push live chunks from GitHub Actions into the `psi-live-data` Netlify Blob store
- *   4. Add a `[[redirects]]` rule in netlify.toml mapping `/data/*` -> `/.netlify/functions/data-proxy/:splat`
+ *   4. Netlify Functions v2 binds directly to `/data/*` via `export const config` (no `[[redirects]]` needed!)
  */
 
 import { getStore } from '@netlify/blobs';
@@ -13,28 +13,20 @@ const ALLOWED_KEYS = /^(manifest\.json|live_status\.json|rank_history\.json|chun
 
 export default async function handler(req) {
   const url = new URL(req.url);
-  const rawKey = url.pathname
-    .replace(/^\/\.netlify\/functions\/data-proxy\/?/, '')
-    .replace(/^\/data\/?/, '');
+  const rawKey = url.pathname.replace(/^\/data\/?/, '');
 
   if (!ALLOWED_KEYS.test(rawKey)) {
-    return new Response(JSON.stringify({ error: 'Not found' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-    });
+    return Response.json({ error: 'Not found' }, { status: 404 });
   }
 
   const store = getStore('psi-live-data');
-  const body = await store.get(rawKey, { type: 'text' });
-  if (body === null) {
-    return new Response(JSON.stringify({ error: 'Snapshot not yet published' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-    });
+  const stream = await store.get(rawKey, { type: 'stream' });
+  if (stream === null) {
+    return Response.json({ error: 'Snapshot not yet published' }, { status: 404 });
   }
 
   const isImmutableChunk = rawKey.startsWith('chunks/');
-  return new Response(body, {
+  return new Response(req.method === 'HEAD' ? null : stream, {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -49,5 +41,6 @@ export default async function handler(req) {
 }
 
 export const config = {
-  path: '/.netlify/functions/data-proxy/*',
+  path: '/data/*',
+  method: ['GET', 'HEAD'],
 };

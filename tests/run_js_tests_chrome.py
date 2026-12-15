@@ -45,15 +45,26 @@ TEST_HARNESS_HTML = """<!doctype html>
 import {
   cloneWeights, computeDecadeTeams, computeFranchiseRankings, computePlayoffElevation,
   computeSeasonAbilityRaw, decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
-  hydratePrecomputedPool, recalculatePool, sanitizeWeights
+  hydratePrecomputedPool, recalculatePool, resolveComparePairInScope, sanitizeWeights
 } from '/app/engine.js';
 import {
-  DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague,
-  buildHistoricalYearLeague, classifySimulatedRing, simulateRegularSeason
+  DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague, buildHistoricalYearLeague,
+  buildPairedDuoMatchup, classifySimulatedRing, computeMatchupOdds, createPlayoffBracket,
+  evaluateTeam8Man, pickPrimarySlotIndex, simFullPlayoffs, simulateRegularSeason
 } from '/app/sim5v5.js';
 import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
 import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
-import { generateH2HShareCardDataUrl, generatePlayerShareCardDataUrl } from '/app/shareCard.js';
+import { computeMoversDiffs } from '/app/views_extra.js';
+import { renderRulesView } from '/app/views_rules.js';
+import { decodeRouteHash, encodeRouteHash } from '/app/router.js';
+import {
+  generateBracketChampShareCardDataUrl,
+  generateFormulaTop10ShareCardDataUrl,
+  generateH2HShareCardDataUrl,
+  generatePlayerShareCardDataUrl,
+  generateSimMatchupShareCardDataUrl,
+  generateWhatIfShareCardDataUrl
+} from '/app/shareCard.js';
 
 const results = [];
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -251,22 +262,107 @@ async function runTest(name, fn) {
     }
   });
 
-  await runTest('Phase 4 Canvas 2D Share Card PNGs (Player + H2H) & 250+ Bilingual Top-100 coverage', async () => {
-    assert(Object.keys(PLAYER_NAME_ZH).length >= 250, `PLAYER_NAME_ZH too small: ${Object.keys(PLAYER_NAME_ZH).length}`);
+  await runTest('v1.5 P0 fixes (Compare Time-Travel, Active Movers, Duo C-Slot & Zero-Overlap, Deep-Link Router)', () => {
+    const res98 = recalculatePool(db.players, w, 'alltime', true, false, { ...optsBase, maxYear: 1998 });
+    const [a98, b98] = resolveComparePairInScope('jamesle01', 'jordami01', 'jamesle01', 'jordami01', res98.ranked);
+    assert(a98 !== b98 && b98 === 'jordami01', `1998 Compare collision: ${a98} vs ${b98}`);
+
+    const res27 = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const [a27, b27] = resolveComparePairInScope('jamesle01', 'jordami01', a98, b98, res27.ranked);
+    assert(a27 === 'jamesle01' && b27 === 'jordami01', `2027 Compare restore failed: ${a27} vs ${b27}`);
+
+    const fakeHist = {
+      snapshots: [
+        { label: 'D1', players: { chambwi01: [5, 76.2], jokicni01: [12, 69.5] } },
+        { label: 'D2', players: { chambwi01: [5, 76.0], jokicni01: [11, 70.1] } },
+      ],
+    };
+    const mAct = computeMoversDiffs(fakeHist, byId, 'latest', false);
+    assert(![...mAct.risers, ...mAct.fallers].some((x) => x.id === 'chambwi01'), 'Wilt leaked into active movers');
+    const mAll = computeMoversDiffs(fakeHist, byId, 'latest', true);
+    assert([...mAll.risers, ...mAll.fallers].some((x) => x.id === 'chambwi01'), 'Historical toggle missed Wilt');
+
+    assert(pickPrimarySlotIndex(byId.get('jokicni01')) === 4, 'Jokic primary slot must be C (4)');
+    const built = buildPairedDuoMatchup('jokicni01', 'prime', 'jordami01', res27.ranked, byId, 'neutral');
+    assert(built.slotA === 4 && built.slotB === 1, `Bad Duo slots: ${built.slotA}, ${built.slotB}`);
+    const setA = new Set(built.teamA.map((x) => x?.id).filter(Boolean));
+    for (const x of built.teamB) assert(!setA.has(x?.id), `Duplicate rival player ${x?.id}`);
+
+    const cw = cloneWeights(db.defaults);
+    cw.ability_share = 0.74; cw.honors_share = 0.26;
+    const h = encodeRouteHash({ activeView: 'compare', cmpA: 'curryst01', cmpB: 'duranke01', scope: 'postmerger', timeYear: 2022, includeLive: true, db, weights: cw }, db.defaults);
+    const d = decodeRouteHash(h);
+    assert(d.view === 'compare' && d.cmpA === 'curryst01' && d.cmpB === 'duranke01' && d.timeYear === 2022, 'Route decode mismatch');
+    const wd = decodeWeightsFromHash(h, db.defaults);
+    assert(wd && Math.abs(wd.ability_share - 0.74) < 1e-4, 'Multi-param weight decode failed');
+  });
+
+  await runTest('v1.5 Full 6-Mode Canvas Share Card Studio PNGs & 320+ Bilingual coverage', async () => {
+    assert(Object.keys(PLAYER_NAME_ZH).length >= 320, `PLAYER_NAME_ZH too small: ${Object.keys(PLAYER_NAME_ZH).length}`);
     for (const p of db.players.slice(0, 100)) {
       assert(Boolean(PLAYER_NAME_ZH[p.n]), `Top-100 player missing ZH name: ${p.n}`);
     }
     const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
-    const fakeState = { db, scope: 'alltime', weights: w, benchmarks };
-    const p1 = ranked[0];
-    const p2 = ranked[1];
-    const urlPlayer = await generatePlayerShareCardDataUrl(p1, fakeState);
-    assert(urlPlayer.startsWith('data:image/png;base64,') && urlPlayer.length > 20000, `Bad player PNG length=${urlPlayer.length}`);
+    const fakeState = { db, byId, ranked, defaults: db.defaults, scope: 'alltime', weights: w, benchmarks, includeLive: true, timeYear: 2027 };
+
+    // 1. Player Card (MJ 6-ring compact badge test)
+    const mj = byId.get('jordami01');
+    const urlPlayer = await generatePlayerShareCardDataUrl(mj, fakeState);
+    assert(urlPlayer.startsWith('data:image/png;base64,') && urlPlayer.length > 20000, `Bad player PNG len=${urlPlayer.length}`);
+
+    // 2. H2H Card (ZH mode)
     setLang('zh');
-    const urlH2H = await generateH2HShareCardDataUrl(p2, p1, fakeState);
+    const urlH2H = await generateH2HShareCardDataUrl(byId.get('jamesle01'), mj, fakeState);
+    assert(urlH2H.startsWith('data:image/png;base64,') && urlH2H.length > 20000, `Bad H2H PNG len=${urlH2H.length}`);
     setLang('en');
-    assert(urlH2H.startsWith('data:image/png;base64,') && urlH2H.length > 20000, `Bad H2H PNG length=${urlH2H.length}`);
+
+    // 3. 8v8 Matchup Card
+    const pr = SIM_PRESETS[0];
+    const evA = evaluateTeam8Man(pr.teamA, byId, { ruleset: 'neutral', mode: 'playoffs' });
+    const evB = evaluateTeam8Man(pr.teamB, byId, { ruleset: 'neutral', mode: 'playoffs' });
+    const odds = computeMatchupOdds(evA, evB, 'neutral');
+    const urlSim = await generateSimMatchupShareCardDataUrl({
+      nameA: pr.teamAName, nameB: pr.teamBName, teamA: pr.teamA, teamB: pr.teamB,
+      evalA: evA, evalB: evB, odds: { seriesA: odds.seriesWinProbA, margin: odds.netDiff },
+      lastSeries: null, lastMC: null, ruleset: 'neutral',
+    }, fakeState);
+    assert(urlSim.startsWith('data:image/png;base64,') && urlSim.length > 20000, `Bad Sim PNG len=${urlSim.length}`);
+
+    // 4. Playoff Bracket Champion Card
+    const lg = buildCrossEraLeague('decades8', db.players, ranked, byId, db.meta);
+    const br = createPlayoffBracket(lg, byId, { ruleset: 'neutral' });
+    simFullPlayoffs(br, byId);
+    const urlBr = await generateBracketChampShareCardDataUrl(br, fakeState);
+    assert(urlBr.startsWith('data:image/png;base64,') && urlBr.length > 20000, `Bad Bracket PNG len=${urlBr.length}`);
+
+    // 5. What-If Projection Card
+    const wiRes = evaluateCustomPlayer(
+      mj.s.filter((s) => s[0] <= 1998), { ...mj.h }, w, benchmarks, ranked, false, true, hasLivePo,
+      { basePlayer: mj, baseHonors: { ...mj.h }, ...optsBase }
+    );
+    const urlWi = await generateWhatIfShareCardDataUrl({ name: 'Michael Jordan (No Wizards)', seasons: mj.s }, wiRes, mj, fakeState);
+    assert(urlWi.startsWith('data:image/png;base64,') && urlWi.length > 20000, `Bad What-If PNG len=${urlWi.length}`);
+
+    // 6. Custom Formula Top-10 Card
+    const cw = cloneWeights(w);
+    cw.ability_share = 0.80; cw.honors_share = 0.20;
+    const customState = { ...fakeState, weights: cw };
+    const urlTop10 = await generateFormulaTop10ShareCardDataUrl(customState);
+    assert(urlTop10.startsWith('data:image/png;base64,') && urlTop10.length > 20000, `Bad Top10 PNG len=${urlTop10.length}`);
     assert(playerDisplayName({ n: 'Nikola Jokić' }) === 'Nikola Jokić', 'Restored EN lang failed');
+
+    // Verify Why PSI view renders cleanly in EN & ZH with EN-only SVG poster (guards ReferenceError: isZh)
+    const rulesHost = document.createElement('div');
+    document.body.appendChild(rulesHost);
+    renderRulesView(rulesHost, { onNavigate: () => {} });
+    const vidEl = rulesHost.querySelector('#rules-explainer-video');
+    assert(vidEl && vidEl.getAttribute('poster') === 'assets/psi_v14_explainer_poster_en.svg', `Expected EN SVG poster, got ${vidEl?.getAttribute('poster')}`);
+    assert(rulesHost.querySelectorAll('.rules-ch-btn').length === 8, 'Expected 8 chapter buttons in Why PSI');
+    setLang('zh');
+    renderRulesView(rulesHost, { onNavigate: () => {} });
+    assert(vidEl.getAttribute('poster') === 'assets/psi_v14_explainer_poster.jpg', `Expected ZH JPG poster, got ${vidEl?.getAttribute('poster')}`);
+    setLang('en');
+    rulesHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

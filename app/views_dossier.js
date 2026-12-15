@@ -376,6 +376,7 @@ export function renderDossierView(el, pid, state, cb) {
           <button id="dos-btn-next" class="btn btn-sm" type="button" ${hasNext ? '' : 'disabled'} title="${L('Next Ranked Player (→)', '下一位排名球员 (→)')}">${L('Next', '下一位')} →</button>
           <button id="dos-btn-pin" class="btn btn-sm btn-pin-vs ${pin.cls}" type="button" title="${L('Pin to Compare Dock', '加入对比栏')}">${pin.label}</button>
           <button id="dos-btn-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 WeChat Moments Share Card PNG', '生成 1080×1350 微信朋友圈高清分享卡片')}">${L('Share Card', '生成海报')}</button>
+          <button id="dos-btn-link" class="btn btn-sm" type="button" title="${L('Copy direct deep-link URL to this player Dossier', '复制直达此球星档案的分享链接')}">${L('Copy Link', '复制链接')}</button>
           <button id="dos-btn-sim" class="btn btn-sm" type="button" title="${L('Load this star into Simulation Lab Team A', '将此球星直接载入模拟实验室蓝队')}">→ ${L('Sim Lab', '去模拟')}</button>
           <button id="dos-btn-clone" class="btn btn-sm" type="button">${L('What-If', '假设推演')}</button>
         </div>
@@ -421,6 +422,7 @@ export function renderDossierView(el, pid, state, cb) {
   document.getElementById('dos-btn-next').addEventListener('click', () => cb.stepDossierRank(1));
   document.getElementById('dos-btn-pin').addEventListener('click', () => cb.pinPlayerToDock(p.id));
   document.getElementById('dos-btn-share').addEventListener('click', () => cb.openShareCard(p));
+  document.getElementById('dos-btn-link')?.addEventListener('click', () => cb.copyDeepLink && cb.copyDeepLink());
   document.getElementById('dos-btn-sim').addEventListener('click', () => cb.sendToSim(p));
   document.getElementById('dos-btn-clone').addEventListener('click', () => cb.cloneToWhatIf(p.id));
   el.querySelectorAll('.dossier-tab').forEach((btn) =>

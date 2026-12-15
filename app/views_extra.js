@@ -30,11 +30,9 @@ function esc(s) {
 /* ===================================================
    1. OVERNIGHT & SEASON-TO-DATE MOVERS & SHAKERS
    =================================================== */
-export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest') {
+export function computeMoversDiffs(rankHistory, byId, mode = 'latest', includeHistorical = false) {
   const snaps = rankHistory?.snapshots || [];
-  if (snaps.length < 2) {
-    return `<div class="brand-meta">${L('Daily rank snapshots will populate automatically after live NBA syncs complete.', '每日实时同步完成后将自动生成排名涨跌快照。')}</div>`;
-  }
+  if (snaps.length < 2) return null;
   const latest = snaps[snaps.length - 1];
   const prevNight = snaps.length >= 3 ? snaps[snaps.length - 2] : snaps[0];
   const baseline = snaps[0];
@@ -47,12 +45,15 @@ export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest') {
     const old = compareSnap.players[pid];
     const p = byId.get(pid);
     if (!p || !cur || !old) continue;
+    const isActiveLive = Boolean(p._hasLive || p.act === 1);
+    if (!includeHistorical && !isActiveLive) continue;
     const rankDelta = old[0] - cur[0];
     const psiDelta = cur[1] - old[1];
     if (Math.abs(psiDelta) < 0.01 && rankDelta === 0) continue;
     diffs.push({
       id: pid,
       n: playerDisplayName(p),
+      active: isActiveLive,
       curRank: cur[0],
       oldRank: old[0],
       rankDelta,
@@ -70,10 +71,21 @@ export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest') {
     .sort((a, b) => a.psiDelta - b.psiDelta || a.rankDelta - b.rankDelta)
     .slice(0, 8);
 
+  return { snaps, latest, compareSnap, hasMultipleNights, risers, fallers };
+}
+
+export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest', includeHistorical = false) {
+  const res = computeMoversDiffs(rankHistory, byId, mode, includeHistorical);
+  if (!res) {
+    return `<div class="brand-meta">${L('Daily rank snapshots will populate automatically after live NBA syncs complete.', '每日实时同步完成后将自动生成排名涨跌快照。')}</div>`;
+  }
+  const { snaps, latest, compareSnap, hasMultipleNights, risers, fallers } = res;
+
   const rowHtml = (d, up) => `
     <div class="honor-line mover-row" data-pid="${esc(d.id)}" style="cursor:pointer;padding:4px 2px">
       <span>
         <strong class="num">#${d.curRank}</strong> ${esc(d.n)}
+        ${!d.active ? `<span class="tag tag-pre" style="margin-left:3px">${L('RET', '退役')}</span>` : ''}
         <span class="brand-meta">(${L('was', '原')} #${d.oldRank})</span>
       </span>
       <span class="num ${up ? 'delta-up' : 'delta-dn'}" style="font-weight:700">
@@ -85,30 +97,33 @@ export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest') {
   return `
     <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
       <div class="games-col-title" style="margin:0">
-        ${L('Movers & Shakers', '排名涨跌榜')}: ${esc(latest.label)} vs. ${esc(compareSnap.label)}
+        ${L('Active Movers & Shakers', '现役球星涨跌榜')}: ${esc(latest.label)} vs. ${esc(compareSnap.label)}
       </div>
-      <div style="display:flex;gap:6px">
-        <button class="chip chip-sm mover-mode-btn ${mode === 'latest' ? 'active' : ''}" data-mmode="latest">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="chip chip-sm mover-mode-btn ${mode === 'latest' ? 'active' : ''}" data-mmode="latest" type="button">
           ${hasMultipleNights ? L('Last Game Night', '上一比赛日') : L('Latest Update', '最新更新')}
         </button>
-        <button class="chip chip-sm mover-mode-btn ${mode === 'season' ? 'active' : ''}" data-mmode="season">
+        <button class="chip chip-sm mover-mode-btn ${mode === 'season' ? 'active' : ''}" data-mmode="season" type="button">
           ${L('2026–27 Season-to-Date', '2026–27 赛季迄今')}
+        </button>
+        <button id="btn-mover-hist-toggle" class="chip chip-sm ${includeHistorical ? 'active' : ''}" type="button" title="${L('Include retired legends shifted indirectly by global Top-5 anchor movement', '同时显示受全球 Top-5 标尺微调影响而间接变动的退役名宿')}">
+          ${includeHistorical ? L('All Players (Incl. Anchor Shifts)', '全部球员（含历史基准微调）') : L('+ Historical Anchor Shifts', '+ 含历史基准微调')}
         </button>
       </div>
     </div>
     <div class="movers-grid">
       <div>
         <div class="kpi-label" style="color:var(--green);margin-bottom:4px">${L('Top PSI Risers', '涨幅居前')}</div>
-        ${risers.length ? risers.map((d) => rowHtml(d, true)).join('') : `<div class="brand-meta">${L('No risers in this window', '本周期无上涨球员')}</div>`}
+        ${risers.length ? risers.map((d) => rowHtml(d, true)).join('') : `<div class="brand-meta">${L('No active risers in this window', '本周期无现役上涨球员')}</div>`}
       </div>
       <div>
         <div class="kpi-label" style="color:var(--red);margin-bottom:4px">${L('Top PSI Fallers', '跌幅居前')}</div>
-        ${fallers.length ? fallers.map((d) => rowHtml(d, false)).join('') : `<div class="brand-meta">${L('No fallers in this window', '本周期无下跌球员')}</div>`}
+        ${fallers.length ? fallers.map((d) => rowHtml(d, false)).join('') : `<div class="brand-meta">${L('No active fallers in this window', '本周期无现役下跌球员')}</div>`}
       </div>
     </div>
     <div class="games-meta-foot">
       <span>${L('Snapshots archived', '已归档快照')}: <strong class="num">${snaps.length}</strong> · ${L('Click any player to open their Dossier', '点击任意球员打开档案')}</span>
-      <span>${hasMultipleNights ? L('Comparing consecutive daily game-night snapshots', '正在对比连续比赛日快照') : L('Day-1 baseline active — overnight day-over-day diffs log automatically after each new game night', '首日基准已就绪 — 每次新比赛日结束后自动记录隔夜涨跌')}</span>
+      <span>${hasMultipleNights ? L('Comparing consecutive daily game-night snapshots (active 2026–27 players)', '正在对比连续比赛日快照（默认仅展示现役球员）') : L('Day-1 baseline active — overnight day-over-day diffs log automatically after each new game night', '首日基准已就绪 — 每次新比赛日结束后自动记录隔夜涨跌')}</span>
     </div>
   `;
 }
@@ -150,6 +165,7 @@ export function renderH2HVerdictHTML(pA, pB, w, benchmarks) {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="brand-meta">${L('Exact Additive Breakdown', '精确加权分差拆解')} (${esc(sA)} − ${esc(sB)} = ${v.totalDiff >= 0 ? '+' : ''}${v.totalDiff.toFixed(2)})</span>
           <button id="btn-h2h-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 WeChat Moments Comparison Poster', '生成 1080×1350 微信朋友圈对比海报')}">${L('Share Card', '生成对比海报')}</button>
+          <button id="btn-h2h-link" class="btn btn-sm" type="button" title="${L('Copy direct deep-link URL to this Head-to-Head comparison', '复制直达本组球星对比的分享链接')}">${L('Copy Link', '复制链接')}</button>
         </div>
       </div>
       <p class="verdict-summary">${esc(v.summary)}</p>

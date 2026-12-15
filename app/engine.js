@@ -902,7 +902,7 @@ export function computeH2HVerdict(pA, pB, w, benchmarks) {
  * Compute per-slot positional fit bonus for a player using exact per-season positions (`s[21]`)
  * weighted by minutes, falling back to career `pos` and skill profile when needed.
  */
-function slotFitBonus(player, slot) {
+export function slotFitBonus(player, slot) {
   const counts = { PG: 0, SG: 0, SF: 0, PF: 0, C: 0 };
   let totalMp = 0;
   for (const s of player.s || []) {
@@ -1498,12 +1498,29 @@ export function encodeWeightsToHash(weights, defaults) {
 }
 
 export function decodeWeightsFromHash(hashStr, defaults) {
-  if (!hashStr || !hashStr.includes('w=')) return null;
+  if (!hashStr) return null;
   try {
-    const raw = hashStr.split('w=')[1].split('&')[0];
+    const clean = String(hashStr).replace(/^#/, '');
+    const raw = new URLSearchParams(clean).get('w');
+    if (!raw) return null;
     const diff = JSON.parse(base64UrlToUtf8(raw));
     return sanitizeWeights(diff, defaults);
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolve Compare (cmpA, cmpB) safely when scope or Time-Slider changes:
+ * - Restores user's preferred pair whenever both players are back in scope
+ * - Guarantees cmpA !== cmpB (eliminating "Jordan vs. Jordan" self-mirroring!)
+ */
+export function resolveComparePairInScope(preferredA, preferredB, currentA, currentB, ranked) {
+  if (!ranked || !ranked.length) return [currentA, currentB];
+  const inScope = new Set(ranked.map((p) => p.id));
+  let a = inScope.has(preferredA) ? preferredA : (inScope.has(currentA) ? currentA : null);
+  let b = inScope.has(preferredB) ? preferredB : (inScope.has(currentB) ? currentB : null);
+  if (!a) a = ranked.find((p) => p.id !== b)?.id || ranked[0].id;
+  if (!b || b === a) b = ranked.find((p) => p.id !== a)?.id || ranked[Math.min(1, ranked.length - 1)].id;
+  return [a, b];
 }

@@ -119,7 +119,7 @@ function renderLeagueControlBar(sim, mode, state) {
           ? `
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px dashed var(--border)">
           <label class="kpi-label" for="sel-lg-year">${L('Season Year:', '选择赛季年份:')}</label>
-          <select id="sel-lg-year" class="select" style="height:28px;font-size:12px;font-family:var(--font-mono);font-weight:700">
+          <select id="sel-lg-year" class="select season-select" style="height:28px;font-size:12px;font-family:var(--font-mono);font-weight:700">
             ${allYears.map((y) => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y === maxYr ? L(`${maxYr} (Live ${liveLabel})`, `${maxYr}（实时 ${liveLabel}）`) : `${y - 1}–${String(y).slice(-2)} (${y})`}</option>`).join('')}
           </select>
           <div style="display:flex;flex-wrap:wrap;gap:4px">
@@ -198,6 +198,8 @@ function renderMatchupMode(container, state, cb) {
   const ruleset = sim.ruleset || 'neutral';
 
   const dispTeamName = (side) => {
+    const pair = side === 'A' ? sim.teamANamePair : sim.teamBNamePair;
+    if (Array.isArray(pair) && pair.length === 2) return L(pair[0], pair[1]);
     const raw = side === 'A' ? sim.teamAName : sim.teamBName;
     if (isZh() && sim.activePreset) {
       const pr = SIM_PRESETS.find((x) => x.id === sim.activePreset);
@@ -318,15 +320,15 @@ function renderMatchupMode(container, state, cb) {
           <div class="prob-bar-b" style="width:${Math.max(14, Math.min(86, pB)).toFixed(1)}%" title="${esc(nameB)} · ${pB.toFixed(1)}%">${pB.toFixed(1)}% · ${esc(nameB)}</div>
         </div>
         <div class="compare-grid" style="margin-bottom:0;align-items:center">
-          <div>
-            <table class="h2h-table">
+          <div class="sim-metric-scroll">
+            <table class="h2h-table sim-metric-table">
               <thead>
                 <tr><th>${L('8-Man Rotation Metric', '8 人轮换核心指标')}</th><th class="r h2h-col-ellipsis" style="color:var(--nba-blue)" title="${esc(nameA)}">${esc(nameA)}</th><th class="r h2h-col-ellipsis" style="color:var(--nba-red)" title="${esc(nameB)}">${esc(nameB)}</th></tr>
               </thead>
               <tbody>
                 ${cmpRow(L('Playoff Power Rating (84/16)', '季后赛综合战力 (84/16)'), evalA.powerRating.toFixed(1), evalB.powerRating.toFixed(1), evalA.powerRating, evalB.powerRating)}
                 ${cmpRow(L('Regular-Season Power (74/26)', '常规赛综合战力 (74/26)'), evalA_RS.powerRating.toFixed(1), evalB_RS.powerRating.toFixed(1), evalA_RS.powerRating, evalB_RS.powerRating)}
-                ${cmpRow(L('Est. OffRtg / DefRtg (Net)', '百回合进攻 / 防守 (净效率)'), `${evalA.offRtg.toFixed(1)} / ${evalA.defRtg.toFixed(1)} (${evalA.netRtg >= 0 ? '+' : ''}${evalA.netRtg.toFixed(1)})`, `${evalB.offRtg.toFixed(1)} / ${evalB.defRtg.toFixed(1)} (${evalB.netRtg >= 0 ? '+' : ''}${evalB.netRtg.toFixed(1)})`, evalA.netRtg, evalB.netRtg)}
+                ${cmpRow(L('Est. OffRtg / DefRtg (Net)', '百回合进攻 / 防守 (净效率)'), `<span class="sim-rtg-pair">${evalA.offRtg.toFixed(1)} / ${evalA.defRtg.toFixed(1)}</span> <span class="sim-rtg-net">(${evalA.netRtg >= 0 ? '+' : ''}${evalA.netRtg.toFixed(1)})</span>`, `<span class="sim-rtg-pair">${evalB.offRtg.toFixed(1)} / ${evalB.defRtg.toFixed(1)}</span> <span class="sim-rtg-net">(${evalB.netRtg >= 0 ? '+' : ''}${evalB.netRtg.toFixed(1)})</span>`, evalA.netRtg, evalB.netRtg)}
                 ${cmpRow(L('Chemistry & Usage Synergy', '阵容化学反应与球权兼容'), (evalA.fitScore >= 0 ? '+' : '') + evalA.fitScore.toFixed(1), (evalB.fitScore >= 0 ? '+' : '') + evalB.fitScore.toFixed(1), evalA.fitScore, evalB.fitScore)}
                 ${cmpRow(L('3-Man Bench Depth Rating', '3 人替补席深度评分'), evalA.benchRating.toFixed(1), evalB.benchRating.toFixed(1), evalA.benchRating, evalB.benchRating)}
                 ${cmpRow(L('Starter Playoff Elevation', '首发场均季后赛跃升'), (evalA.poElevAvg >= 0 ? '+' : '') + evalA.poElevAvg.toFixed(2), (evalB.poElevAvg >= 0 ? '+' : '') + evalB.poElevAvg.toFixed(2), evalA.poElevAvg, evalB.poElevAvg)}
@@ -484,6 +486,8 @@ function renderMatchupMode(container, state, cb) {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">
         <button id="btn-sim-autodraft" class="btn btn-sm" type="button">${L('Auto-Draft Both (8-Man)', '双队自动选 8 人')}</button>
         <button id="btn-sim-swap" class="btn btn-sm" type="button">${L('Swap Sides', '互换主客队')}</button>
+        <button id="btn-sim-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 WeChat Matchup Poster', '生成 1080×1350 8v8 对决海报')}">${L('Share Card', '生成海报')}</button>
+        <button id="btn-sim-link" class="btn btn-sm" type="button" title="${L('Copy deep-link URL to this 8v8 matchup', '复制直达当前对决的分享链接')}">${L('Copy Link', '复制链接')}</button>
       </div>
     </div>
 
@@ -519,6 +523,23 @@ function renderMatchupMode(container, state, cb) {
   document.getElementById('sim-cap-select').addEventListener('change', (e) => cb.setCap(Number(e.target.value)));
   document.getElementById('btn-sim-autodraft').addEventListener('click', () => cb.autoDraftBoth());
   document.getElementById('btn-sim-swap').addEventListener('click', () => cb.swapSides());
+  document.getElementById('btn-sim-share')?.addEventListener('click', () => {
+    if (cb.shareMatchupCard) {
+      cb.shareMatchupCard({
+        nameA,
+        nameB,
+        teamA: sim.teamA,
+        teamB: sim.teamB,
+        evalA,
+        evalB,
+        odds: odds ? { seriesA: odds.seriesWinProbA, margin: odds.netDiff } : null,
+        lastSeries: sim.lastSeries,
+        lastMC: sim.lastMC,
+        ruleset,
+      });
+    }
+  });
+  document.getElementById('btn-sim-link')?.addEventListener('click', () => cb.copyDeepLink && cb.copyDeepLink());
   const rSer = document.getElementById('btn-ribbon-series');
   if (rSer) rSer.addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeries(); });
   const rMc = document.getElementById('btn-ribbon-mc');
@@ -686,6 +707,7 @@ function renderBracketMode(container, state, cb) {
           }
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="btn-br-share" class="btn btn-sm" type="button" title="${L('Generate 1080×1350 Champion Poster', '生成 1080×1350 模拟总冠军海报')}">${L('Share Champion Card', '生成冠军海报')}</button>
           ${
             br.finalsMvp
               ? `<button id="btn-commit-whatif" class="btn btn-primary">${L('Commit Simulated Ring → What-If PSI Ranking', '将模拟总冠军导入假设推演，测算历史排名变动 →')}</button>`
@@ -834,6 +856,10 @@ function renderBracketMode(container, state, cb) {
   const commitBtn = document.getElementById('btn-commit-whatif');
   if (commitBtn && br?.champion && br?.finalsMvp) {
     commitBtn.addEventListener('click', () => cb.commitRingToWhatIf(br.champion.team, br.finalsMvp.player.id));
+  }
+  const brShareBtn = document.getElementById('btn-br-share');
+  if (brShareBtn && br?.champion && cb.shareBracketCard) {
+    brShareBtn.addEventListener('click', () => cb.shareBracketCard(br));
   }
 }
 

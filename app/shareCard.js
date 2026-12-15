@@ -1,9 +1,18 @@
-/* Pure Vanilla Canvas 2D WeChat Moments PNG Share Card Generator (1080 × 1350 · 4:5 Portrait)
+/* Pure Vanilla Canvas 2D 6-Mode WeChat Moments PNG Share Studio (1080 × 1350 · 4:5 Portrait)
  * Zero third-party dependencies (100% compatible with iOS Safari, Android Chrome & WeChat X5 WebView).
  * Visual direction: Warm Archival Studio Paper (#F7F6F2) + NBA Tri-Color Editorial Print Discipline.
+ *
+ * 6 Exportable Poster Modes:
+ *  1. Player Dossier Card (`generatePlayerShareCardDataUrl`)
+ *  2. Head-to-Head Verdict Card (`generateH2HShareCardDataUrl`)
+ *  3. 8v8 Simulation Matchup / Series Card (`generateSimMatchupShareCardDataUrl`)
+ *  4. Playoff Bracket Champion Card (`generateBracketChampShareCardDataUrl`)
+ *  5. What-If Career Projection Card (`generateWhatIfShareCardDataUrl`)
+ *  6. Custom Formula Top-10 Card (`generateFormulaTop10ShareCardDataUrl`)
  */
 
 import { computeH2HVerdict } from './engine.js';
+import { SLOTS_8MAN, getRuleset, normalizeSlotEntry, resolvePlayerInstance } from './sim5v5.js';
 import { L, getArchetypeLabel, getDimLabels, isZh, playerDisplayName, playerShortName } from './i18n.js';
 
 const W = 1080;
@@ -23,8 +32,10 @@ const C = {
   red: '#C8102E',
   redSoft: '#FDF0F2',
   gold: '#B6862C',
+  goldSoft: '#FBF5E6',
   goldText: '#8A6114',
   green: '#0A6B49',
+  greenSoft: '#EBF8F2',
 };
 
 const FONT_DISPLAY = `'Barlow Condensed', "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif`;
@@ -32,6 +43,7 @@ const FONT_SANS = `-apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS 
 const FONT_MONO = `'JetBrains Mono', ui-monospace, Consolas, monospace`;
 
 function fillRoundRect(ctx, x, y, w, h, r) {
+  if (w <= 0 || h <= 0) return;
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -44,6 +56,7 @@ function fillRoundRect(ctx, x, y, w, h, r) {
 }
 
 function strokeRoundRect(ctx, x, y, w, h, r) {
+  if (w <= 0 || h <= 0) return;
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -68,7 +81,41 @@ function drawClippedText(ctx, text, x, y, maxW, align = 'left') {
   ctx.fillText(str + '…', x, y);
 }
 
-function drawBasePosterFrame(ctx, kickerRight) {
+function isCustomFormulaState(state) {
+  if (typeof state?.isCustomWeights === 'boolean') return state.isCustomWeights;
+  const d = state?.defaults || state?.db?.defaults;
+  const w = state?.weights;
+  if (!d || !w) return false;
+  if ((d.norm_mode || 'robust') !== (w.norm_mode || 'robust')) return true;
+  for (const k of ['ability_share', 'rs_share', 'peak_share', 'cum_share', 'mean_share', 'prime_decay', 'cum_decay', 'bayes_prior', 'active_aging_tax', 'weakness_mult', 'dim_scoring', 'dim_defense', 'dim_playmaking', 'dim_off_impact', 'dim_rebounding']) {
+    if (Math.abs((d[k] || 0) - (w[k] || 0)) > 1e-4) return true;
+  }
+  if (d.honors && w.honors) {
+    for (const k of Object.keys(d.honors)) {
+      if (Math.abs((d.honors[k] || 0) - (w.honors[k] || 0)) > 1e-4) return true;
+    }
+  }
+  return false;
+}
+
+function getEffectiveTimelineMeta(state) {
+  const completedYr = state?.db?.meta?.completed_season || 2026;
+  const includeLive = state?.includeLive !== false;
+  const liveSeason = state?.db?.meta?.live?.season || completedYr;
+  const liveEndYr = includeLive ? liveSeason : completedYr;
+  const timeYear = state?.timeYear && state.timeYear < liveEndYr ? state.timeYear : null;
+  const effEndYr = timeYear || liveEndYr;
+  const startYr = state?.scope === 'postmerger' ? 1976 : 1947;
+  const poolN = (state?.ranked?.length || state?.db?.meta?.alltime_count || 5479).toLocaleString();
+  return { completedYr, includeLive, liveEndYr, timeYear, effEndYr, startYr, poolN };
+}
+
+function drawBasePosterFrame(ctx, kickerRight, state) {
+  const isCustom = isCustomFormulaState(state);
+  const tm = getEffectiveTimelineMeta(state);
+  const abPct = Math.round((state?.weights?.ability_share ?? 0.6) * 100);
+  const hnPct = Math.round((state?.weights?.honors_share ?? 0.4) * 100);
+
   // Warm cotton paper ground
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, W, H);
@@ -86,8 +133,7 @@ function drawBasePosterFrame(ctx, kickerRight) {
   ctx.lineWidth = 2;
   ctx.strokeRect(36, 40, W - 72, H - 80);
 
-  // Header strip inside margin
-  // PSI mini vertical split emblem
+  // PSI vertical split emblem
   const ex = 68;
   const ey = 66;
   ctx.save();
@@ -121,21 +167,44 @@ function drawBasePosterFrame(ctx, kickerRight) {
   ctx.fillText(L('NBA PLAYER STRENGTH INDEX · PSI v1.4', 'NBA 球员实力指数 · PSI v1.4'), ex + 64, ey + 27);
 
   ctx.fillStyle = C.subtle;
-  ctx.font = `500 18px ${FONT_MONO}`;
-  ctx.fillText(L('ORTHOGONAL 60/40 MODEL · 1947–2027 (5,479 PLAYERS)', '60/40 正交评分模型 · 1947–2027 全历史 5,479 人'), ex + 64, ey + 52);
+  ctx.font = `500 17px ${FONT_MONO}`;
+  const modelSub = isCustom
+    ? L(`CUSTOM ${abPct}/${hnPct} MODEL · ${tm.startYr}–${tm.effEndYr} (${tm.poolN} PLAYERS)`, `自定义 ${abPct}/${hnPct} 权重 · ${tm.startYr}–${tm.effEndYr} (${tm.poolN}人)`)
+    : L(`ORTHOGONAL ${abPct}/${hnPct} MODEL · ${tm.startYr}–${tm.effEndYr} (${tm.poolN} PLAYERS)`, `${abPct}/${hnPct} 正交评分模型 · ${tm.startYr}–${tm.effEndYr} (${tm.poolN}人)`);
+  drawClippedText(ctx, modelSub, ex + 64, ey + 52, 610, 'left');
 
-  // Right scope pill
+  // Right scope + optional CUSTOM FORMULA / TIME-TRAVEL watermark badge
   ctx.textAlign = 'right';
-  ctx.fillStyle = C.blue;
-  ctx.font = `700 18px ${FONT_MONO}`;
-  ctx.fillText(kickerRight, W - 68, ey + 34);
+  if (isCustom) {
+    const badgeTxt = L('CUSTOM FORMULA', '自定义公式');
+    ctx.font = `800 15px ${FONT_MONO}`;
+    const bw = ctx.measureText(badgeTxt).width + 20;
+    ctx.fillStyle = C.redSoft;
+    fillRoundRect(ctx, W - 68 - bw, ey + 2, bw, 24, 4);
+    ctx.strokeStyle = 'rgba(200,16,46,0.35)';
+    ctx.lineWidth = 1.2;
+    strokeRoundRect(ctx, W - 68 - bw, ey + 2, bw, 24, 4);
+    ctx.fillStyle = C.red;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillText(badgeTxt, W - 68 - bw / 2, ey + 14);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.blue;
+    ctx.font = `700 16px ${FONT_MONO}`;
+    drawClippedText(ctx, kickerRight, W - 68, ey + 50, 290, 'right');
+  } else {
+    ctx.fillStyle = C.blue;
+    ctx.font = `700 18px ${FONT_MONO}`;
+    drawClippedText(ctx, kickerRight, W - 68, ey + 34, 300, 'right');
+  }
 
   // Crisp 3px ink-black editorial rule
   ctx.fillStyle = C.ink;
   ctx.fillRect(68, 144, W - 136, 3);
 }
 
-function drawFooterStamp(ctx, meta) {
+function drawFooterStamp(ctx, state) {
   const fy = H - 102;
   ctx.fillStyle = C.ink;
   ctx.fillRect(68, fy, W - 136, 2);
@@ -146,18 +215,23 @@ function drawFooterStamp(ctx, meta) {
   ctx.font = `700 20px ${FONT_MONO}`;
   ctx.fillText('nba-psi-calculator.netlify.app', 68, fy + 38);
 
-  const liveDate = meta?.live?.latest_game_date || '2026-27';
-  const rightTxt = L(
-    `OPEN FORMULA · LIVE THROUGH ${liveDate}`,
-    `完全公开算法 · 实时同步截至 ${liveDate}`
-  );
+  const tm = getEffectiveTimelineMeta(state);
+  const liveDate = state?.db?.meta?.live?.latest_game_date || '2026-27';
+  let rightTxt = '';
+  if (tm.timeYear) {
+    rightTxt = L(`TIME-TRAVEL SNAPSHOT · AS OF ${tm.timeYear}`, `历史时间轴快照 · 截至 ${tm.timeYear} 年`);
+  } else if (!tm.includeLive) {
+    rightTxt = L(`OPEN FORMULA · COMPLETED SEASONS 1947–${tm.completedYr}`, `公开算法 · 已完结历史赛季 1947–${tm.completedYr}`);
+  } else {
+    rightTxt = L(`OPEN FORMULA · LIVE THROUGH ${liveDate}`, `完全公开算法 · 实时同步截至 ${liveDate}`);
+  }
   ctx.textAlign = 'right';
   ctx.fillStyle = C.subtle;
-  ctx.font = `500 17px ${FONT_MONO}`;
-  ctx.fillText(rightTxt, W - 68, fy + 38);
+  ctx.font = `500 16.5px ${FONT_MONO}`;
+  drawClippedText(ctx, rightTxt, W - 68, fy + 38, 560, 'right');
 }
 
-function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
+function drawCanvasRadar(ctx, cx, cy, rMax, seriesList, axisFontPx = 20) {
   const labels = getDimLabels();
   const n = 5;
   const zMin = -1.5;
@@ -186,7 +260,7 @@ function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
   }
   ctx.setLineDash([]);
 
-  // Spokes + axis labels
+  // Spokes + axis labels (compact & safe from left/right panel boundaries)
   for (let i = 0; i < n; i++) {
     const [x2, y2] = pt(i, rMax);
     ctx.beginPath();
@@ -196,10 +270,10 @@ function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const offset = i === 0 ? 28 : 26;
+    const offset = i === 0 ? 24 : 20;
     const [lx, ly] = pt(i, rMax + offset);
     ctx.fillStyle = C.ink;
-    ctx.font = `700 20px ${FONT_SANS}`;
+    ctx.font = `700 ${axisFontPx}px ${FONT_SANS}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = Math.abs(lx - cx) < 18 ? 'center' : lx > cx ? 'left' : 'right';
     ctx.fillText(labels[i], lx, ly);
@@ -224,7 +298,7 @@ function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
 
     for (const [x, y] of coords) {
       ctx.beginPath();
-      ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.fillStyle = s.stroke;
       ctx.fill();
       ctx.strokeStyle = '#FFFFFF';
@@ -236,9 +310,9 @@ function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
   // White pill Lg Avg (0) on bottom vertical bisector
   const by = cy + mapR(0.0) + 18;
   const lgTxt = L('Lg Avg (0)', '联盟均值 (0)');
-  ctx.font = `700 16px ${FONT_MONO}`;
+  ctx.font = `700 15px ${FONT_MONO}`;
   const tw = ctx.measureText(lgTxt).width + 18;
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
   fillRoundRect(ctx, cx - tw / 2, by - 12, tw, 24, 4);
   ctx.fillStyle = C.subtle;
   ctx.textAlign = 'center';
@@ -247,9 +321,32 @@ function drawCanvasRadar(ctx, cx, cy, rMax, seriesList) {
   ctx.textBaseline = 'alphabetic';
 }
 
-/**
- * Render a 1080×1350 WeChat Moments PNG Share Card for any Player Dossier.
- */
+function formatCompactRingLines(rm) {
+  if (!rm || !rm.length) return [];
+  if (rm.length <= 3) {
+    return [rm.map(([yr, tm, arch]) => `${yr} ${tm} (${getArchetypeLabel(arch)})`).join(' · ')];
+  }
+  // Group years by team so 6-to-11 ring icons (Jordan, Kareem, Bill Russell) NEVER truncate!
+  const byTeam = new Map();
+  const archCounts = new Map();
+  for (const [yr, tm, arch] of rm) {
+    if (!byTeam.has(tm)) byTeam.set(tm, []);
+    byTeam.get(tm).push(`'${String(yr).slice(-2)}`);
+    const aLbl = getArchetypeLabel(arch);
+    archCounts.set(aLbl, (archCounts.get(aLbl) || 0) + 1);
+  }
+  const line1 = [...byTeam.entries()]
+    .map(([tm, yrs]) => `${tm}: ${yrs.join('·')}`)
+    .join('  |  ');
+  const line2 = `${L('Context Breakdown', '含金量类型')}: ` + [...archCounts.entries()]
+    .map(([aLbl, cnt]) => `${cnt}× ${aLbl}`)
+    .join(' · ');
+  return [line1, line2];
+}
+
+/* ===================================================
+   MODE 1: PLAYER DOSSIER SHARE CARD (1080 × 1350)
+   =================================================== */
 export async function generatePlayerShareCardDataUrl(p, state) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
@@ -257,12 +354,12 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  const scopeLbl = state.scope === 'alltime'
-    ? L('ALL-TIME SCOPE', '历史全时代榜')
-    : L('POST-MERGER 1976+', '合并后现代榜');
-  drawBasePosterFrame(ctx, scopeLbl);
+  const tm = getEffectiveTimelineMeta(state);
+  const scopeLbl = tm.timeYear
+    ? L(`AS OF ${tm.timeYear}`, `时间轴 · ${tm.timeYear}`)
+    : (state.scope === 'alltime' ? L('ALL-TIME SCOPE', '历史全时代榜') : L('POST-MERGER 1976+', '合并后现代榜'));
+  drawBasePosterFrame(ctx, scopeLbl, state);
 
-  // Hero Rank + Name + Giant PSI
   const dispName = playerDisplayName(p);
   const effTo = p._to || p.to;
   const effSn = p._sn || p.sn;
@@ -282,7 +379,7 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   ctx.font = isZh() ? `800 54px ${FONT_SANS}` : `800 66px ${FONT_DISPLAY}`;
   drawClippedText(ctx, dispName, 68 + rkW + 22, 232, 540, 'left');
 
-  // Subtitle (EN name in ZH mode or career slash)
+  // Subtitle
   ctx.fillStyle = C.muted;
   ctx.font = `500 21px ${FONT_MONO}`;
   const subTxt = `${p.pos} · ${p.fr}–${effTo} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}`;
@@ -302,7 +399,7 @@ export async function generatePlayerShareCardDataUrl(p, state) {
 
   // Proportional Ability (Blue) + Honors (Red) Split Bar
   const barX = 68;
-  const barY = 304;
+  const barY = 302;
   const barW = W - 136;
   const barH = 16;
   ctx.fillStyle = C.surfaceAlt;
@@ -317,14 +414,14 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = C.blue;
   ctx.font = `700 18px ${FONT_MONO}`;
-  ctx.fillText(`${L('ABILITY', '球场硬实力')} (${Math.round(abShare * 100)}%): ${p._ab.toFixed(1)}`, barX, barY + 44);
+  ctx.fillText(`${L('ABILITY', '球场硬实力')} (${Math.round(abShare * 100)}%): ${p._ab.toFixed(1)}`, barX, barY + 42);
   ctx.textAlign = 'right';
   ctx.fillStyle = C.red;
-  ctx.fillText(`${L('HONORS', '官方荣誉')} (${Math.round(hnShare * 100)}%): ${p._hn.toFixed(1)}`, W - 68, barY + 44);
+  ctx.fillText(`${L('HONORS', '官方荣誉')} (${Math.round(hnShare * 100)}%): ${p._hn.toFixed(1)}`, W - 68, barY + 42);
 
-  // 4-Column Architectural KPI Strip (Hairline top-ruled sheet)
-  const kpiY = 374;
-  const kpiH = 114;
+  // 4-Column Architectural KPI Strip
+  const kpiY = 368;
+  const kpiH = 112;
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, 68, kpiY, W - 136, kpiH, 6);
   ctx.strokeStyle = C.border;
@@ -349,14 +446,14 @@ export async function generatePlayerShareCardDataUrl(p, state) {
     ctx.textAlign = 'center';
     ctx.fillStyle = C.subtle;
     ctx.font = `700 16px ${FONT_MONO}`;
-    ctx.fillText(lbl, cx, kpiY + 36);
+    ctx.fillText(lbl, cx, kpiY + 35);
     ctx.fillStyle = col;
-    ctx.font = `800 50px ${FONT_DISPLAY}`;
-    ctx.fillText(val, cx, kpiY + 92);
+    ctx.font = `800 48px ${FONT_DISPLAY}`;
+    ctx.fillText(val, cx, kpiY + 90);
   });
 
   // 5-Dimension Orthogonal Skill Radar Stage
-  const radarCardY = 516;
+  const radarCardY = 504;
   const radarCardH = 472;
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, 68, radarCardY, W - 136, radarCardH, 6);
@@ -371,7 +468,6 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   ctx.font = `800 24px ${FONT_DISPLAY}`;
   ctx.fillText(L('5-DIMENSION ORTHOGONAL SKILL PROFILE (SD)', '五维正交时代校准能力画像（标准差 SD）'), 94, radarCardY + 38);
 
-  // Legend top-right
   ctx.textAlign = 'right';
   ctx.font = `700 17px ${FONT_SANS}`;
   ctx.fillStyle = C.blue;
@@ -379,16 +475,14 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   ctx.fillStyle = C.subtle;
   ctx.fillText(`◌ ${L('Career', '完整生涯')}`, W - 94, radarCardY + 36);
 
-  const pd = p.pd || [0, 0, 0, 0, 0];
-  const cd = p.cd || [0, 0, 0, 0, 0];
-  drawCanvasRadar(ctx, W / 2, radarCardY + 266, 162, [
-    { dims: pd, stroke: C.blue, fill: 'rgba(29, 66, 138, 0.17)', dashed: false },
-    { dims: cd, stroke: '#64748B', fill: 'rgba(100, 116, 139, 0.09)', dashed: true },
-  ]);
+  drawCanvasRadar(ctx, W / 2, radarCardY + 266, 158, [
+    { dims: p.pd || [0, 0, 0, 0, 0], stroke: C.blue, fill: 'rgba(29, 66, 138, 0.17)', dashed: false },
+    { dims: p.cd || [0, 0, 0, 0, 0], stroke: '#64748B', fill: 'rgba(100, 116, 139, 0.09)', dashed: true },
+  ], 19);
 
-  // Trophy & Honors Archival Ledger Band
-  const honY = 1014;
-  const honH = 204;
+  // Trophy & Honors Archival Ledger Band (2-line zero-truncation championship summary!)
+  const honY = 998;
+  const honH = 224;
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, 68, honY, W - 136, honH, 6);
   ctx.strokeStyle = C.border;
@@ -400,11 +494,11 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = C.ink;
   ctx.font = `800 24px ${FONT_DISPLAY}`;
-  ctx.fillText(L('OFFICIAL HONORS & CHAMPIONSHIP RESUME', '官方荣誉与总冠军含金量履历'), 94, honY + 38);
+  ctx.fillText(L('OFFICIAL HONORS & CHAMPIONSHIP RESUME', '官方荣誉与总冠军含金量履历'), 94, honY + 36);
   ctx.textAlign = 'right';
   ctx.fillStyle = C.subtle;
   ctx.font = `700 17px ${FONT_MONO}`;
-  ctx.fillText(`${L('CALIBRATED RAW', '校准荣誉分')}: ${(p._hraw || 0).toFixed(1)}`, W - 94, honY + 36);
+  ctx.fillText(`${L('CALIBRATED RAW', '校准荣誉分')}: ${(p._hraw || 0).toFixed(1)}`, W - 94, honY + 35);
 
   const h = p.h || {};
   const trophies = [
@@ -421,31 +515,40 @@ export async function generatePlayerShareCardDataUrl(p, state) {
     ctx.textAlign = 'center';
     ctx.fillStyle = col;
     ctx.font = `800 44px ${FONT_DISPLAY}`;
-    ctx.fillText(String(cnt), cx, honY + 102);
+    ctx.fillText(String(cnt), cx, honY + 96);
     ctx.fillStyle = C.subtle;
     ctx.font = `700 15px ${FONT_MONO}`;
-    ctx.fillText(lbl, cx, honY + 130);
+    ctx.fillText(lbl, cx, honY + 124);
   });
 
-  // Ring context summary line (if champion)
-  const rm = p.rm || [];
+  const maxYr = tm.timeYear;
+  const rm = (p.rm || []).filter((x) => !maxYr || x[0] <= maxYr);
+  const ringLines = formatCompactRingLines(rm);
   ctx.textAlign = 'left';
-  ctx.fillStyle = C.muted;
-  ctx.font = `600 17px ${FONT_MONO}`;
-  if (rm.length) {
-    const rmTxt = rm.slice(0, 6).map(([yr, tm, arch]) => `${yr} ${tm} (${getArchetypeLabel(arch)})`).join(' · ');
-    drawClippedText(ctx, rmTxt, 94, honY + 178, W - 188, 'left');
+  if (ringLines.length === 1) {
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 17px ${FONT_MONO}`;
+    drawClippedText(ctx, ringLines[0], 94, honY + 178, W - 188, 'left');
+  } else if (ringLines.length >= 2) {
+    ctx.fillStyle = C.ink;
+    ctx.font = `700 17px ${FONT_MONO}`;
+    drawClippedText(ctx, ringLines[0], 94, honY + 168, W - 188, 'left');
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 16px ${FONT_SANS}`;
+    drawClippedText(ctx, ringLines[1], 94, honY + 198, W - 188, 'left');
   } else {
-    ctx.fillText(L('Full-career official NBA.com & ABA awards calibrated by era competition & annual award pool.', '完整生涯 NBA 官方与 ABA 奖项，已按时代竞争度与逐季奖项池客观校准。'), 94, honY + 178);
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 16.5px ${FONT_SANS}`;
+    drawClippedText(ctx, L('Full-career official NBA.com & ABA awards calibrated by era competition & annual award pool.', '完整生涯 NBA 官方与 ABA 奖项，已按时代竞争度与逐季奖项池客观校准。'), 94, honY + 178, W - 188, 'left');
   }
 
-  drawFooterStamp(ctx, state.db?.meta);
+  drawFooterStamp(ctx, state);
   return canvas.toDataURL('image/png');
 }
 
-/**
- * Render a 1080×1350 WeChat Moments PNG Share Card for Head-to-Head Compare.
- */
+/* ===================================================
+   MODE 2: HEAD-TO-HEAD VERDICT SHARE CARD (1080 × 1350)
+   =================================================== */
 export async function generateH2HShareCardDataUrl(pA, pB, state) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
@@ -456,7 +559,7 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   const scopeLbl = state.scope === 'alltime'
     ? L('HEAD-TO-HEAD · ALL-TIME', '球星对比 · 全历史')
     : L('HEAD-TO-HEAD · 1976+', '球星对比 · 合并后');
-  drawBasePosterFrame(ctx, scopeLbl);
+  drawBasePosterFrame(ctx, scopeLbl, state);
 
   const nA = playerDisplayName(pA);
   const nB = playerDisplayName(pB);
@@ -501,6 +604,7 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, bX, topY, cardW, cardH, 6);
   ctx.strokeStyle = C.border;
+  ctx.lineWidth = 1.5;
   strokeRoundRect(ctx, bX, topY, cardW, cardH, 6);
   ctx.fillStyle = C.red;
   ctx.fillRect(bX, topY, cardW, 5);
@@ -535,7 +639,7 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   ctx.fillText('VS', W / 2, topY + cardH / 2 + 1);
   ctx.textBaseline = 'alphabetic';
 
-  // Automated Formula Verdict & Tug-of-War Differential Bars
+  // Automated Formula Verdict & Tug-of-War Differential Bars (clipped labels & owner tags!)
   const vY = 374;
   const vH = 228;
   ctx.fillStyle = C.surface;
@@ -561,16 +665,13 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
     const fillCol = Math.abs(pt.val) < 0.02 ? '#94A3B8' : isA ? C.blue : C.red;
     const ownerTag = Math.abs(pt.val) < 0.02 ? L('Even', '持平') : isA ? `${sA} +${pt.val.toFixed(2)}` : `${sB} +${Math.abs(pt.val).toFixed(2)}`;
 
-    ctx.textAlign = 'left';
     ctx.fillStyle = C.muted;
-    ctx.font = `700 17px ${FONT_SANS}`;
-    ctx.fillText(pt.label, px, py + 14);
-    ctx.textAlign = 'right';
+    ctx.font = `700 16.5px ${FONT_SANS}`;
+    drawClippedText(ctx, pt.label, px, py + 14, bGridW * 0.54, 'left');
     ctx.fillStyle = fillCol;
-    ctx.font = `700 17px ${FONT_MONO}`;
-    ctx.fillText(ownerTag, px + bGridW, py + 14);
+    ctx.font = `700 16.5px ${FONT_MONO}`;
+    drawClippedText(ctx, ownerTag, px + bGridW, py + 14, bGridW * 0.44, 'right');
 
-    // Track
     ctx.fillStyle = C.surfaceAlt;
     fillRoundRect(ctx, px, py + 26, bGridW, 14, 3);
     const half = bGridW / 2;
@@ -581,14 +682,13 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
     ctx.fillRect(px + half - 1, py + 24, 2, 18);
   });
 
-  // Lower Split: Left = Peak 5-Skill Radar Overlay | Right = Key Stat Face-Off
+  // Lower Split: Left = Peak 5-Skill Radar Overlay (compact rMax=114 so "Rebounding" never clips!) | Right = Key Stat Face-Off
   const lowY = 626;
   const lowH = 592;
-  const leftW = 500;
+  const leftW = 508;
   const rightW = W - 136 - leftW - 20;
   const rightX = 68 + leftW + 20;
 
-  // Radar Panel
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, 68, lowY, leftW, lowH, 6);
   ctx.strokeStyle = C.border;
@@ -601,17 +701,17 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   ctx.font = `800 24px ${FONT_DISPLAY}`;
   ctx.fillText(L('PEAK 5-SKILL OVERLAY', '巅峰五维能力叠加'), 90, lowY + 40);
 
-  drawCanvasRadar(ctx, 68 + leftW / 2, lowY + 308, 138, [
+  drawCanvasRadar(ctx, 68 + leftW / 2 + 8, lowY + 306, 114, [
     { dims: pA.pd || [0, 0, 0, 0, 0], stroke: C.blue, fill: 'rgba(29, 66, 138, 0.18)', dashed: false },
     { dims: pB.pd || [0, 0, 0, 0, 0], stroke: C.red, fill: 'rgba(200, 16, 46, 0.18)', dashed: false },
-  ]);
+  ], 16.5);
 
   ctx.textAlign = 'center';
   ctx.font = `700 18px ${FONT_SANS}`;
   ctx.fillStyle = C.blue;
-  ctx.fillText(`● ${sA}`, 68 + leftW * 0.30, lowY + lowH - 28);
+  drawClippedText(ctx, `● ${sA}`, 68 + leftW * 0.28, lowY + lowH - 28, leftW * 0.44, 'center');
   ctx.fillStyle = C.red;
-  ctx.fillText(`● ${sB}`, 68 + leftW * 0.70, lowY + lowH - 28);
+  drawClippedText(ctx, `● ${sB}`, 68 + leftW * 0.72, lowY + lowH - 28, leftW * 0.44, 'center');
 
   // Stat Comparison Table Panel
   ctx.fillStyle = C.surface;
@@ -638,12 +738,11 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
     ['PPG', pA.ppg.toFixed(1), pB.ppg.toFixed(1), pA.ppg - pB.ppg],
   ];
 
-  // Column header
   ctx.font = `700 16px ${FONT_MONO}`;
   ctx.fillStyle = C.blue;
-  drawClippedText(ctx, sA, rightX + rightW - 118, lowY + 76, 98, 'right');
+  drawClippedText(ctx, sA, rightX + rightW - 114, lowY + 76, 94, 'right');
   ctx.fillStyle = C.red;
-  drawClippedText(ctx, sB, rightX + rightW - 22, lowY + 76, 98, 'right');
+  drawClippedText(ctx, sB, rightX + rightW - 20, lowY + 76, 94, 'right');
   ctx.fillStyle = C.border;
   ctx.fillRect(rightX + 20, lowY + 86, rightW - 40, 1.5);
 
@@ -655,20 +754,681 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = C.muted;
-    ctx.font = `600 18px ${FONT_SANS}`;
-    ctx.fillText(lbl, rightX + 22, ry);
+    ctx.font = `600 17.5px ${FONT_SANS}`;
+    drawClippedText(ctx, lbl, rightX + 22, ry, rightW - 220, 'left');
 
     ctx.textAlign = 'right';
-    ctx.font = `${diff > 0.001 ? '800' : '500'} 20px ${FONT_MONO}`;
+    ctx.font = `${diff > 0.001 ? '800' : '500'} 19.5px ${FONT_MONO}`;
     ctx.fillStyle = diff > 0.001 ? C.blue : C.text;
-    ctx.fillText(va, rightX + rightW - 118, ry);
+    ctx.fillText(va, rightX + rightW - 114, ry);
 
-    ctx.font = `${diff < -0.001 ? '800' : '500'} 20px ${FONT_MONO}`;
+    ctx.font = `${diff < -0.001 ? '800' : '500'} 19.5px ${FONT_MONO}`;
     ctx.fillStyle = diff < -0.001 ? C.red : C.text;
-    ctx.fillText(vb, rightX + rightW - 22, ry);
+    ctx.fillText(vb, rightX + rightW - 20, ry);
   });
 
-  drawFooterStamp(ctx, state.db?.meta);
+  drawFooterStamp(ctx, state);
+  return canvas.toDataURL('image/png');
+}
+
+/* ===================================================
+   MODE 3: 8v8 SIMULATION MATCHUP / SERIES POSTER (1080 × 1350)
+   =================================================== */
+export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
+  try { await document.fonts.ready; } catch { /* ignore */ }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const rsObj = getRuleset(simPayload.ruleset || 'neutral');
+  const rsLbl = isZh() ? rsObj.zh : rsObj.en;
+  drawBasePosterFrame(ctx, L('8v8 SIMULATION LAB', '8人轮换模拟实验室'), state);
+
+  const { nameA, nameB, evalA, evalB, odds, lastSeries, lastMC } = simPayload;
+  const pA = lastMC ? lastMC.winPctA : (odds ? odds.seriesA * 100 : 50);
+  const pB = 100 - pA;
+
+  // Top Matchup Split Cards
+  const topY = 172;
+  const colW = (W - 136 - 24) / 2;
+  const headH = 160;
+  [
+    { x: 68, name: nameA, ev: evalA, pct: pA, col: C.blue, side: L('TEAM BLUE', '蓝队 A') },
+    { x: 68 + colW + 24, name: nameB, ev: evalB, pct: pB, col: C.red, side: L('TEAM RED', '红队 B') },
+  ].forEach((tm) => {
+    ctx.fillStyle = C.surface;
+    fillRoundRect(ctx, tm.x, topY, colW, headH, 6);
+    ctx.strokeStyle = C.border;
+    ctx.lineWidth = 1.5;
+    strokeRoundRect(ctx, tm.x, topY, colW, headH, 6);
+    ctx.fillStyle = tm.col;
+    ctx.fillRect(tm.x, topY, colW, 5);
+
+    ctx.fillStyle = tm.col;
+    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(tm.side, tm.x + 20, topY + 32);
+
+    ctx.fillStyle = C.ink;
+    ctx.font = isZh() ? `800 28px ${FONT_SANS}` : `800 34px ${FONT_DISPLAY}`;
+    drawClippedText(ctx, tm.name, tm.x + 20, topY + 74, colW - 140, 'left');
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = tm.col;
+    ctx.font = `800 50px ${FONT_DISPLAY}`;
+    ctx.fillText(`${tm.pct.toFixed(1)}%`, tm.x + colW - 20, topY + 66);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 16px ${FONT_MONO}`;
+    const nr = tm.ev ? `${tm.ev.netRtg >= 0 ? '+' : ''}${tm.ev.netRtg.toFixed(1)}` : '—';
+    ctx.fillText(
+      `${L('PWR', '战力')} ${tm.ev ? tm.ev.powerRating.toFixed(1) : '—'} · ${L('NET', '净效率')} ${nr} · ${L('BENCH', '替补')} ${tm.ev ? tm.ev.benchRating.toFixed(0) : '—'}`,
+      tm.x + 20,
+      topY + 114
+    );
+    ctx.fillStyle = C.subtle;
+    ctx.font = `500 15px ${FONT_MONO}`;
+    ctx.fillText(
+      `${L('8-MAN PSI', '8人总PSI')}: ${tm.ev ? tm.ev.totalPsi.toFixed(1) : '—'} · ${L('CHEM', '化学')}: ${tm.ev ? (tm.ev.fitScore >= 0 ? '+' : '') + tm.ev.fitScore.toFixed(1) : '—'}`,
+      tm.x + 20,
+      topY + 140
+    );
+  });
+
+  // Win Probability / Series Result Strip
+  const barY = 352;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, barY, W - 136, 118, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, barY, W - 136, 118, 6);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 22px ${FONT_DISPLAY}`;
+  const headline = lastSeries
+    ? `${L('BEST-OF-7 RESULT:', '7场模拟赛果：')} ${lastSeries.winnerSide === 'A' ? nameA : nameB} ${L('wins', '胜出')} ${Math.max(lastSeries.wA, lastSeries.wB)}–${Math.min(lastSeries.wA, lastSeries.wB)}`
+    : lastMC
+      ? L(`1,000-SERIES MONTE CARLO ODDS`, `1,000 轮蒙特卡洛胜率测算`)
+      : L('PRE-SERIES 7-GAME WIN PROBABILITY', '赛前七场系列赛胜率预测');
+  drawClippedText(ctx, headline, 92, barY + 36, W - 360, 'left');
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = C.subtle;
+  ctx.font = `700 15px ${FONT_MONO}`;
+  drawClippedText(ctx, rsLbl, W - 92, barY + 35, 240, 'right');
+
+  // Split meter
+  const mX = 92;
+  const mW = W - 184;
+  const mY = barY + 54;
+  const aW = Math.max(30, Math.min(mW - 30, (pA / 100) * mW));
+  ctx.fillStyle = C.blue;
+  fillRoundRect(ctx, mX, mY, aW - 2, 20, 4);
+  ctx.fillStyle = C.red;
+  fillRoundRect(ctx, mX + aW + 2, mY, mW - aW - 2, 20, 4);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.muted;
+  ctx.font = `600 16px ${FONT_SANS}`;
+  const subBarTxt = lastSeries?.mvp
+    ? `${L('Series MVP', '系列赛 MVP')}: ${playerDisplayName(lastSeries.mvp.player)} (${lastSeries.mvp.ppg} PPG / ${lastSeries.mvp.rpg} RPG / ${lastSeries.mvp.apg} APG)`
+    : `${L('Projected Game Spread', '预计单场分差')}: ${odds && Number.isFinite(odds.margin) ? (odds.margin >= 0 ? `${nameA} +${odds.margin.toFixed(1)}` : `${nameB} +${Math.abs(odds.margin).toFixed(1)}`) : '—'}`;
+  drawClippedText(ctx, subBarTxt, 92, barY + 102, W - 184, 'left');
+
+  // Side-by-side 8-Man Roster Cards (Starters + Bench)
+  const rY = 492;
+  const rH = 724;
+  [
+    { x: 68, title: `${nameA} (8-MAN)`, roster: simPayload.teamA, col: C.blue },
+    { x: 68 + colW + 24, title: `${nameB} (8-MAN)`, roster: simPayload.teamB, col: C.red },
+  ].forEach((side) => {
+    ctx.fillStyle = C.surface;
+    fillRoundRect(ctx, side.x, rY, colW, rH, 6);
+    ctx.strokeStyle = C.border;
+    strokeRoundRect(ctx, side.x, rY, colW, rH, 6);
+    ctx.fillStyle = side.col;
+    ctx.fillRect(side.x, rY, colW, 4);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.ink;
+    ctx.font = `800 22px ${FONT_DISPLAY}`;
+    drawClippedText(ctx, side.title, side.x + 20, rY + 38, colW - 40, 'left');
+
+    SLOTS_8MAN.forEach((slot, idx) => {
+      const rowY = rY + 76 + idx * 78;
+      if (idx === 5) {
+        ctx.fillStyle = C.border;
+        ctx.fillRect(side.x + 20, rowY - 28, colW - 40, 2);
+      } else if (idx > 0) {
+        ctx.fillStyle = '#EFECE5';
+        ctx.fillRect(side.x + 20, rowY - 24, colW - 40, 1);
+      }
+      const entry = normalizeSlotEntry(side.roster?.[idx]);
+      const inst = resolvePlayerInstance(entry, state.byId);
+      const isBench = idx >= 5;
+
+      // Slot badge
+      ctx.fillStyle = isBench ? C.surfaceAlt : (side.col === C.blue ? C.blueSoft : C.redSoft);
+      fillRoundRect(ctx, side.x + 20, rowY - 12, 54, 34, 4);
+      ctx.fillStyle = isBench ? C.subtle : side.col;
+      ctx.font = `800 16px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(slot, side.x + 47, rowY + 5);
+      ctx.textBaseline = 'alphabetic';
+
+      // Player Name + Version
+      ctx.textAlign = 'left';
+      ctx.fillStyle = C.ink;
+      ctx.font = isZh() ? `700 21px ${FONT_SANS}` : `700 23px ${FONT_DISPLAY}`;
+      const nm = inst ? playerDisplayName(inst.player) : '—';
+      drawClippedText(ctx, nm, side.x + 86, rowY + 8, colW - 178, 'left');
+
+      ctx.fillStyle = C.subtle;
+      ctx.font = `500 14px ${FONT_MONO}`;
+      const verTag = inst ? `${inst.verLabel || L('Prime-7', '7年巅峰')} · ${inst.player.pos} · #${inst.player._rank}` : '';
+      drawClippedText(ctx, verTag, side.x + 86, rowY + 31, colW - 178, 'left');
+
+      // PSI Cost
+      ctx.textAlign = 'right';
+      ctx.fillStyle = side.col;
+      ctx.font = `800 24px ${FONT_DISPLAY}`;
+      ctx.fillText(inst ? inst.psiCost.toFixed(1) : '—', side.x + colW - 20, rowY + 14);
+    });
+  });
+
+  drawFooterStamp(ctx, state);
+  return canvas.toDataURL('image/png');
+}
+
+/* ===================================================
+   MODE 4: PLAYOFF BRACKET CHAMPION POSTER (1080 × 1350)
+   =================================================== */
+export async function generateBracketChampShareCardDataUrl(bracket, state) {
+  try { await document.fonts.ready; } catch { /* ignore */ }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawBasePosterFrame(ctx, L('PLAYOFF BRACKET CHAMPION', '季后赛模拟总冠军'), state);
+
+  const champ = bracket.champion;
+  const team = champ.team;
+  const fmvp = bracket.finalsMvp;
+
+  // Gold Championship Hero Card
+  const heroY = 172;
+  const heroH = 216;
+  ctx.fillStyle = C.goldSoft;
+  fillRoundRect(ctx, 68, heroY, W - 136, heroH, 8);
+  ctx.strokeStyle = C.gold;
+  ctx.lineWidth = 2.5;
+  strokeRoundRect(ctx, 68, heroY, W - 136, heroH, 8);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = C.goldText;
+  ctx.font = `800 20px ${FONT_MONO}`;
+  ctx.fillText(L('🏆 SIMULATED NBA PLAYOFF CHAMPION', '🏆 模拟季后赛总冠军'), W / 2, heroY + 42);
+
+  ctx.fillStyle = C.ink;
+  ctx.font = isZh() ? `800 54px ${FONT_SANS}` : `800 66px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, team.fullName || team.name, W / 2, heroY + 114, W - 190, 'center');
+
+  ctx.fillStyle = C.muted;
+  ctx.font = `700 20px ${FONT_MONO}`;
+  ctx.fillText(
+    `${L('SEED', '种子')} #${champ.seed} · ${team.conf === 'E' ? L('EASTERN CONF.', '东部联盟') : L('WESTERN CONF.', '西部联盟')} · ${L('8-MAN BEST-OF-7 KNOCKOUT', '8人轮换七场四胜制')}`,
+    W / 2,
+    heroY + 158
+  );
+
+  if (fmvp) {
+    ctx.fillStyle = C.blue;
+    ctx.font = `700 21px ${FONT_SANS}`;
+    drawClippedText(
+      ctx,
+      `${L('Finals MVP', '总决赛 MVP')}: ${playerDisplayName(fmvp.player)} ${fmvp.verLabel || ''}  (${fmvp.ppg} PPG / ${fmvp.rpg} RPG / ${fmvp.apg} APG)`,
+      W / 2,
+      heroY + 194,
+      W - 190,
+      'center'
+    );
+  }
+
+  // Path to the Title (all series involving champion)
+  const pathY = 412;
+  const pathH = 290;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, pathY, W - 136, pathH, 6);
+  ctx.strokeStyle = C.border;
+  ctx.lineWidth = 1.5;
+  strokeRoundRect(ctx, 68, pathY, W - 136, pathH, 6);
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(68, pathY, W - 136, 3);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 24px ${FONT_DISPLAY}`;
+  ctx.fillText(L('CHAMPIONSHIP ROAD (ROUND-BY-ROUND)', '夺冠之路（逐轮系列赛战绩）'), 94, pathY + 40);
+
+  const champSeries = [];
+  for (const rd of bracket.rounds || []) {
+    for (const ser of rd.series || []) {
+      if (ser.result && (ser.teamA?.team?.id === team.id || ser.teamB?.team?.id === team.id)) {
+        const opp = ser.teamA?.team?.id === team.id ? ser.teamB : ser.teamA;
+        const wUs = ser.teamA?.team?.id === team.id ? ser.result.wA : ser.result.wB;
+        const wOpp = ser.teamA?.team?.id === team.id ? ser.result.wB : ser.result.wA;
+        champSeries.push({
+          round: rd.key.toUpperCase(),
+          oppName: opp ? `#${opp.seed} ${opp.team.name}` : '—',
+          score: `${wUs}–${wOpp}`,
+          mvp: ser.result.mvp ? `${playerShortName(ser.result.mvp.player)} (${ser.result.mvp.ppg}p)` : '',
+        });
+      }
+    }
+  }
+  const rdNames = {
+    R1: L('1st Round', '首轮'),
+    R2: L('Conf. Semis', '分区半决赛'),
+    CF: L('Conf. Finals', '分区决赛'),
+    FINALS: L('NBA Finals', 'NBA 总决赛'),
+  };
+  champSeries.forEach((cs, idx) => {
+    const ry = pathY + 94 + idx * 52;
+    if (idx > 0) {
+      ctx.fillStyle = '#EFECE5';
+      ctx.fillRect(94, ry - 32, W - 188, 1);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = cs.round === 'FINALS' ? C.goldText : C.blue;
+    ctx.font = `800 18px ${FONT_MONO}`;
+    ctx.fillText(rdNames[cs.round] || cs.round, 94, ry);
+
+    ctx.fillStyle = C.ink;
+    ctx.font = `700 20px ${FONT_SANS}`;
+    drawClippedText(ctx, `${L('def.', '击败')} ${cs.oppName}`, 290, ry, 380, 'left');
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.green;
+    ctx.font = `800 24px ${FONT_DISPLAY}`;
+    ctx.fillText(cs.score, 740, ry + 1);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 16px ${FONT_MONO}`;
+    drawClippedText(ctx, cs.mvp, W - 94, ry, 210, 'right');
+  });
+
+  // 8-Man Championship Roster Grid
+  const rosY = 726;
+  const rosH = 492;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, rosY, W - 136, rosH, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, rosY, W - 136, rosH, 6);
+  ctx.fillStyle = C.blue;
+  ctx.fillRect(68, rosY, W - 136, 3);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 24px ${FONT_DISPLAY}`;
+  ctx.fillText(L('8-MAN CHAMPIONSHIP ROTATION', '夺冠核心 8 人轮换名单'), 94, rosY + 40);
+
+  const cellW = (W - 188 - 20) / 2;
+  SLOTS_8MAN.forEach((slot, idx) => {
+    const col = idx < 4 ? 0 : 1;
+    const row = idx % 4;
+    const cx = 94 + col * (cellW + 20);
+    const cy = rosY + 84 + row * 98;
+    const entry = normalizeSlotEntry(team.roster?.[idx]);
+    const inst = resolvePlayerInstance(entry, state.byId);
+    const isBench = idx >= 5;
+
+    ctx.fillStyle = C.bg;
+    fillRoundRect(ctx, cx, cy - 16, cellW, 82, 6);
+    ctx.strokeStyle = C.border;
+    ctx.lineWidth = 1;
+    strokeRoundRect(ctx, cx, cy - 16, cellW, 82, 6);
+
+    ctx.fillStyle = isBench ? C.surfaceAlt : C.blueSoft;
+    fillRoundRect(ctx, cx + 12, cy + 4, 54, 38, 4);
+    ctx.fillStyle = isBench ? C.subtle : C.blue;
+    ctx.font = `800 17px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(slot, cx + 39, cy + 23);
+    ctx.textBaseline = 'alphabetic';
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.ink;
+    ctx.font = isZh() ? `700 22px ${FONT_SANS}` : `700 24px ${FONT_DISPLAY}`;
+    drawClippedText(ctx, inst ? playerDisplayName(inst.player) : '—', cx + 80, cy + 22, cellW - 160, 'left');
+    ctx.fillStyle = C.subtle;
+    ctx.font = `500 15px ${FONT_MONO}`;
+    ctx.fillText(inst ? `${inst.verLabel || L('Prime', '巅峰')} · ${inst.player.pos} · #${inst.player._rank}` : '', cx + 80, cy + 48);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.blue;
+    ctx.font = `800 28px ${FONT_DISPLAY}`;
+    ctx.fillText(inst ? inst.psiCost.toFixed(1) : '—', cx + cellW - 16, cy + 32);
+  });
+
+  drawFooterStamp(ctx, state);
+  return canvas.toDataURL('image/png');
+}
+
+/* ===================================================
+   MODE 5: WHAT-IF CAREER PROJECTION POSTER (1080 × 1350)
+   =================================================== */
+export async function generateWhatIfShareCardDataUrl(wi, res, baseP, state) {
+  try { await document.fonts.ready; } catch { /* ignore */ }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawBasePosterFrame(ctx, L('WHAT-IF SANDBOX PROJECTION', '假设推演沙盒预测'), state);
+
+  // Hero Projected Rank + Name + Projected PSI
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.blue;
+  ctx.font = `800 88px ${FONT_DISPLAY}`;
+  const rkTxt = `#${res.estRank}`;
+  ctx.fillText(rkTxt, 68, 246);
+  const rkW = ctx.measureText(rkTxt).width;
+
+  ctx.fillStyle = C.ink;
+  ctx.font = isZh() ? `800 40px ${FONT_SANS}` : `800 46px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, wi.name || L('Custom Player', '自定义球员'), 68 + rkW + 20, 224, 540, 'left');
+  ctx.fillStyle = C.muted;
+  ctx.font = `500 19px ${FONT_MONO}`;
+  ctx.fillText(
+    `${res.usedSeasons.length} ${L('Seasons Simulated', '个模拟赛季')} · ${L('Projected All-Time Position', '预计历史总榜顺位')}`,
+    68 + rkW + 20,
+    258
+  );
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 90px ${FONT_DISPLAY}`;
+  ctx.fillText(res.psi.toFixed(2), W - 68, 244);
+  ctx.fillStyle = C.subtle;
+  ctx.font = `700 16px ${FONT_MONO}`;
+  ctx.fillText(L('PROJECTED PSI', '推演综合 PSI'), W - 68, 272);
+
+  // Delta Banner vs Real Player (if cloned)
+  let nextY = 298;
+  if (baseP && baseP._rank) {
+    const rkDelta = baseP._rank - res.estRank;
+    const psiDelta = res.psi - baseP._psi;
+    const isUp = rkDelta > 0 || psiDelta > 0.05;
+    const isDn = rkDelta < 0 || psiDelta < -0.05;
+    ctx.fillStyle = isUp ? C.greenSoft : isDn ? C.redSoft : C.surface;
+    fillRoundRect(ctx, 68, nextY, W - 136, 56, 6);
+    ctx.strokeStyle = isUp ? 'rgba(10,107,73,0.35)' : isDn ? 'rgba(200,16,46,0.35)' : C.border;
+    ctx.lineWidth = 1.5;
+    strokeRoundRect(ctx, 68, nextY, W - 136, 56, 6);
+
+    const rkTag = rkDelta > 0 ? `▲${rkDelta}` : rkDelta < 0 ? `▼${Math.abs(rkDelta)}` : L('No Change', '不变');
+    ctx.fillStyle = isUp ? C.green : isDn ? C.red : C.ink;
+    ctx.font = `800 22px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${L('REAL', '真实')} #${baseP._rank}  →  ${L('PROJECTED', '推演')} #${res.estRank} (${rkTag})`, 92, nextY + 36);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${psiDelta >= 0 ? '+' : ''}${psiDelta.toFixed(2)} PSI`, W - 92, nextY + 36);
+    nextY += 74;
+  }
+
+  // 3-Col KPI Strip
+  const kpiH = 108;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, nextY, W - 136, kpiH, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, nextY, W - 136, kpiH, 6);
+  const kpis = [
+    [L('ABILITY INDEX', '球场硬实力'), res.abIdx.toFixed(1), `${L('Prm', '峰')} ${res.pkN.toFixed(0)} · ${L('Lon', '累')} ${res.cmN.toFixed(0)} · ${L('Cs', '稳')} ${res.mnN.toFixed(0)}`, C.blue],
+    [L('HONORS INDEX', '官方荣誉指数'), res.hnIdx.toFixed(1), `${res.hraw.toFixed(1)} ${L('calibrated raw', '校准原始分')}`, C.red],
+    [L('PROJECTED RANK', '推演历史排名'), `#${res.estRank}`, `${L('of', '/')} ${(state.ranked?.length || 5479).toLocaleString()}`, C.ink],
+  ];
+  const kw = (W - 136) / 3;
+  kpis.forEach(([lbl, val, sub, col], i) => {
+    const cx = 68 + kw * i + kw / 2;
+    if (i > 0) {
+      ctx.fillStyle = C.border;
+      ctx.fillRect(68 + kw * i, nextY + 18, 1.5, kpiH - 36);
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.subtle;
+    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.fillText(lbl, cx, nextY + 28);
+    ctx.fillStyle = col;
+    ctx.font = `800 44px ${FONT_DISPLAY}`;
+    ctx.fillText(val, cx, nextY + 74);
+    ctx.fillStyle = C.muted;
+    ctx.font = `500 14px ${FONT_MONO}`;
+    ctx.fillText(sub, cx, nextY + 96);
+  });
+  nextY += kpiH + 22;
+
+  // Mini Canvas Season Trajectory Bar Chart
+  const chartH = 220;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, nextY, W - 136, chartH, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, nextY, W - 136, chartH, 6);
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(68, nextY, W - 136, 3);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 20px ${FONT_DISPLAY}`;
+  ctx.fillText(L('SIMULATED CAREER SEASON CURVE (SEASON A-SCORE)', '推演生涯逐季表现曲线（单季 A 值）'), 92, nextY + 32);
+
+  const aVals = res.aVals || [];
+  if (aVals.length) {
+    const padX = 96;
+    const plotW = W - 192;
+    const baseY = nextY + 178;
+    const maxA = Math.max(3.5, ...aVals.map((v) => Math.abs(v)));
+    const barGap = 4;
+    const bw = Math.max(6, Math.min(34, (plotW - barGap * (aVals.length - 1)) / aVals.length));
+    const totalBarW = bw * aVals.length + barGap * (aVals.length - 1);
+    const startX = padX + (plotW - totalBarW) / 2;
+
+    ctx.fillStyle = C.border;
+    ctx.fillRect(padX, baseY, plotW, 1.5);
+    aVals.forEach((v, i) => {
+      const bh = Math.min(115, (Math.abs(v) / maxA) * 115);
+      const bx = startX + i * (bw + barGap);
+      ctx.fillStyle = v < 0 ? C.red : C.blue;
+      fillRoundRect(ctx, bx, v >= 0 ? baseY - bh : baseY, bw, Math.max(3, bh), 2);
+    });
+  }
+  nextY += chartH + 22;
+
+  // Nearest Historical Neighbors Ladder
+  const ladH = H - 122 - nextY;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, nextY, W - 136, ladH, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, nextY, W - 136, ladH, 6);
+  ctx.fillStyle = C.blue;
+  ctx.fillRect(68, nextY, W - 136, 3);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `800 22px ${FONT_DISPLAY}`;
+  ctx.fillText(L('NEAREST HISTORICAL NEIGHBORS', '历史相邻参照顺位'), 92, nextY + 34);
+
+  const rows = [];
+  let inserted = false;
+  for (const nb of (res.neighbors || []).slice(0, 7)) {
+    if (!inserted && nb._rank >= res.estRank) {
+      rows.push({ isCustom: true, rk: res.estRank, name: `★ ${wi.name}`, psi: res.psi, ab: res.abIdx, hn: res.hnIdx });
+      inserted = true;
+    }
+    const dispRk = nb._rank >= res.estRank ? nb._rank + 1 : nb._rank;
+    rows.push({ isCustom: false, rk: dispRk, name: playerDisplayName(nb), psi: nb._psi, ab: nb._ab, hn: nb._hn });
+  }
+  if (!inserted) rows.push({ isCustom: true, rk: res.estRank, name: `★ ${wi.name}`, psi: res.psi, ab: res.abIdx, hn: res.hnIdx });
+
+  const maxRows = Math.min(rows.length, Math.max(5, Math.floor((ladH - 64) / 48)));
+  rows.slice(0, maxRows).forEach((r, idx) => {
+    const ry = nextY + 76 + idx * 48;
+    if (r.isCustom) {
+      ctx.fillStyle = C.blueSoft;
+      fillRoundRect(ctx, 84, ry - 26, W - 168, 38, 4);
+    } else if (idx > 0) {
+      ctx.fillStyle = '#EFECE5';
+      ctx.fillRect(92, ry - 28, W - 184, 1);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = r.isCustom ? C.blue : C.muted;
+    ctx.font = `800 20px ${FONT_MONO}`;
+    ctx.fillText(`#${r.rk}`, 98, ry);
+
+    ctx.fillStyle = r.isCustom ? C.blue : C.ink;
+    ctx.font = `${r.isCustom ? '800' : '600'} 20px ${FONT_SANS}`;
+    drawClippedText(ctx, r.name, 190, ry, 460, 'left');
+
+    ctx.textAlign = 'right';
+    ctx.font = `800 21px ${FONT_MONO}`;
+    ctx.fillStyle = r.isCustom ? C.blue : C.ink;
+    ctx.fillText(r.psi.toFixed(2), W - 250, ry);
+    ctx.font = `600 18px ${FONT_MONO}`;
+    ctx.fillStyle = C.blue;
+    ctx.fillText(`${L('AB', '实')} ${r.ab.toFixed(1)}`, W - 165, ry);
+    ctx.fillStyle = C.red;
+    ctx.fillText(`${L('HN', '荣')} ${r.hn.toFixed(1)}`, W - 92, ry);
+  });
+
+  drawFooterStamp(ctx, state);
+  return canvas.toDataURL('image/png');
+}
+
+/* ===================================================
+   MODE 6: CUSTOM FORMULA TOP-10 SHARE CARD (1080 × 1350)
+   =================================================== */
+export async function generateFormulaTop10ShareCardDataUrl(state) {
+  try { await document.fonts.ready; } catch { /* ignore */ }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const isCustom = isCustomFormulaState(state);
+  drawBasePosterFrame(ctx, isCustom ? L('CUSTOM FORMULA TOP 10', '自定义公式前十榜单') : L('OFFICIAL PSI v1.4 TOP 10', 'PSI v1.4 官方前十榜单'), state);
+
+  const w = state.weights || {};
+  const abPct = Math.round((w.ability_share ?? 0.6) * 100);
+  const hnPct = Math.round((w.honors_share ?? 0.4) * 100);
+  const poPct = Math.round((w.po_share ?? 0.58) * 100);
+  const rsPct = Math.round((w.rs_share ?? 0.42) * 100);
+  const pkPct = Math.round((w.peak_share ?? 0.4) * 100);
+  const cmPct = Math.round((w.cum_share ?? 0.38) * 100);
+  const mnPct = Math.round((w.mean_share ?? 0.22) * 100);
+
+  // Formula Philosophy Header Card
+  const phY = 170;
+  const phH = 128;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, phY, W - 136, phH, 6);
+  ctx.strokeStyle = C.border;
+  ctx.lineWidth = 1.5;
+  strokeRoundRect(ctx, 68, phY, W - 136, phH, 6);
+  ctx.fillStyle = isCustom ? C.red : C.blue;
+  ctx.fillRect(68, phY, W - 136, 4);
+
+  const pills = [
+    [L('ABILITY / HONORS', '硬实力 / 荣誉'), `${abPct}% / ${hnPct}%`, C.blue],
+    [L('PLAYOFFS / RS', '季后赛 / 常规赛'), `${poPct}% / ${rsPct}%`, C.red],
+    [L('PRIME / LON / CONS', '巅峰 / 累积 / 稳定'), `${pkPct} / ${cmPct} / ${mnPct}`, C.ink],
+    [L('SCALE', '归一化标尺'), (w.norm_mode || 'robust') === 'robust' ? L('Top-5 Robust', 'Top-5 稳健') : L('Linear Max', '线性满分'), C.goldText],
+  ];
+  const pw = (W - 136) / 4;
+  pills.forEach(([lbl, val, col], idx) => {
+    const cx = 68 + pw * idx + pw / 2;
+    if (idx > 0) {
+      ctx.fillStyle = C.border;
+      ctx.fillRect(68 + pw * idx, phY + 22, 1.5, phH - 44);
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.subtle;
+    ctx.font = `700 14px ${FONT_MONO}`;
+    ctx.fillText(lbl, cx, phY + 42);
+    ctx.fillStyle = col;
+    ctx.font = `800 34px ${FONT_DISPLAY}`;
+    ctx.fillText(val, cx, phY + 92);
+  });
+
+  // Top-10 Editorial Table
+  const tbY = 320;
+  const tbH = 900;
+  ctx.fillStyle = C.surface;
+  fillRoundRect(ctx, 68, tbY, W - 136, tbH, 6);
+  ctx.strokeStyle = C.border;
+  strokeRoundRect(ctx, 68, tbY, W - 136, tbH, 6);
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(68, tbY, W - 136, 3);
+
+  // Table Headers
+  ctx.fillStyle = C.subtle;
+  ctx.font = `700 16px ${FONT_MONO}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(L('RK', '名次'), 94, tbY + 40);
+  ctx.fillText(L('PLAYER', '球星'), 176, tbY + 40);
+  ctx.textAlign = 'right';
+  ctx.fillText('PSI', W - 360, tbY + 40);
+  ctx.fillText(L('ABILITY', '硬实力'), W - 260, tbY + 40);
+  ctx.fillText(L('HONORS', '荣誉'), W - 170, tbY + 40);
+  ctx.fillText(L('VS v1.4', '较默认'), W - 94, tbY + 40);
+  ctx.fillStyle = C.border;
+  ctx.fillRect(92, tbY + 54, W - 184, 1.5);
+
+  const top10 = (state.ranked || []).slice(0, 10);
+  top10.forEach((p, idx) => {
+    const ry = tbY + 108 + idx * 82;
+    if (idx === 0) {
+      ctx.fillStyle = C.blueSoft;
+      fillRoundRect(ctx, 84, ry - 40, W - 168, 66, 5);
+    } else {
+      ctx.fillStyle = '#EFECE5';
+      ctx.fillRect(92, ry - 44, W - 184, 1);
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = idx === 0 ? C.red : C.blue;
+    ctx.font = `800 34px ${FONT_DISPLAY}`;
+    ctx.fillText(`#${p._rank}`, 94, ry + 4);
+
+    ctx.fillStyle = C.ink;
+    ctx.font = isZh() ? `700 24px ${FONT_SANS}` : `700 27px ${FONT_DISPLAY}`;
+    drawClippedText(ctx, playerDisplayName(p), 176, ry - 2, 360, 'left');
+    ctx.fillStyle = C.subtle;
+    ctx.font = `500 15px ${FONT_MONO}`;
+    ctx.fillText(`${p.pos} · ${p.fr}–${p._to || p.to} · ${p._rings}${L('R', '冠')} ${p._fmvp}F ${p._mvp}M`, 176, ry + 20);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.ink;
+    ctx.font = `800 30px ${FONT_DISPLAY}`;
+    ctx.fillText(p._psi.toFixed(2), W - 360, ry + 4);
+
+    ctx.fillStyle = C.blue;
+    ctx.font = `700 22px ${FONT_MONO}`;
+    ctx.fillText(p._ab.toFixed(1), W - 260, ry + 2);
+
+    ctx.fillStyle = C.red;
+    ctx.fillText(p._hn.toFixed(1), W - 170, ry + 2);
+
+    const d = p._delta || 0;
+    ctx.fillStyle = d > 0 ? C.green : d < 0 ? C.red : C.subtle;
+    ctx.font = `800 20px ${FONT_MONO}`;
+    ctx.fillText(d === 0 ? '—' : d > 0 ? `▲${d}` : `▼${Math.abs(d)}`, W - 94, ry + 2);
+  });
+
+  drawFooterStamp(ctx, state);
   return canvas.toDataURL('image/png');
 }
 

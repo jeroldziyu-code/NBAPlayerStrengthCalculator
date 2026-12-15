@@ -10,6 +10,7 @@ import {
   encodeWeightsToHash,
   hydratePrecomputedPool,
   loadSavedProfiles,
+  resolveComparePairInScope,
   sanitizeWeights,
   saveFormulaProfile,
 } from './engine.js';
@@ -30,16 +31,23 @@ import {
   autoBuildUnderCap,
   buildCrossEraLeague,
   buildHistoricalYearLeague,
+  buildPairedDuoMatchup,
   classifySimulatedRing,
   computeMatchupOdds,
   createPlayoffBracket,
   evaluateTeam8Man,
   isNaturalForSlot,
   normalizeSlotEntry,
+  pickPrimarySlotIndex,
   simFullPlayoffs,
   simNextPlayoffRound,
   simulatePlayoffSeries,
 } from './sim5v5.js';
+import {
+  buildShareableUrl,
+  decodeRouteHash,
+  encodeRouteHash,
+} from './router.js';
 import {
   renderFranchisesView,
   renderH2HVerdictHTML,
@@ -49,8 +57,12 @@ import { renderDossierView } from './views_dossier.js';
 import { renderWhatIfEditorView, renderWhatIfResultView } from './views_whatif.js';
 import {
   closeShareCardModal,
+  generateBracketChampShareCardDataUrl,
+  generateFormulaTop10ShareCardDataUrl,
   generateH2HShareCardDataUrl,
   generatePlayerShareCardDataUrl,
+  generateSimMatchupShareCardDataUrl,
+  generateWhatIfShareCardDataUrl,
   openShareCardModal,
 } from './shareCard.js';
 import { renderSimulationLabView } from './views_sim.js';
@@ -71,6 +83,8 @@ import {
   isZh,
   matchesPlayerQuery,
   playerDisplayName,
+  playerDisplayNameLang,
+  playerShortNameLang,
   setLang,
   t,
 } from './i18n.js';
@@ -98,6 +112,7 @@ const STATE = {
   gamesOpen: false,
   moversOpen: false,
   moversMode: 'latest',
+  moversIncludeRetired: false,
   franchiseSubtab: 'franchise',
   selectedFranchise: 'LAL',
   selectedDraftYear: 1984,
@@ -111,6 +126,8 @@ const STATE = {
     cap: SIM_PRESETS[0].cap,
     teamAName: SIM_PRESETS[0].teamAName,
     teamBName: SIM_PRESETS[0].teamBName,
+    teamANamePair: null,
+    teamBNamePair: null,
     teamA: SIM_PRESETS[0].teamA.map((x) => ({ ...x })),
     teamB: SIM_PRESETS[0].teamB.map((x) => ({ ...x })),
     lastSeries: null,
@@ -139,6 +156,7 @@ const STATE = {
   cmdIndex: 0,
   cmdMatches: [],
   shareOpen: false,
+  shareRendering: false,
   kbRowIndex: -1,
   lastFocusedEl: null,
   dossierTab: 'overview',
@@ -157,6 +175,8 @@ const STATE = {
   dossierId: null,
   cmpA: 'jamesle01',
   cmpB: 'jordami01',
+  preferredCmpA: 'jamesle01',
+  preferredCmpB: 'jordami01',
   whatIf: {
     name: 'Michael Jordan (Bulls Only — No Wizards)',
     seasons: [],
@@ -305,6 +325,31 @@ function clearToast() {
    WECHAT SWIPE-BACK / HISTORY OVERLAY ROUTING
    =================================================== */
 let suppressNextPop = false;
+let routeSyncReady = false;
+
+function syncUrlHash() {
+  if (!routeSyncReady || !STATE.defaults || !STATE.weights) return;
+  try {
+    const hash = encodeRouteHash(STATE, STATE.defaults);
+    const target = hash || window.location.pathname;
+    if (window.location.hash !== hash) {
+      window.history.replaceState(window.history.state, '', target);
+    }
+  } catch {
+    // ignore restricted history environments
+  }
+}
+
+async function copyCurrentDeepLink() {
+  syncUrlHash();
+  const fullUrl = buildShareableUrl(STATE, STATE.defaults);
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    showToast(L('Copied shareable deep-link URL to clipboard!', '已复制直达当前页面的分享链接！'));
+  } catch {
+    showToast(L('Address bar updated with deep-link URL — copy directly to share.', '地址栏已同步更新为分享链接 — 可直接复制分享。'));
+  }
+}
 
 function pushOverlayHistory(type, extra = {}) {
   try {
@@ -384,53 +429,86 @@ function closeShareCard(fromPop = false) {
   restoreLastFocus();
 }
 
+async function openGeneratedShareCard(generatorFn, { title, filename, requireSeasons = true }) {
+  if (STATE.shareRendering) return;
+  STATE.shareRendering = true;
+  const prevEl = document.activeElement;
+  try {
+    if (requireSeasons && !STATE.seasonsLoaded) await ensureSeasonsLoaded();
+    const dataUrl = await generatorFn();
+    openShareCardModal({
+      title,
+      filename,
+      dataUrl,
+      onOpen: () => {
+        STATE.lastFocusedEl = prevEl;
+        if (!STATE.shareOpen) pushOverlayHistory('share');
+        STATE.shareOpen = true;
+        setTimeout(() => document.getElementById('btn-share-download')?.focus(), 20);
+      },
+      onClose: () => {
+        const wasOpen = STATE.shareOpen;
+        STATE.shareOpen = false;
+        if (wasOpen) popOverlayHistoryIfActive('share');
+        restoreLastFocus();
+      },
+    });
+  } catch (err) {
+    showToast(L(`Unable to generate share card (${err.message}).`, `生成分享海报失败（${err.message}）。`), 5000);
+  } finally {
+    STATE.shareRendering = false;
+  }
+}
+
 async function openPlayerShareCard(p) {
   if (!p) return;
-  if (!STATE.seasonsLoaded) await ensureSeasonsLoaded();
-  const prevEl = document.activeElement;
-  const dataUrl = await generatePlayerShareCardDataUrl(p, STATE);
   const slug = String(p.id || p.n || 'player').replace(/[^a-z0-9_-]/gi, '_');
-  openShareCardModal({
-    title: L(`${playerDisplayName(p)} — PSI v1.4 Card`, `${playerDisplayName(p)} — PSI v1.4 实力卡片`),
+  await openGeneratedShareCard(() => generatePlayerShareCardDataUrl(p, STATE), {
+    title: L(`${playerDisplayName(p)} — PSI v1.4 Card`, `${playerDisplayName(p)} — PSI v1.4 实力海报`),
     filename: `nba_psi_v14_${slug}.png`,
-    dataUrl,
-    onOpen: () => {
-      STATE.lastFocusedEl = prevEl;
-      if (!STATE.shareOpen) pushOverlayHistory('share');
-      STATE.shareOpen = true;
-      setTimeout(() => document.getElementById('btn-share-download')?.focus(), 20);
-    },
-    onClose: () => {
-      const wasOpen = STATE.shareOpen;
-      STATE.shareOpen = false;
-      if (wasOpen) popOverlayHistoryIfActive('share');
-      restoreLastFocus();
-    },
   });
 }
 
 async function openH2HShareCard(pA, pB) {
   if (!pA || !pB) return;
-  if (!STATE.seasonsLoaded) await ensureSeasonsLoaded();
-  const prevEl = document.activeElement;
-  const dataUrl = await generateH2HShareCardDataUrl(pA, pB, STATE);
   const slug = `${pA.id}_vs_${pB.id}`.replace(/[^a-z0-9_-]/gi, '_');
-  openShareCardModal({
+  await openGeneratedShareCard(() => generateH2HShareCardDataUrl(pA, pB, STATE), {
     title: L(`${playerDisplayName(pA)} vs. ${playerDisplayName(pB)}`, `${playerDisplayName(pA)} vs ${playerDisplayName(pB)}`),
     filename: `nba_psi_h2h_${slug}.png`,
-    dataUrl,
-    onOpen: () => {
-      STATE.lastFocusedEl = prevEl;
-      if (!STATE.shareOpen) pushOverlayHistory('share');
-      STATE.shareOpen = true;
-      setTimeout(() => document.getElementById('btn-share-download')?.focus(), 20);
-    },
-    onClose: () => {
-      const wasOpen = STATE.shareOpen;
-      STATE.shareOpen = false;
-      if (wasOpen) popOverlayHistoryIfActive('share');
-      restoreLastFocus();
-    },
+  });
+}
+
+async function openSimMatchupShareCard(simPayload) {
+  if (!simPayload) return;
+  await openGeneratedShareCard(() => generateSimMatchupShareCardDataUrl(simPayload, STATE), {
+    title: L(`${simPayload.nameA} vs. ${simPayload.nameB} — 8v8 Card`, `${simPayload.nameA} vs ${simPayload.nameB} — 8v8 对决海报`),
+    filename: `nba_psi_sim_matchup.png`,
+  });
+}
+
+async function openBracketChampShareCard(bracket) {
+  if (!bracket?.champion) return;
+  const slug = String(bracket.champion.team?.tm || 'champ').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+  await openGeneratedShareCard(() => generateBracketChampShareCardDataUrl(bracket, STATE), {
+    title: L(`${bracket.champion.team.name} — Playoff Champion Card`, `${bracket.champion.team.name} — 季后赛冠军海报`),
+    filename: `nba_psi_champion_${slug}.png`,
+  });
+}
+
+async function openWhatIfShareCard(wi, res, baseP) {
+  if (!wi || !res) return;
+  const slug = String(baseP?.id || 'custom').replace(/[^a-z0-9_-]/gi, '_');
+  await openGeneratedShareCard(() => generateWhatIfShareCardDataUrl(wi, res, baseP, STATE), {
+    title: L(`${wi.name || 'What-If'} — Projection Card`, `${wi.name || '假设推演'} — 推演海报`),
+    filename: `nba_psi_whatif_${slug}.png`,
+  });
+}
+
+async function openFormulaTop10ShareCard() {
+  await openGeneratedShareCard(() => generateFormulaTop10ShareCardDataUrl(STATE), {
+    title: L('Formula Top-10 Poster (1080×1350)', '自定义公式前十海报 (1080×1350)'),
+    filename: `nba_psi_formula_top10.png`,
+    requireSeasons: false,
   });
 }
 
@@ -543,13 +621,25 @@ function renderLiveStrip() {
   if (moversDrawer) {
     moversDrawer.hidden = !STATE.moversOpen;
     if (STATE.moversOpen) {
-      moversDrawer.innerHTML = renderMoversDrawerHTML(STATE.rankHistory, STATE.byId, STATE.moversMode);
+      moversDrawer.innerHTML = renderMoversDrawerHTML(
+        STATE.rankHistory,
+        STATE.byId,
+        STATE.moversMode,
+        STATE.moversIncludeRetired
+      );
       moversDrawer.querySelectorAll('.mover-mode-btn').forEach((btn) =>
         btn.addEventListener('click', () => {
           STATE.moversMode = btn.dataset.mmode;
           renderLiveStrip();
         })
       );
+      const histBtn = document.getElementById('btn-mover-hist-toggle');
+      if (histBtn) {
+        histBtn.addEventListener('click', () => {
+          STATE.moversIncludeRetired = !STATE.moversIncludeRetired;
+          renderLiveStrip();
+        });
+      }
       moversDrawer.querySelectorAll('.mover-row').forEach((row) =>
         row.addEventListener('click', () => openDossier(row.dataset.pid))
       );
@@ -570,25 +660,12 @@ async function ensureSeasonsLoaded() {
   if (STATE.seasonsLoaded) return true;
   if (STATE.seasonsPromise) return STATE.seasonsPromise;
   STATE.seasonsPromise = (async () => {
-    if (STATE.manifest) {
-      await hydrateSeasonsChunks(STATE.manifest, STATE.byId);
-    } else {
-      const resp = await fetch(`data/psi_database.json?v=${encodeURIComponent(STATE.dataVersion || Date.now())}`);
-      if (resp.ok) {
-        const fullDb = await resp.json();
-        for (const fp of fullDb.players || []) {
-          const cur = STATE.byId.get(fp.id);
-          if (cur) {
-            cur.s = fp.s || [];
-            cur.cd = fp.cd;
-            cur.pd = fp.pd;
-            if (fp.rm) cur.rm = fp.rm;
-            if (fp.hy) cur.hy = fp.hy;
-            if (fp.he) cur.he = fp.he;
-          }
-        }
-      }
+    if (!STATE.manifest) {
+      const mResp = await fetch(`data/manifest.json?v=${encodeURIComponent(STATE.dataVersion || Date.now())}`, { cache: 'no-store' });
+      if (!mResp.ok) throw new Error(`HTTP ${mResp.status} loading data/manifest.json`);
+      STATE.manifest = await mResp.json();
     }
+    await hydrateSeasonsChunks(STATE.manifest, STATE.byId);
     STATE.seasonsLoaded = true;
     // Boot off-main-thread Web Worker once full seasons are hydrated
     initComputeWorker(STATE.players, STATE.db?.meta || null, getLang());
@@ -745,14 +822,22 @@ function applyRankedResultAndPaint(ranked, benchmarks) {
   STATE.benchmarks = benchmarks;
   STATE.mcAudit = null;
   const inScope = new Set(STATE.ranked.map((p) => p.id));
-  if (!inScope.has(STATE.cmpA)) STATE.cmpA = STATE.ranked[0]?.id;
-  if (!inScope.has(STATE.cmpB)) STATE.cmpB = STATE.ranked[1]?.id;
+  const [resolvedA, resolvedB] = resolveComparePairInScope(
+    STATE.preferredCmpA,
+    STATE.preferredCmpB,
+    STATE.cmpA,
+    STATE.cmpB,
+    STATE.ranked
+  );
+  STATE.cmpA = resolvedA;
+  STATE.cmpB = resolvedB;
   STATE.compareDock = STATE.compareDock.map((id) => (id && inScope.has(id) ? id : null));
 
   markOtherViewsDirty();
   updateTopStatus();
   renderLiveStrip();
   renderCompareDock();
+  syncUrlHash();
 
   // Render ONLY the currently active view (lazy dirty-flag architecture!)
   if (STATE.activeView === 'leaderboard') renderLeaderboard();
@@ -875,6 +960,8 @@ function renderCompareDock() {
       if (pA && pB) {
         STATE.cmpA = pA.id;
         STATE.cmpB = pB.id;
+        STATE.preferredCmpA = pA.id;
+        STATE.preferredCmpB = pB.id;
         switchView('compare');
       }
     });
@@ -1237,7 +1324,7 @@ function renderLeaderboard() {
         ? `${p._rings}${L('R', '冠')} · ${p._fmvp}F · ${p._mvp}M`
         : '–';
       return `
-        <tr data-pid="${esc(p.id)}" class="${STATE.dossierId === p.id ? 'selected-row' : ''}">
+        <tr data-pid="${esc(p.id)}" tabindex="0" class="${STATE.dossierId === p.id ? 'selected-row' : ''}">
           <td>
             <div class="rk-stack">
               <span class="rk-main">#${p._rank}</span>
@@ -1294,6 +1381,10 @@ function renderLeaderboard() {
 
   tbody.querySelectorAll('tr').forEach((tr, rowIdx) => {
     if (rowIdx === STATE.kbRowIndex) tr.classList.add('kb-focus');
+    tr.addEventListener('focus', () => {
+      STATE.kbRowIndex = rowIdx;
+      tbody.querySelectorAll('tr').forEach((r, i) => r.classList.toggle('kb-focus', i === rowIdx));
+    });
     tr.addEventListener('click', (e) => {
       if (e.target.closest('.btn-pin-vs')) return;
       STATE.kbRowIndex = rowIdx;
@@ -1311,9 +1402,15 @@ function renderLeaderboard() {
 function updateLeaderboardKbFocus(delta) {
   const rows = [...document.querySelectorAll('#lb-tbody tr[data-pid]')];
   if (!rows.length) return;
+  const activeRow = document.activeElement?.closest?.('#lb-tbody tr[data-pid]');
+  if (activeRow) {
+    const activeIdx = rows.indexOf(activeRow);
+    if (activeIdx >= 0) STATE.kbRowIndex = activeIdx;
+  }
   if (STATE.kbRowIndex < 0) STATE.kbRowIndex = delta > 0 ? 0 : rows.length - 1;
   else STATE.kbRowIndex = Math.max(0, Math.min(rows.length - 1, STATE.kbRowIndex + delta));
   rows.forEach((tr, i) => tr.classList.toggle('kb-focus', i === STATE.kbRowIndex));
+  rows[STATE.kbRowIndex]?.focus({ preventScroll: true });
   rows[STATE.kbRowIndex]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
@@ -1343,6 +1440,7 @@ async function openDossier(pid) {
     if (STATE.dossierId !== pid) return;
   }
   renderDossier(pid);
+  syncUrlHash();
   if (!wasOpen) setTimeout(() => document.getElementById('dos-btn-close')?.focus(), 15);
   if (STATE.activeView === 'leaderboard') renderLeaderboard();
 }
@@ -1354,6 +1452,7 @@ function closeDossier(fromPop = false) {
   bd.classList.remove('open');
   bd.setAttribute('aria-hidden', 'true');
   if (wasOpen && !fromPop) popOverlayHistoryIfActive('dossier');
+  syncUrlHash();
   renderLeaderboard();
   restoreLastFocus();
 }
@@ -1375,12 +1474,17 @@ function renderDossier(pid) {
     stepDossierRank,
     pinPlayerToDock,
     openShareCard: (p) => openPlayerShareCard(p),
+    copyDeepLink: () => copyCurrentDeepLink(),
     sendToSim: (p) => {
-      const slotIdx = Math.max(0, SLOTS_5V5.findIndex((sl) => isNaturalForSlot(p.pos, sl, p)));
+      const slotIdx = pickPrimarySlotIndex(p);
       STATE.sim5v5.subtab = 'matchup';
       STATE.sim5v5.activePreset = '';
       STATE.sim5v5.teamA[slotIdx] = { id: p.id, ver: 'prime' };
-      STATE.sim5v5.teamAName = L(`${playerDisplayName(p)}'s Squad`, `${playerDisplayName(p)} 领衔蓝队`);
+      STATE.sim5v5.teamANamePair = [
+        `${playerDisplayNameLang(p, 'en')}'s Squad`,
+        `${playerDisplayNameLang(p, 'zh')} 领衔蓝队`,
+      ];
+      STATE.sim5v5.teamAName = L(STATE.sim5v5.teamANamePair[0], STATE.sim5v5.teamANamePair[1]);
       STATE.sim5v5.lastSeries = null;
       STATE.sim5v5.lastMC = null;
       closeDossier();
@@ -1448,6 +1552,8 @@ function buildH2HPresetsUI() {
       }
       STATE.cmpA = c.dataset.a;
       STATE.cmpB = c.dataset.b;
+      STATE.preferredCmpA = c.dataset.a;
+      STATE.preferredCmpB = c.dataset.b;
       renderCompare();
     })
   );
@@ -1585,6 +1691,11 @@ function renderCompare() {
   if (h2hShareBtn) {
     h2hShareBtn.addEventListener('click', () => openH2HShareCard(pA, pB));
   }
+  const h2hLinkBtn = document.getElementById('btn-h2h-link');
+  if (h2hLinkBtn) {
+    h2hLinkBtn.addEventListener('click', () => copyCurrentDeepLink());
+  }
+  syncUrlHash();
 }
 
 /* ===========================
@@ -2171,7 +2282,7 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
     ? customTitlePair
     : customTitlePair
       ? [customTitlePair, customTitlePair]
-      : [`${p.n} (What-If)`, `${playerDisplayName(p)}（假设推演）`];
+      : [`${p.n} (What-If)`, `${playerDisplayNameLang(p, 'zh')}（假设推演）`];
   const obj = {
     name: L(titlePair[0], titlePair[1]),
     titlePair,
@@ -2186,6 +2297,7 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
   STATE.initializedViews.add('whatif');
   renderWhatIfEditor();
   renderWhatIfResult();
+  syncUrlHash();
 }
 
 function renderWhatIfEditor() {
@@ -2202,6 +2314,7 @@ function renderWhatIfResult() {
   renderWhatIfResultView(document.getElementById('wi-result-col'), STATE, {
     hasLivePlayoffs,
     completedSeason,
+    shareWhatIfCard: (wi, res, baseP) => openWhatIfShareCard(wi, res, baseP),
   });
 }
 
@@ -2290,9 +2403,11 @@ function sendLineupToSim(side, label, ids) {
   STATE.sim5v5.lastSeries = null;
   STATE.sim5v5.lastMC = null;
   if (side === 'A') {
+    STATE.sim5v5.teamANamePair = null;
     STATE.sim5v5.teamAName = label;
     STATE.sim5v5.teamA = clean;
   } else {
+    STATE.sim5v5.teamBNamePair = null;
     STATE.sim5v5.teamBName = label;
     STATE.sim5v5.teamB = clean;
   }
@@ -2325,6 +2440,7 @@ function renderFranchisesPanel() {
     openDossier,
     sendToSim: sendLineupToSim,
   });
+  syncUrlHash();
 }
 
 function renderSim5v5Panel() {
@@ -2342,6 +2458,8 @@ function renderSim5v5Panel() {
       s.ruleset = pr.ruleset || s.ruleset;
       s.teamAName = pr.teamAName;
       s.teamBName = pr.teamBName;
+      s.teamANamePair = null;
+      s.teamBNamePair = null;
       s.teamA = pr.teamA.map((x) => ({ ...x }));
       s.teamB = pr.teamB.map((x) => ({ ...x }));
       s.lastSeries = null;
@@ -2354,8 +2472,13 @@ function renderSim5v5Panel() {
       renderSim5v5Panel();
     },
     renameSide: (side, val) => {
-      if (side === 'A') STATE.sim5v5.teamAName = val || L('Team Blue', '蓝队');
-      else STATE.sim5v5.teamBName = val || L('Team Red', '红队');
+      if (side === 'A') {
+        STATE.sim5v5.teamANamePair = null;
+        STATE.sim5v5.teamAName = val || L('Team Blue', '蓝队');
+      } else {
+        STATE.sim5v5.teamBNamePair = null;
+        STATE.sim5v5.teamBName = val || L('Team Red', '红队');
+      }
       STATE.sim5v5.activePreset = '';
       renderSim5v5Panel();
     },
@@ -2396,8 +2519,10 @@ function renderSim5v5Panel() {
       const tA = autoBuildUnderCap(STATE.ranked, s.cap, new Set());
       const tB = autoBuildUnderCap(STATE.ranked, s.cap, new Set(tA.map((x) => x?.id).filter(Boolean)));
       s.activePreset = '';
-      s.teamAName = L(`Draft Squad A ($${s.cap})`, `选秀蓝队 ($${s.cap})`);
-      s.teamBName = L(`Draft Squad B ($${s.cap})`, `选秀红队 ($${s.cap})`);
+      s.teamANamePair = [`Draft Squad A ($${s.cap})`, `选秀蓝队 ($${s.cap})`];
+      s.teamBNamePair = [`Draft Squad B ($${s.cap})`, `选秀红队 ($${s.cap})`];
+      s.teamAName = L(s.teamANamePair[0], s.teamANamePair[1]);
+      s.teamBName = L(s.teamBNamePair[0], s.teamBNamePair[1]);
       s.teamA = tA;
       s.teamB = tB;
       s.lastSeries = null;
@@ -2409,10 +2534,14 @@ function renderSim5v5Panel() {
       const s = STATE.sim5v5;
       [s.teamA, s.teamB] = [s.teamB, s.teamA];
       [s.teamAName, s.teamBName] = [s.teamBName, s.teamAName];
+      [s.teamANamePair, s.teamBNamePair] = [s.teamBNamePair, s.teamANamePair];
       s.lastSeries = null;
       s.lastMC = null;
       renderSim5v5Panel();
     },
+    shareMatchupCard: (payload) => openSimMatchupShareCard(payload),
+    shareBracketCard: (bracket) => openBracketChampShareCard(bracket),
+    copyDeepLink: () => copyCurrentDeepLink(),
     runSeries: () => {
       const s = STATE.sim5v5;
       const evA = evaluateTeam8Man(s.teamA, STATE.byId, { cap: s.cap, ruleset: s.ruleset, mode: 'playoffs' });
@@ -2456,27 +2585,32 @@ function renderSim5v5Panel() {
       const pA = STATE.byId.get(anchorId);
       const pB = STATE.byId.get(partnerId);
       if (!pA || !pB) return;
-      const base = autoBuildUnderCap(STATE.ranked, 320, new Set([anchorId, partnerId]));
-      const findSlot = (p, avoidIdx = -1) => {
-        for (let i = 0; i < 5; i++) {
-          if (i !== avoidIdx && isNaturalForSlot(p.pos, SLOTS_5V5[i], p)) return i;
-        }
-        return avoidIdx === 0 ? 1 : 0;
-      };
-      const slotA = findSlot(pA);
-      const slotB = findSlot(pB, slotA);
-      base[slotA] = { id: anchorId, ver: anchorVer };
-      base[slotB] = { id: partnerId, ver: 'prime' };
+      const built = buildPairedDuoMatchup(anchorId, anchorVer, partnerId, STATE.ranked, STATE.byId, STATE.sim5v5.ruleset);
+      if (!built) return;
       STATE.sim5v5.subtab = 'matchup';
       STATE.sim5v5.mobilePane = 'court';
       STATE.sim5v5.activePreset = '';
-      STATE.sim5v5.teamAName = `${playerDisplayName(pA)} + ${playerDisplayName(pB)}`;
-      STATE.sim5v5.teamA = base;
+      STATE.sim5v5.cap = 0;
+      STATE.sim5v5.teamANamePair = [
+        `${playerShortNameLang(pA, 'en')} + ${playerShortNameLang(pB, 'en')}`,
+        `${playerShortNameLang(pA, 'zh')} + ${playerShortNameLang(pB, 'zh')}`,
+      ];
+      STATE.sim5v5.teamBNamePair = [
+        `Equal-Cap Rival (${built.rivalCap})`,
+        `同等实力挑战队 (${built.rivalCap})`,
+      ];
+      STATE.sim5v5.teamAName = L(STATE.sim5v5.teamANamePair[0], STATE.sim5v5.teamANamePair[1]);
+      STATE.sim5v5.teamBName = L(STATE.sim5v5.teamBNamePair[0], STATE.sim5v5.teamBNamePair[1]);
+      STATE.sim5v5.teamA = built.teamA;
+      STATE.sim5v5.teamB = built.teamB;
       STATE.sim5v5.lastSeries = null;
       STATE.sim5v5.lastMC = null;
       renderSim5v5Panel();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      showToast(L(`Paired ${playerDisplayName(pA)} & ${playerDisplayName(pB)} into Team A (8-man rotation)!`, `已将 ${playerDisplayName(pA)} 与 ${playerDisplayName(pB)} 组队放入蓝队 8 人阵容！`));
+      showToast(L(
+        `Paired ${playerDisplayName(pA)} (${SLOTS_5V5[built.slotA]}) & ${playerDisplayName(pB)} (${SLOTS_5V5[built.slotB]}) vs. non-overlapping Equal-Cap Rival!`,
+        `已将 ${playerDisplayName(pA)}（${SLOTS_5V5[built.slotA]}）与 ${playerDisplayName(pB)}（${SLOTS_5V5[built.slotB]}）组队，并生成零重叠同等实力挑战队！`
+      ));
     },
     // Shared League / Bracket / Season callbacks
     setLeagueSource: (src) => {
@@ -2646,6 +2780,7 @@ function renderSim5v5Panel() {
       showToast(L(`Committed simulated ${arch} Title (+${rolePts.toFixed(2)} role pts) & FMVP for ${playerDisplayName(p)} into What-If Sandbox!`, `已将「${getArchetypeLabel(arch)}」模拟总冠军（+${rolePts.toFixed(2)} 含金量分）与 FMVP 导入 ${playerDisplayName(p)} 的假设推演！`));
     },
   });
+  syncUrlHash();
 }
 
 function renderRulesPanel() {
@@ -2748,6 +2883,7 @@ async function switchView(viewId, fromPop = false) {
   if (viewId === 'whatif') renderWhatIfResult();
   if (viewId === 'rules') renderRulesPanel();
   STATE.dirtyViews.delete(viewId);
+  syncUrlHash();
 }
 
 function setScope(scope) {
@@ -2883,17 +3019,9 @@ async function init() {
       renderSavedProfilesBar();
       showToast(L(`Saved custom formula profile "${nm}".`, `已保存自定义公式「${nm}」。`));
     });
-    document.getElementById('btn-prof-share').addEventListener('click', async () => {
-      const hash = encodeWeightsToHash(STATE.weights, STATE.defaults);
-      const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
-      window.history.replaceState(null, '', hash);
-      try {
-        await navigator.clipboard.writeText(fullUrl);
-        showToast(L('Copied shareable formula link to clipboard (URL updated).', '已复制公式分享链接到剪贴板（地址栏已同步更新）。'));
-      } catch {
-        showToast(L('Updated page URL with encoded formula hash — copy from your address bar.', '已将公式参数写入当前网址 — 可直接从地址栏复制分享。'));
-      }
-    });
+    document.getElementById('btn-prof-share').addEventListener('click', () => copyCurrentDeepLink());
+    const profCardBtn = document.getElementById('btn-prof-card');
+    if (profCardBtn) profCardBtn.addEventListener('click', () => openFormulaTop10ShareCard());
     document.getElementById('btn-prof-export').addEventListener('click', () => {
       const blob = new Blob([JSON.stringify({ version: 'PSI v1.4', weights: STATE.weights }, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -3174,6 +3302,7 @@ async function init() {
           e.preventDefault();
           updateLeaderboardKbFocus(-1);
         } else if (e.key === 'Enter' && STATE.kbRowIndex >= 0) {
+          if (e.target?.closest?.('button, a')) return;
           const focusedTr = document.querySelectorAll('#lb-tbody tr[data-pid]')[STATE.kbRowIndex];
           if (focusedTr?.dataset?.pid) {
             e.preventDefault();
@@ -3190,12 +3319,21 @@ async function init() {
     });
 
     buildH2HPresetsUI();
-    setupAutocomplete(document.getElementById('cmp-input-a'), document.getElementById('cmp-list-a'), (pid) => { STATE.cmpA = pid; renderCompare(); });
-    setupAutocomplete(document.getElementById('cmp-input-b'), document.getElementById('cmp-list-b'), (pid) => { STATE.cmpB = pid; renderCompare(); });
+    setupAutocomplete(document.getElementById('cmp-input-a'), document.getElementById('cmp-list-a'), (pid) => {
+      STATE.cmpA = pid;
+      STATE.preferredCmpA = pid;
+      renderCompare();
+    });
+    setupAutocomplete(document.getElementById('cmp-input-b'), document.getElementById('cmp-list-b'), (pid) => {
+      STATE.cmpB = pid;
+      STATE.preferredCmpB = pid;
+      renderCompare();
+    });
     const cmpSwapBtn = document.getElementById('btn-cmp-swap');
     if (cmpSwapBtn) {
       cmpSwapBtn.addEventListener('click', () => {
         [STATE.cmpA, STATE.cmpB] = [STATE.cmpB, STATE.cmpA];
+        [STATE.preferredCmpA, STATE.preferredCmpB] = [STATE.preferredCmpB, STATE.preferredCmpA];
         renderCompare();
       });
     }
@@ -3203,9 +3341,9 @@ async function init() {
     document.getElementById('btn-reset-weights').addEventListener('click', () => {
       STATE.activePreset = 'default';
       STATE.weights = cloneWeights(STATE.defaults);
-      if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
       buildWeightLabUI();
       recomputeAndRender();
+      syncUrlHash();
     });
 
     document.getElementById('btn-run-mc-audit').addEventListener('click', async () => {
@@ -3297,12 +3435,79 @@ async function init() {
 
     } // end if (!appEventsWired)
 
+    // Apply initial Universal Deep-Link Route from URL hash (zero-server-rewrite compatible)
+    const initRoute = decodeRouteHash(window.location.hash);
+    const maxInitYr = db.meta?.live?.season || db.meta?.completed_season || 2027;
+    if (initRoute?.scope) {
+      STATE.scope = initRoute.scope;
+      document.querySelectorAll('.scope-btn').forEach((b) => b.classList.toggle('active', b.dataset.scope === STATE.scope));
+    }
+    if (initRoute?.timeYear && initRoute.timeYear >= 1955 && initRoute.timeYear <= maxInitYr) {
+      STATE.timeYear = initRoute.timeYear;
+      if (initSl) initSl.value = String(STATE.timeYear);
+      document.querySelectorAll('#time-quick-chips .chip').forEach((c) =>
+        c.classList.toggle('active', Number(c.dataset.yr) === STATE.timeYear)
+      );
+    }
+    if (initRoute?.cmpA && STATE.byId.has(initRoute.cmpA)) {
+      STATE.cmpA = initRoute.cmpA;
+      STATE.preferredCmpA = initRoute.cmpA;
+    }
+    if (initRoute?.cmpB && STATE.byId.has(initRoute.cmpB)) {
+      STATE.cmpB = initRoute.cmpB;
+      STATE.preferredCmpB = initRoute.cmpB;
+    }
+    if (initRoute?.franchiseSubtab) STATE.franchiseSubtab = initRoute.franchiseSubtab;
+    if (initRoute?.franchise) STATE.selectedFranchise = initRoute.franchise;
+    if (initRoute?.draftYear) STATE.selectedDraftYear = initRoute.draftYear;
+    if (initRoute?.view === 'sim5v5') {
+      const s = STATE.sim5v5;
+      if (initRoute.simTab) s.subtab = initRoute.simTab;
+      if (initRoute.simRuleset) s.ruleset = initRoute.simRuleset;
+      if (initRoute.simCap !== null) s.cap = initRoute.simCap;
+      if (initRoute.simPreset) {
+        const pr = SIM_PRESETS.find((x) => x.id === initRoute.simPreset);
+        if (pr) {
+          s.activePreset = pr.id;
+          s.cap = initRoute.simCap !== null ? initRoute.simCap : pr.cap;
+          s.ruleset = initRoute.simRuleset || pr.ruleset || s.ruleset;
+          s.teamAName = pr.teamAName;
+          s.teamBName = pr.teamBName;
+          s.teamANamePair = null;
+          s.teamBNamePair = null;
+          s.teamA = pr.teamA.map((x) => ({ ...x }));
+          s.teamB = pr.teamB.map((x) => ({ ...x }));
+        }
+      } else if (initRoute.simTeamA || initRoute.simTeamB) {
+        s.activePreset = '';
+        s.teamANamePair = null;
+        s.teamBNamePair = null;
+        if (initRoute.simTeamA) s.teamA = initRoute.simTeamA;
+        if (initRoute.simTeamB) s.teamB = initRoute.simTeamB;
+      }
+      if (initRoute.simDuoAnchor && STATE.byId.has(initRoute.simDuoAnchor)) s.duoAnchorId = initRoute.simDuoAnchor;
+      if (initRoute.simDuoVer) s.duoAnchorVer = initRoute.simDuoVer;
+      if (initRoute.simLeagueSource) s.leagueSource = initRoute.simLeagueSource;
+      if (initRoute.simLeagueYear) s.leagueYear = initRoute.simLeagueYear;
+    }
+
     applyStaticI18n();
     applyDensityUI();
     updateFilterBadge();
     await recomputeAndRender();
-    await switchView('leaderboard', true);
-    try { window.history.replaceState({ view: 'leaderboard' }, ''); } catch { /* ignore */ }
+    const initialView = initRoute?.view || 'leaderboard';
+    await switchView(initialView, true);
+    if (initRoute?.whatIfClone && STATE.byId.has(initRoute.whatIfClone)) {
+      await ensureSeasonsLoaded();
+      clonePlayerIntoWhatIf(initRoute.whatIfClone);
+    }
+    try { window.history.replaceState({ view: initialView }, '', window.location.hash || window.location.pathname); } catch { /* ignore */ }
+    routeSyncReady = true;
+    if (initRoute?.pid && STATE.byId.has(initRoute.pid)) {
+      await openDossier(initRoute.pid);
+    } else {
+      syncUrlHash();
+    }
     if (hashWeights) showToast(L('Loaded custom formula weights from shared URL!', '已从分享链接载入自定义公式权重！'));
 
     // Non-blocking background hydration: fetch rank history, seasons chunks & boot Web Worker cleanly after First Paint
@@ -3315,8 +3520,15 @@ async function init() {
     await pollLiveStatus();
     setInterval(pollLiveStatus, 60000);
 
-    // Offline-First PWA Service Worker registration (cache-first immutable chunks + network-first live status)
+    // Offline-First PWA Service Worker registration (cache-first immutable chunks + network-first app shell & live status)
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol !== 'file:') {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || swReloading) return;
+        swReloading = true;
+        window.location.reload();
+      });
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   } catch (err) {

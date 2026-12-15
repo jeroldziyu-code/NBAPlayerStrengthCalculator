@@ -135,6 +135,13 @@ def _sync_live_nba_locked(
     now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     new_ver = int(prev.get("data_version", 0)) + 1
 
+    # Preserve previous scoreboard telemetry when a fallback provider does not report schedule tables
+    completed_games = int(sync_res.get("completed_games") or 0)
+    if completed_games == 0 and prev.get("live_season") == live_season:
+        completed_games = int(prev.get("completed_games") or 0)
+    recent_finals = sync_res.get("recent_finals") or (prev.get("recent_finals", []) if prev.get("live_season") == live_season else [])
+    upcoming_games = sync_res.get("upcoming_games") or (prev.get("upcoming_games", []) if prev.get("live_season") == live_season else [])
+
     status = {
         "data_version": new_ver,
         "provider": provider.name,
@@ -149,7 +156,7 @@ def _sync_live_nba_locked(
         "last_sync_utc": now_iso,
         "last_checked_utc": now_iso,
         "latest_game_date": sync_res["latest_game_date"],
-        "completed_games": int(sync_res["completed_games"] or 0),
+        "completed_games": completed_games,
         "in_progress_games": int(sync_res["in_progress_games"] or 0),
         "max_player_gp": int(sync_res["max_player_gp"] or 0),
         "season_progress": sync_res["season_progress"],
@@ -157,8 +164,8 @@ def _sync_live_nba_locked(
         "live_po_players": int(sync_res["po_rows"]),
         "has_live_playoffs": int(sync_res["po_rows"]) > 0,
         "direct_nba_cdn": cdn_info,
-        "recent_finals": sync_res["recent_finals"],
-        "upcoming_games": sync_res["upcoming_games"],
+        "recent_finals": recent_finals,
+        "upcoming_games": upcoming_games,
         "changed": True,
         "elapsed_sec": round(time.time() - t0, 2),
     }

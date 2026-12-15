@@ -22,6 +22,7 @@ import {
   evaluateCustomPlayer,
   hydratePrecomputedPool,
   recalculatePool,
+  resolveComparePairInScope,
   sanitizeWeights,
 } from '../app/engine.js';
 import {
@@ -29,9 +30,13 @@ import {
   SIM_PRESETS,
   buildCrossEraLeague,
   buildHistoricalYearLeague,
+  buildPairedDuoMatchup,
   classifySimulatedRing,
+  pickPrimarySlotIndex,
   simulateRegularSeason,
 } from '../app/sim5v5.js';
+import { computeMoversDiffs } from '../app/views_extra.js';
+import { decodeRouteHash, encodeRouteHash } from '../app/router.js';
 import {
   formatCourtShortName,
   renderCareerTrajectorySVG,
@@ -289,4 +294,88 @@ test('Phase 4 expanded bilingual dictionary (250+ names, 100% Top-100 coverage)'
   } finally {
     setLang(prevLang);
   }
+});
+
+test('v1.5 P0-1 Compare Time-Travel never self-mirrors and restores preferred pair on return', () => {
+  const w = cloneWeights(db.defaults);
+  const res1998 = recalculatePool(db.players, w, 'alltime', true, false, { ...optsBase, maxYear: 1998 });
+  const [a98, b98] = resolveComparePairInScope('jamesle01', 'jordami01', 'jamesle01', 'jordami01', res1998.ranked);
+  assert.notEqual(a98, b98, `Time-Travel 1998 caused self-mirroring: ${a98} vs ${b98}`);
+  assert.equal(b98, 'jordami01', `Jordan should remain in slot B in 1998, got ${b98}`);
+
+  const res2027 = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+  const [a27, b27] = resolveComparePairInScope('jamesle01', 'jordami01', a98, b98, res2027.ranked);
+  assert.equal(a27, 'jamesle01', 'Returning to 2027 must restore LeBron in slot A');
+  assert.equal(b27, 'jordami01', 'Returning to 2027 must restore Jordan in slot B');
+});
+
+test('v1.5 P0-2 Active-only Live Movers excludes retired 1960s anchor shifts by default', () => {
+  const fakeHistory = {
+    snapshots: [
+      { label: 'Day 1', players: { chambwi01: [5, 76.2], jokicni01: [12, 69.5], gilgesh01: [28, 56.1] } },
+      { label: 'Day 2', players: { chambwi01: [5, 76.0], jokicni01: [11, 70.1], gilgesh01: [27, 56.6] } },
+    ],
+  };
+  const activeOnly = computeMoversDiffs(fakeHistory, byId, 'latest', false);
+  const allIds = [...activeOnly.risers, ...activeOnly.fallers].map((d) => d.id);
+  assert.ok(!allIds.includes('chambwi01'), 'Retired Wilt Chamberlain leaked into default Active Movers');
+  assert.ok(allIds.includes('jokicni01'), 'Active Jokić missing from Movers');
+
+  const withHist = computeMoversDiffs(fakeHistory, byId, 'latest', true);
+  const histIds = [...withHist.risers, ...withHist.fallers].map((d) => d.id);
+  assert.ok(histIds.includes('chambwi01'), 'Historical anchor shift toggle failed to include Wilt');
+});
+
+test('v1.5 P0-3 Duo Synergy slots Jokic at C and builds zero-overlap equal-cap rival', () => {
+  const w = cloneWeights(db.defaults);
+  const { ranked } = recalculatePool(db.players, w, 'alltime', true, false, optsBase);
+  const jokic = byId.get('jokicni01');
+  assert.equal(pickPrimarySlotIndex(jokic), 4, `Expected Jokic primary slot 4 (C), got ${pickPrimarySlotIndex(jokic)}`);
+
+  const built = buildPairedDuoMatchup('jokicni01', 'prime', 'jordami01', ranked, byId, 'neutral');
+  assert.ok(built, 'buildPairedDuoMatchup returned null');
+  assert.equal(built.slotA, 4, `Expected Jokic in C (4), got ${built.slotA}`);
+  assert.equal(built.teamA[4].id, 'jokicni01');
+  assert.equal(built.slotB, 1, `Expected Jordan in SG (1), got ${built.slotB}`);
+  assert.equal(built.teamB.length, 8);
+
+  const idsA = new Set(built.teamA.map((x) => x?.id).filter(Boolean));
+  const idsB = new Set(built.teamB.map((x) => x?.id).filter(Boolean));
+  for (const id of idsA) {
+    assert.ok(!idsB.has(id), `Duplicate player ${id} found on both Team A and Rival Team B`);
+  }
+});
+
+test('v1.5 Universal Deep-Link URL Router roundtrips & multi-param custom weights', () => {
+  const cw = cloneWeights(db.defaults);
+  cw.ability_share = 0.75;
+  cw.honors_share = 0.25;
+
+  const hPlayer = encodeRouteHash({ activeView: 'leaderboard', dossierId: 'jokicni01', scope: 'alltime', timeYear: 2027, db, weights: db.defaults }, db.defaults);
+  assert.equal(hPlayer, '#v=player&id=jokicni01');
+  assert.equal(decodeRouteHash(hPlayer).pid, 'jokicni01');
+
+  const hCmp = encodeRouteHash({ activeView: 'compare', cmpA: 'curryst01', cmpB: 'duranke01', scope: 'postmerger', timeYear: 2022, includeLive: true, db, weights: cw }, db.defaults);
+  const dCmp = decodeRouteHash(hCmp);
+  assert.equal(dCmp.view, 'compare');
+  assert.equal(dCmp.cmpA, 'curryst01');
+  assert.equal(dCmp.cmpB, 'duranke01');
+  assert.equal(dCmp.scope, 'postmerger');
+  assert.equal(dCmp.timeYear, 2022);
+  assert.equal(dCmp.hasCustomWeights, true);
+  const wDec = decodeWeightsFromHash(hCmp, db.defaults);
+  assert.ok(wDec && Math.abs(wDec.ability_share - 0.75) < 1e-4, 'decodeWeightsFromHash failed on multi-param route hash');
+
+  const hSim = encodeRouteHash({
+    activeView: 'sim5v5',
+    scope: 'alltime',
+    timeYear: 2027,
+    db,
+    weights: db.defaults,
+    sim5v5: { subtab: 'matchup', activePreset: 'bulls96_vs_gsw17', cap: 0, ruleset: 'physical90s' },
+  }, db.defaults);
+  const dSim = decodeRouteHash(hSim);
+  assert.equal(dSim.view, 'sim5v5');
+  assert.equal(dSim.simPreset, 'bulls96_vs_gsw17');
+  assert.equal(dSim.simRuleset, 'physical90s');
 });

@@ -4,7 +4,7 @@
  * - 6 structured "Why We Rank Players This Way" architectural rule cards with jump-to-timestamp links
  */
 
-import { L } from './i18n.js';
+import { L, isZh } from './i18n.js';
 
 export const RULES_CHAPTERS = [
   {
@@ -211,11 +211,18 @@ function renderDynamicCopy(container, onNavigate) {
       </div>
       <h2 class="rules-headline">${L('Why We Rank NBA Players This Way', '我们为何这样给 NBA 历史球星排名')}</h2>
       <p class="rules-lead">${L(
-        'Watch the 4-minute stop-motion documentary breaking down every formula iteration from v1.0 to v1.4—or jump directly to any rule below and test every weight live.',
-        '观看 4 分 30 秒中英双语定格动画纪录片，完整拆解从 v1.0 到 v1.4 发现漏洞并重构公式的全过程；也可点击右侧章节或下方规则卡片随时跳转。'
+        'Watch the 4-minute stop-motion documentary breaking down every formula iteration from v1.0 to v1.4—or jump directly to any chapter or rule below and test every weight live.',
+        '观看 4 分 30 秒中英双语定格动画纪录片，完整拆解从 v1.0 到 v1.4 发现漏洞并重构公式的全过程；也可点击下方/侧边章节或规则卡片随时跳转。'
       )}</p>
     `;
   }
+
+  const vid = container.querySelector('#rules-explainer-video');
+  if (vid && vid.paused && vid.currentTime === 0) {
+    vid.poster = isZh() ? 'assets/psi_v14_explainer_poster.jpg' : 'assets/psi_v14_explainer_poster_en.svg';
+  }
+  const fb = container.querySelector('#rules-vid-fallback');
+  if (fb) fb.textContent = L('Your browser does not support HTML5 MP4 video playback.', '当前浏览器暂不支持 HTML5 MP4 视频播放。');
 
   const chHead = container.querySelector('#rules-ch-head');
   if (chHead) {

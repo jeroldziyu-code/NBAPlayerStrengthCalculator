@@ -88,8 +88,8 @@ export function renderWhatIfEditorView(col, state, cb) {
           .map(([akey, cfg]) => `<button type="button" class="btn btn-sm ${akey === 'mvp' ? 'btn-primary' : ''} wi-add-arch" data-arch="${akey}">${esc(L(cfg.en, cfg.zh))}</button>`)
           .join('')}
       </div>
-      <div style="overflow-x:auto;max-height:360px;overflow-y:auto">
-        <table class="season-mini-table">
+      <div style="overflow-x:auto;max-height:380px;overflow-y:auto">
+        <table class="season-mini-table wi-season-table">
           <thead>
             <tr>
               <th>${L('Year', '年份')}</th><th>${L('Era', '时代')}</th><th>${L('Tm', '球队')}</th><th>MP</th><th>${L('PO MP', '季后分')}</th><th>${L('RS Z', '常规Z')}</th><th>${L('PO Z', '季后Z')}</th><th>rTS%</th><th></th>
@@ -100,8 +100,8 @@ export function renderWhatIfEditorView(col, state, cb) {
               .map(
                 (s, i) => `
               <tr>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="0" value="${s[0]}" /></td>
-                <td>
+                <td data-lbl="${L('Year', '年份')}"><input type="number" class="wi-s" data-i="${i}" data-c="0" value="${s[0]}" /></td>
+                <td data-lbl="${L('Era', '时代')}">
                   <select class="wi-s" data-i="${i}" data-c="1" style="font-size:11.5px;padding:2px">
                     <option value="0" ${s[1] === 0 ? 'selected' : ''}>NBA</option>
                     <option value="1" ${s[1] === 1 ? 'selected' : ''}>${getPhaseShort(1)}</option>
@@ -111,13 +111,13 @@ export function renderWhatIfEditorView(col, state, cb) {
                     <option value="5" ${s[1] === 5 ? 'selected' : ''}>${getPhaseShort(5)}</option>
                   </select>
                 </td>
-                <td><input type="text" class="wi-s" data-i="${i}" data-c="2" value="${esc(s[2])}" style="width:46px" /></td>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="4" value="${s[4]}" /></td>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="5" value="${s[5]}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="12" value="${Number(s[12] || 0).toFixed(2)}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="14" value="${Number(s[14] || 0).toFixed(2)}" /></td>
-                <td><input type="number" step="0.5" class="wi-s" data-i="${i}" data-c="16" value="${Number(s[16] ?? 0).toFixed(1)}" /></td>
-                <td><button class="btn btn-sm btn-ghost wi-del" data-i="${i}" type="button" title="${L('Remove season', '删除该赛季')}">✕</button></td>
+                <td data-lbl="${L('Tm', '球队')}"><input type="text" class="wi-s" data-i="${i}" data-c="2" value="${esc(s[2])}" style="width:46px" /></td>
+                <td data-lbl="MP"><input type="number" class="wi-s" data-i="${i}" data-c="4" value="${s[4]}" /></td>
+                <td data-lbl="${L('PO MP', '季后分')}"><input type="number" class="wi-s" data-i="${i}" data-c="5" value="${s[5]}" /></td>
+                <td data-lbl="${L('RS Z', '常规Z')}"><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="12" value="${Number(s[12] || 0).toFixed(2)}" /></td>
+                <td data-lbl="${L('PO Z', '季后Z')}"><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="14" value="${Number(s[14] || 0).toFixed(2)}" /></td>
+                <td data-lbl="rTS%"><input type="number" step="0.5" class="wi-s" data-i="${i}" data-c="16" value="${Number(s[16] ?? 0).toFixed(1)}" /></td>
+                <td class="wi-del-cell"><button class="btn btn-sm btn-ghost wi-del" data-i="${i}" type="button" title="${L('Remove season', '删除该赛季')}">✕</button></td>
               </tr>`
               )
               .join('')}
@@ -233,7 +233,10 @@ export function renderWhatIfResultView(el, state, cb) {
     <div class="panel-card" style="margin-bottom:14px">
       <div class="section-head">
         <h3>${esc(wi.name || L('Custom Player', '自定义球员'))}</h3>
-        <span class="psi-pill num">${L('Projected', '预计排名')} #${res.estRank}</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="psi-pill num">${L('Projected', '预计排名')} #${res.estRank}</span>
+          <button id="btn-wi-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 What-If Projection Card', '生成 1080×1350 假设推演海报')}">${L('Share Card', '生成海报')}</button>
+        </div>
       </div>
       ${deltaBannerHtml}
       <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
@@ -260,7 +263,8 @@ export function renderWhatIfResultView(el, state, cb) {
         <h3>${L('Nearest Historical Neighbors', '相邻历史参照球员')}</h3>
         <span class="brand-meta">${L(`In current ${state.ranked.length.toLocaleString()}-player scope`, `当前 ${state.ranked.length.toLocaleString()} 人池中定位`)}</span>
       </div>
-      <table class="season-mini-table">
+      <div style="overflow-x:auto">
+      <table class="season-mini-table wi-neighbors-table">
         <thead><tr><th>${L('Rk', '排名')}</th><th>${L('Player', '球员')}</th><th class="r">PSI</th><th class="r">${L('Abil', '实力')}</th><th class="r">${L('Hon', '荣誉')}</th></tr></thead>
         <tbody>
           ${(() => {
@@ -294,6 +298,11 @@ export function renderWhatIfResultView(el, state, cb) {
           })()}
         </tbody>
       </table>
+      </div>
     </div>
   `;
+
+  document.getElementById('btn-wi-share')?.addEventListener('click', () => {
+    if (cb.shareWhatIfCard) cb.shareWhatIfCard(wi, res, baseP);
+  });
 }

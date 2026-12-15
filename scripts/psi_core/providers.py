@@ -22,7 +22,7 @@ from pathlib import Path
 
 import duckdb
 
-from io_utils import atomic_write_bytes, atomic_write_text
+from .io_utils import atomic_write_bytes, atomic_write_text
 
 BILLMILL_BASE = "https://basketball-data.billmill.org/nba"
 NBA_CDN_SCOREBOARD = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json"
@@ -326,12 +326,32 @@ class SwarNbaApiProvider(LiveStatsProvider):
             return False
 
     def check_metadata(self) -> dict:
+        """Probe live NBA reachability and return a deterministic game-date + finals stamp."""
         now = dt.datetime.now(dt.timezone.utc)
         live_season = now.year + 1 if now.month >= 10 else now.year
+        season_label = f"{live_season - 1}-{str(live_season)[-2:]}"
+
+        cdn = probe_direct_nba_cdn()
+        if cdn.get("reachable"):
+            gdate = str(cdn.get("game_date") or now.strftime("%Y-%m-%d"))
+            finals = int(cdn.get("final_games") or 0)
+            return {
+                "live_season": live_season,
+                "season_label": season_label,
+                "source_updated_utc": f"{gdate}#finals={finals}",
+            }
+
+        # Fallback reachability probe via stats.nba.com scoreboardv2 when cdn.nba.com is unavailable
+        from nba_api.stats.endpoints import scoreboardv2
+
+        day_str = now.strftime("%Y-%m-%d")
+        sb = scoreboardv2.ScoreboardV2(game_date=day_str, timeout=12).get_normalized_dict()
+        headers = sb.get("GameHeader", [])
+        finals = sum(1 for g in headers if str(g.get("GAME_STATUS_ID")) == "3")
         return {
             "live_season": live_season,
-            "season_label": f"{live_season - 1}-{str(live_season)[-2:]}",
-            "source_updated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "season_label": season_label,
+            "source_updated_utc": f"{day_str}#finals={finals}",
         }
 
     def sync_season_csvs(
@@ -369,6 +389,19 @@ class SwarNbaApiProvider(LiveStatsProvider):
             ).get_normalized_dict().get("LeagueDashPlayerStats", [])
             adv_by_id = {r["PLAYER_ID"]: r for r in adv_rows}
 
+            def_by_id: dict = {}
+            try:
+                def_rows = leaguedashplayerstats.LeagueDashPlayerStats(
+                    season=season_str,
+                    season_type_all_star=season_type_api,
+                    per_mode_detailed="Totals",
+                    measure_type_detailed_defense="Defense",
+                    timeout=25,
+                ).get_normalized_dict().get("LeagueDashPlayerStats", [])
+                def_by_id = {r["PLAYER_ID"]: r for r in def_rows}
+            except Exception as def_err:
+                print(f"[nba_api] Warning: Defense measure fetch failed ({def_err}); DEF_WS left empty.", flush=True)
+
             buf = io.StringIO()
             w = csv.writer(buf, lineterminator="\n")
             w.writerow(headers)
@@ -379,7 +412,9 @@ class SwarNbaApiProvider(LiveStatsProvider):
                 mp = float(b.get("MIN") or 0.0)
                 if gp <= 0 or mp <= 0:
                     continue
-                a = adv_by_id.get(b["PLAYER_ID"], {})
+                pid = b["PLAYER_ID"]
+                a = adv_by_id.get(pid, {})
+                d = def_by_id.get(pid, {})
                 max_gp = max(max_gp, gp)
                 cnt += 1
                 w.writerow([
@@ -392,7 +427,7 @@ class SwarNbaApiProvider(LiveStatsProvider):
                     a.get("AST_TO", ""), a.get("TM_TOV_PCT", ""), a.get("OREB_PCT", ""),
                     a.get("DREB_PCT", ""), a.get("REB_PCT", ""), a.get("USG_PCT", ""),
                     a.get("OFF_RATING", ""), a.get("DEF_RATING", ""), a.get("NET_RATING", ""),
-                    "", a.get("PIE", ""), a.get("PACE", ""),
+                    d.get("DEF_WS", ""), a.get("PIE", ""), a.get("PACE", ""),
                 ])
             atomic_write_text(dst, buf.getvalue())
             return cnt, max_gp

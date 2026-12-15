@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#F7F6F2"/>
+  <rect x="0" y="0" width="634" height="10" fill="#1D428A"/>
+  <rect x="646" y="0" width="634" height="10" fill="#C8102E"/>
+  <rect x="44" y="38" width="1192" height="594" fill="none" stroke="#DDD8CE" stroke-width="2"/>
+
+  <!-- Editorial Brand Header -->
+  <rect x="86" y="76" width="60" height="68" rx="9" fill="#1D428A"/>
+  <rect x="116" y="76" width="30" height="68" rx="9" fill="#C8102E"/>
+  <rect x="116" y="76" width="9" height="68" fill="#C8102E"/>
+  <text x="116" y="120" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="24" fill="#FFFFFF">PSI</text>
+  <text x="166" y="103" font-family="ui-monospace, Consolas, monospace" font-weight="700" font-size="17" fill="#1D428A" letter-spacing="1.6">PSI v1.4 · OPEN METHODOLOGY DOCUMENTARY (04:30)</text>
+  <text x="166" y="131" font-family="ui-monospace, Consolas, monospace" font-size="15" fill="#525E75">ALL-TIME NBA &amp; ABA RANKING ENGINE · 1947–2027 (5,479 PLAYERS)</text>
+  <line x1="86" y1="168" x2="1194" y2="168" stroke="#0D1526" stroke-width="2.5"/>
+
+  <!-- Left Display Headline (wide-font-safe sizing, zero clipping) -->
+  <text x="86" y="254" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-weight="900" font-size="56" fill="#0D1526" letter-spacing="-0.5">WHY WE RANK NBA</text>
+  <text x="86" y="320" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-weight="900" font-size="56" fill="#1D428A" letter-spacing="-0.5">PLAYERS THIS WAY.</text>
+  <text x="86" y="368" font-family="system-ui, -apple-system, sans-serif" font-size="20" fill="#475368">From v1.0 to v1.4: 60/40 Orthogonal Ability &amp; Honors, 7-Yr Prime Kernel,</text>
+  <text x="86" y="398" font-family="system-ui, -apple-system, sans-serif" font-size="20" fill="#475368">Context-Weighted Rings, Bayesian Consistency &amp; Monte Carlo Stress Audits.</text>
+
+  <!-- Right Editorial Equation Box -->
+  <g transform="translate(860, 200)">
+    <rect width="334" height="202" rx="8" fill="#FFFFFF" stroke="#DDD8CE" stroke-width="1.5"/>
+    <rect width="334" height="5" fill="#1D428A"/>
+    <text x="22" y="38" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700" fill="#1D428A" letter-spacing="1.2">OPEN FORMULA · PSI v1.4</text>
+    <text x="22" y="84" font-family="ui-monospace, Consolas, monospace" font-size="24" font-weight="800" fill="#0D1526">0.60·AB + 0.40·HN</text>
+    <line x1="22" y1="104" x2="312" y2="104" stroke="#EFECE5" stroke-width="1.5"/>
+    <text x="22" y="132" font-family="ui-monospace, Consolas, monospace" font-size="14" fill="#475368">Playoffs 58% · Reg. Season 42%</text>
+    <text x="22" y="158" font-family="ui-monospace, Consolas, monospace" font-size="14" fill="#475368">Prime-7 0.72^k · Prior +6.0y</text>
+    <text x="22" y="184" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700" fill="#C8102E">300× Monte Carlo Verified</text>
+  </g>
+
+  <!-- 3 Balanced Architectural Pillar Cards -->
+  <g transform="translate(86, 444)">
+    <rect width="352" height="82" rx="6" fill="#FFFFFF" stroke="#DDD8CE" stroke-width="1.5"/>
+    <rect width="352" height="4" fill="#1D428A"/>
+    <text x="20" y="32" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700" fill="#1D428A">60% ON-COURT ABILITY</text>
+    <text x="20" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#0D1526">5-Skill Orthogonal SD · Full Career</text>
+  </g>
+  <g transform="translate(464, 444)">
+    <rect width="352" height="82" rx="6" fill="#FFFFFF" stroke="#DDD8CE" stroke-width="1.5"/>
+    <rect width="352" height="4" fill="#C8102E"/>
+    <text x="20" y="32" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700" fill="#C8102E">40% EARNED HONORS</text>
+    <text x="20" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#0D1526">Context-Weighted Rings · 47 Awards</text>
+  </g>
+  <g transform="translate(842, 444)">
+    <rect width="352" height="82" rx="6" fill="#FFFFFF" stroke="#DDD8CE" stroke-width="1.5"/>
+    <rect width="352" height="4" fill="#0D1526"/>
+    <text x="20" y="32" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700" fill="#525E75">ZERO HIDDEN WEIGHTS</text>
+    <text x="20" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#0D1526">English Audio + EN / 中文 Subtitles</text>
+  </g>
+
+  <!-- Safe Upper Footer (clear of HTML5 video bottom control bar!) -->
+  <line x1="86" y1="558" x2="1194" y2="558" stroke="#DDD8CE" stroke-width="1.5"/>
+  <text x="86" y="594" font-family="ui-monospace, Consolas, monospace" font-size="16" font-weight="700" fill="#0D1526">nba-psi-calculator.netlify.app</text>
+  <text x="1194" y="594" text-anchor="end" font-family="ui-monospace, Consolas, monospace" font-size="15" fill="#525E75">8 ACTS · PRESS PLAY TO WATCH STOP-MOTION EXPLAINER</text>
+</svg>

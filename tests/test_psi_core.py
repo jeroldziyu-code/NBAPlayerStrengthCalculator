@@ -299,6 +299,62 @@ class TestPhase4ModularityPWAAndI18n(unittest.TestCase):
         top100 = sorted(db["players"], key=lambda p: p["r"])[:100]
         missing_top100 = [p["n"] for p in top100 if p["n"] not in have]
         self.assertEqual(missing_top100, [], f"Top-100 players missing Chinese names: {missing_top100[:10]}")
+        self.assertGreaterEqual(len(have), 320, f"Expected >=320 v1.5 Chinese names, got {len(have)}")
+        for extra_name in ("Wilson Chandler", "Lou Williams", "Jamal Crawford"):
+            self.assertIn(extra_name, have, f"Missing 6MOY/role-player Chinese name: {extra_name}")
+
+
+class TestV15HardeningAndContracts(unittest.TestCase):
+    def test_v15_package_import_from_repo_root(self):
+        import subprocess
+        cmd = [
+            sys.executable,
+            "-c",
+            "import scripts.psi_core as pc; from scripts.psi_core.io_utils import atomic_write_json; print(pc.norm_name('Nikola Jokić'))",
+        ]
+        res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Package import failed: {res.stderr}")
+        self.assertEqual(res.stdout.strip(), "nikola jokic")
+
+    def test_v15_sw_hardening_en_poster_and_adr_v2(self):
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("pruneStaleDataChunks", sw_txt)
+        self.assertIn("event.waitUntil", sw_txt)
+        self.assertIn("./router.js", sw_txt)
+
+        poster_en = ROOT / "app" / "assets" / "psi_v14_explainer_poster_en.svg"
+        self.assertTrue(poster_en.exists(), "Missing EN-only video poster SVG")
+        self.assertTrue(poster_en.read_text(encoding="utf-8").lstrip().startswith("<svg"))
+
+        adr_fn = (ROOT / "docs" / "adr" / "data-proxy.netlify-function.mjs.example").read_text(encoding="utf-8")
+        self.assertIn("path: '/data/*'", adr_fn)
+        self.assertIn("type: 'stream'", adr_fn)
+
+        cc_txt = (ROOT / "app" / "workers" / "computeClient.js").read_text(encoding="utf-8")
+        self.assertNotIn("psi_database.json", cc_txt, "Dead monolithic psi_database.json reference still in computeClient.js")
+
+        app_txt = (ROOT / "app" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("psi_database.json", app_txt, "Dead monolithic psi_database.json reference still in app.js")
+
+    def test_v15_swar_provider_deterministic_probe_and_def_ws(self):
+        from unittest import mock
+        import psi_core.providers as prov_mod
+
+        p = prov_mod.SwarNbaApiProvider()
+        fake_probe = {
+            "reachable": True,
+            "game_date": "2026-12-15",
+            "final_games": 7,
+            "in_progress_games": 0,
+        }
+        with mock.patch.object(prov_mod, "probe_direct_nba_cdn", return_value=fake_probe):
+            meta1 = p.check_metadata()
+            meta2 = p.check_metadata()
+        self.assertEqual(meta1["source_updated_utc"], "2026-12-15#finals=7")
+        self.assertEqual(meta1["source_updated_utc"], meta2["source_updated_utc"])
+
+        prov_src = (ROOT / "scripts" / "psi_core" / "providers.py").read_text(encoding="utf-8")
+        self.assertIn('"Defense"', prov_src, "SwarNbaApiProvider must fetch Defense measure for DEF_WS")
 
 
 if __name__ == "__main__":

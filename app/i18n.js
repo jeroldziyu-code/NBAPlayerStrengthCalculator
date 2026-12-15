@@ -1,6 +1,6 @@
 /* Bilingual Internationalization (EN / 简体中文) Module for NBA PSI v1.4 Calculator
  * - Idiomatic NBA Chinese basketball terminology
- * - Full 30-franchise Chinese names + 140+ iconic NBA/ABA legend & star names
+ * - Full 30-franchise Chinese names + 350+ iconic NBA/ABA legends, Top-220 All-Time, 6MOY & active stars
  * - Bilingual search helper (matches English, Chinese & team codes in either mode)
  */
 
@@ -54,7 +54,7 @@ export function L(en, zh) {
    =================================================== */
 export const I18N_TEXT = {
   en: {
-    page_title: 'NBA Player Strength Calculator (PSI v1.4 · Live All-Time, Franchises & 5v5)',
+    page_title: 'NBA Player Strength Calculator (PSI v1.4 · Live All-Time, Franchises & 8-Man Sim)',
     app_title: 'NBA Player Strength Calculator',
     scope_alltime: 'All-Time (1947–2027)',
     scope_postmerger: 'Post-Merger (1976+)',
@@ -156,6 +156,7 @@ export const I18N_TEXT = {
     prof_placeholder: 'Name current formula…',
     btn_prof_save: 'Save Profile',
     btn_prof_share: 'Copy Share Link',
+    btn_prof_card: 'Share Top-10 Card',
     btn_prof_export: 'Export JSON',
     btn_prof_import: 'Import JSON',
     lab_top15_title: 'Live Top 15 Preview',
@@ -311,6 +312,7 @@ export const I18N_TEXT = {
     prof_placeholder: '为当前自定义公式命名…',
     btn_prof_save: '保存配置',
     btn_prof_share: '复制分享链接',
+    btn_prof_card: '生成前十海报',
     btn_prof_export: '导出 JSON',
     btn_prof_import: '导入 JSON',
     lab_top15_title: '实时前 15 排名预览',
@@ -543,7 +545,7 @@ export function franchiseDisplayName(fr) {
   return fr.name || fr.id;
 }
 
-/* Official Chinese names for 290+ NBA/ABA legends, complete Top-220 All-Time & active stars */
+/* Official Chinese names for 350+ NBA/ABA legends, complete Top-220 All-Time, 6MOY & active stars */
 export const PLAYER_NAME_ZH = {
   'Michael Jordan': '迈克尔·乔丹',
   'LeBron James': '勒布朗·詹姆斯',
@@ -869,23 +871,71 @@ export const PLAYER_NAME_ZH = {
   'Gordon Hayward': '戈登·海沃德',
   'Victor Oladipo': '维克托·奥拉迪波',
   'Ben Simmons': '本·西蒙斯',
+  'Wilson Chandler': '威尔森·钱德勒',
+  'Lou Williams': '路易斯·威廉姆斯',
+  'Jamal Crawford': '贾马尔·克劳福德',
+  'Jordan Clarkson': '乔丹·克拉克森',
+  'Malcolm Brogdon': '马尔科姆·布罗格登',
+  'Payton Pritchard': '佩顿·普里查德',
+  'Bobby Portis': '鲍比·波蒂斯',
+  'Malik Monk': '马利克·蒙克',
+  'Eric Gordon': '埃里克·戈登',
+  'Montrezl Harrell': '蒙特雷兹·哈雷尔',
+  'Detlef Schrempf': '德特雷夫·施拉姆夫',
+  'Ricky Pierce': '里基·皮尔斯',
+  'Dell Curry': '戴尔·库里',
+  'J.R. Smith': 'JR·史密斯',
+  'Leandro Barbosa': '莱昂德罗·巴博萨',
+  'Boris Diaw': '鲍里斯·迪奥',
+  'Bobby Jackson': '鲍比·杰克逊',
+  'Corliss Williamson': '科利斯·威廉姆森',
+  'Aaron McKie': '阿隆·麦基',
+  'Rodney Rogers': '罗德尼·罗杰斯',
+  'Danny Manning': '丹尼·曼宁',
+  'Anthony Mason': '安东尼·梅森',
+  'Cliff Robinson': '克利夫·罗宾逊',
+  'Roy Tarpley': '罗伊·塔普利',
+  'Kenyon Martin': '肯扬·马丁',
+  'Rashard Lewis': '拉沙德·刘易斯',
+  'Antawn Jamison': '安托万·贾米森',
+  'Michael Finley': '迈克尔·芬利',
+  'Nick Van Exel': '尼克·范埃克塞尔',
+  'Jason Richardson': '杰森·理查德森',
+  'Josh Smith': '约什·史密斯',
+  'Danilo Gallinari': '达尼洛·加里纳利',
+  'Trevor Ariza': '特雷沃·阿里扎',
+  'Robert Covington': '罗伯特·考文顿',
+  'P.J. Tucker': 'PJ·塔克',
+  'Norman Powell': '诺曼·鲍威尔',
+  'Immanuel Quickley': '伊曼纽尔·奎克利',
+  'Bogdan Bogdanović': '博格丹·博格达诺维奇',
+  'Bojan Bogdanović': '博扬·博格达诺维奇',
+  'Derrick Jones Jr.': '小德里克·琼斯',
 };
 
-export function playerDisplayName(playerOrName) {
+export function playerDisplayNameLang(playerOrName, lang = currentLang) {
   const raw = typeof playerOrName === 'string' ? playerOrName : (playerOrName?.n || '');
   if (!raw) return '';
-  if (currentLang === 'zh' && PLAYER_NAME_ZH[raw]) return PLAYER_NAME_ZH[raw];
+  if (lang === 'zh' && PLAYER_NAME_ZH[raw]) return PLAYER_NAME_ZH[raw];
   return raw;
 }
 
-export function playerShortName(playerOrName) {
-  const disp = playerDisplayName(playerOrName);
-  if (currentLang === 'zh') {
+export function playerShortNameLang(playerOrName, lang = currentLang) {
+  const disp = playerDisplayNameLang(playerOrName, lang);
+  if (lang === 'zh') {
     const parts = disp.split('·');
     return parts[parts.length - 1];
   }
   const parts = disp.split(' ');
   return parts[parts.length - 1];
+}
+
+export function playerDisplayName(playerOrName) {
+  return playerDisplayNameLang(playerOrName, currentLang);
+}
+
+export function playerShortName(playerOrName) {
+  return playerShortNameLang(playerOrName, currentLang);
 }
 
 function foldSearchText(str) {

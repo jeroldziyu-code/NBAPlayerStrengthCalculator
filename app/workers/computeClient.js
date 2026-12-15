@@ -258,37 +258,31 @@ export async function runSimLeagueMCAsync(leagueTeams, byId, opts, nTrials = 100
    =================================================== */
 export async function fetchInitialLeaderboardBundle(cacheBust = '') {
   const qs = cacheBust ? `?v=${encodeURIComponent(cacheBust)}` : '';
-  try {
-    const mResp = await fetch(`data/manifest.json${qs}`, { cache: 'no-cache' });
-    if (mResp.ok) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const mResp = await fetch(`data/manifest.json${qs}`, { cache: 'no-cache' });
+      if (!mResp.ok) throw new Error(`manifest.json HTTP ${mResp.status}`);
       const manifest = await mResp.json();
       const lbPath = manifest?.chunks?.leaderboard;
-      if (lbPath) {
-        // Content-hashed chunk -> browser & CDN cache immutably!
-        const lbResp = await fetch(`data/${lbPath}`);
-        if (lbResp.ok) {
-          const db = await lbResp.json();
-          return {
-            db,
-            manifest,
-            isSplit: true,
-            seasonsLoaded: false,
-          };
-        }
+      if (!lbPath) throw new Error('manifest.json missing leaderboard chunk path');
+      const lbResp = await fetch(`data/${lbPath}`);
+      if (!lbResp.ok) throw new Error(`leaderboard chunk HTTP ${lbResp.status}`);
+      const db = await lbResp.json();
+      return {
+        db,
+        manifest,
+        isSplit: true,
+        seasonsLoaded: false,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
       }
     }
-  } catch {
-    // Fall back to monolithic JSON seamlessly
   }
-  const resp = await fetch(`data/psi_database.json${qs}`, { cache: 'no-cache' });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const db = await resp.json();
-  return {
-    db,
-    manifest: null,
-    isSplit: false,
-    seasonsLoaded: true,
-  };
+  throw lastErr || new Error('Unable to load PSI split manifest bundle');
 }
 
 export async function hydrateSeasonsChunks(manifest, byId) {

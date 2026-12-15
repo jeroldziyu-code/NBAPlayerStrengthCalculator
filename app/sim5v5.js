@@ -10,7 +10,7 @@
  */
 
 import { L, playerDisplayName } from './i18n.js';
-import { canonTeams } from './engine.js';
+import { canonTeams, slotFitBonus } from './engine.js';
 
 export const SLOTS_5V5 = ['PG', 'SG', 'SF', 'PF', 'C'];
 export const SLOTS_8MAN = ['PG', 'SG', 'SF', 'PF', 'C', '6TH', '7TH', '8TH'];
@@ -258,12 +258,59 @@ export function normalizeSlotEntry(entry) {
 export function isNaturalForSlot(pos, slot, player = null) {
   if (slot === '6TH' || slot === '7TH' || slot === '8TH') return true;
   const p = (pos || '').toUpperCase();
-  if (slot === 'PG') return p === 'PG' || p === 'G' || p.startsWith('PG') || p === 'G-F' || (player && (player.pd?.[2] || 0) >= 2.2);
+  if (slot === 'PG') {
+    if (p.startsWith('C')) return false;
+    return p === 'PG' || p === 'G' || p.startsWith('PG') || p === 'G-F' || (player && !p.startsWith('PF') && (player.pd?.[2] || 0) >= 2.2);
+  }
   if (slot === 'SG') return p === 'SG' || p === 'G' || p.includes('G') || p === 'F-G';
   if (slot === 'SF') return p === 'SF' || p === 'F' || p === 'F-G' || p === 'G-F' || p === 'SF-PF';
   if (slot === 'PF') return p === 'PF' || p === 'F' || p === 'F-C' || p === 'C-F' || p.includes('PF') || (p.startsWith('F') && player && (player.rpg >= 7.5 || (player.pd?.[4] || 0) >= 0.8));
   if (slot === 'C') return p === 'C' || p.startsWith('C') || p === 'F-C';
   return true;
+}
+
+/**
+ * Select the single most authentic starting slot index (0..4 for PG..C) for a player,
+ * using minutes-weighted per-season positions via `slotFitBonus` before any fallback.
+ */
+export function pickPrimarySlotIndex(player, avoidIdx = -1) {
+  if (!player) return avoidIdx === 0 ? 1 : 0;
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+  for (let i = 0; i < 5; i++) {
+    if (i === avoidIdx) continue;
+    const sc = slotFitBonus(player, SLOTS_5V5[i]);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx >= 0 && bestScore > -100) return bestIdx;
+  for (let i = 0; i < 5; i++) {
+    if (i !== avoidIdx && isNaturalForSlot(player.pos, SLOTS_5V5[i], player)) return i;
+  }
+  return avoidIdx === 0 ? 1 : 0;
+}
+
+/**
+ * Build a balanced, non-overlapping 8-man Team A (anchored around a Duo) and equal-cap rival Team B.
+ */
+export function buildPairedDuoMatchup(anchorId, anchorVer, partnerId, ranked, byId, ruleset = 'neutral') {
+  const pA = byId.get(anchorId);
+  const pB = byId.get(partnerId);
+  if (!pA || !pB) return null;
+  const pairCap = Math.max(320, Math.round((pA._psi + pB._psi) * 2.15));
+  const teamA = autoBuildUnderCap(ranked, pairCap, new Set([anchorId, partnerId]));
+  const slotA = pickPrimarySlotIndex(pA);
+  const slotB = pickPrimarySlotIndex(pB, slotA);
+  teamA[slotA] = { id: anchorId, ver: anchorVer || 'prime' };
+  teamA[slotB] = { id: partnerId, ver: 'prime' };
+
+  const evA = evaluateTeam8Man(teamA, byId, { ruleset, mode: 'playoffs' });
+  const usedByA = new Set(teamA.map((x) => normalizeSlotEntry(x)?.id).filter(Boolean));
+  const rivalCap = Math.max(300, Math.round(evA.totalPsi));
+  const teamB = autoBuildUnderCap(ranked, rivalCap, usedByA);
+  return { teamA, teamB, rivalCap, slotA, slotB };
 }
 
 /**

@@ -54,13 +54,6 @@ export function renderRadarSVG(series, size = 280) {
     axesSvg += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" class="svg-axis-label">${escXml(DIM_LABELS[i])}</text>`;
   }
 
-  // League avg label positioned cleanly on bottom vertical bisector with opaque white pill backdrop (zero polygon collision)
-  const bottomY = cy + mapR(0.0) + 12;
-  const lgAvgTxt = L('Lg Avg (0)', '联盟均值 (0)');
-  const pillW = isZh() ? 78 : 68;
-  axesSvg += `<rect x="${(cx - pillW / 2).toFixed(1)}" y="${(bottomY - 9.5).toFixed(1)}" width="${pillW}" height="13" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>`;
-  axesSvg += `<text x="${cx.toFixed(1)}" y="${bottomY.toFixed(1)}" text-anchor="middle" class="svg-micro-label">${escXml(lgAvgTxt)}</text>`;
-
   // Data polygons
   let dataSvg = '';
   for (const s of series) {
@@ -73,11 +66,18 @@ export function renderRadarSVG(series, size = 280) {
     });
   }
 
+  // Paint League Avg pill AFTER data polygons/vertices so dots never collide with the label
+  const bottomY = cy + mapR(0.0) + 12;
+  const lgAvgTxt = L('Lg Avg (0)', '联盟均值 (0)');
+  const pillW = isZh() ? 78 : 68;
+  const lgAvgPillSvg = `<rect x="${(cx - pillW / 2).toFixed(1)}" y="${(bottomY - 9.5).toFixed(1)}" width="${pillW}" height="13" rx="3" fill="#FFFFFF" fill-opacity="0.94" stroke="#E2E8F0" stroke-width="0.6"/><text x="${cx.toFixed(1)}" y="${bottomY.toFixed(1)}" text-anchor="middle" class="svg-micro-label">${escXml(lgAvgTxt)}</text>`;
+
   return `
     <svg viewBox="0 0 ${vw} ${vh}" class="radar-svg" role="img" aria-label="5-Dimension Skill Radar">
       ${gridSvg}
       ${axesSvg}
       ${dataSvg}
+      ${lgAvgPillSvg}
     </svg>
   `;
 }

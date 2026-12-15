@@ -9,7 +9,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from io_utils import atomic_write_bytes, atomic_write_json, atomic_write_text
+from .io_utils import atomic_write_bytes, atomic_write_json, atomic_write_text
 
 
 def write_split_chunks_and_manifest(
