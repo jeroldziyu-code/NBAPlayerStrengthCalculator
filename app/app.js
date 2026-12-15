@@ -8,7 +8,6 @@ import {
   decodeWeightsFromHash,
   deleteFormulaProfile,
   encodeWeightsToHash,
-  evaluateCustomPlayer,
   hydratePrecomputedPool,
   loadSavedProfiles,
   sanitizeWeights,
@@ -46,11 +45,18 @@ import {
   renderH2HVerdictHTML,
   renderMoversDrawerHTML,
 } from './views_extra.js';
+import { renderDossierView } from './views_dossier.js';
+import { renderWhatIfEditorView, renderWhatIfResultView } from './views_whatif.js';
+import {
+  closeShareCardModal,
+  generateH2HShareCardDataUrl,
+  generatePlayerShareCardDataUrl,
+  openShareCardModal,
+} from './shareCard.js';
 import { renderSimulationLabView } from './views_sim.js';
 import { pauseRulesVideo, renderRulesView } from './views_rules.js';
 import {
   initGlobalSvgTooltips,
-  renderCareerTrajectorySVG,
   renderDualTrajectorySVG,
   renderRadarSVG,
 } from './charts.js';
@@ -61,9 +67,7 @@ import {
   PRESETS_ZH,
   applyStaticI18n,
   getArchetypeLabel,
-  getDimLabels,
   getLang,
-  getPhaseShort,
   isZh,
   matchesPlayerQuery,
   playerDisplayName,
@@ -134,6 +138,9 @@ const STATE = {
   cmdOpen: false,
   cmdIndex: 0,
   cmdMatches: [],
+  shareOpen: false,
+  kbRowIndex: -1,
+  lastFocusedEl: null,
   dossierTab: 'overview',
   labTab: 'core',
   labPreviewTab: 'top15',
@@ -330,9 +337,11 @@ function navGroupOf(viewId) {
 
 function openLiveHub() {
   if (STATE.liveHubOpen) return;
+  STATE.lastFocusedEl = document.activeElement;
   STATE.liveHubOpen = true;
   pushOverlayHistory('livehub');
   renderLiveStrip();
+  setTimeout(() => document.getElementById('btn-close-live-hub')?.focus(), 10);
 }
 
 function closeLiveHub(fromPop = false) {
@@ -340,6 +349,89 @@ function closeLiveHub(fromPop = false) {
   STATE.liveHubOpen = false;
   if (!fromPop) popOverlayHistoryIfActive('livehub');
   renderLiveStrip();
+  restoreLastFocus();
+}
+
+function restoreLastFocus() {
+  const el = STATE.lastFocusedEl;
+  STATE.lastFocusedEl = null;
+  if (el && typeof el.focus === 'function' && document.contains(el)) {
+    try { el.focus(); } catch { /* ignore */ }
+  }
+}
+
+function trapModalFocus(containerEl, e) {
+  if (!containerEl || e.key !== 'Tab') return;
+  const focusables = [...containerEl.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((n) => n.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function closeShareCard(fromPop = false) {
+  if (!STATE.shareOpen) return;
+  STATE.shareOpen = false;
+  closeShareCardModal();
+  if (!fromPop) popOverlayHistoryIfActive('share');
+  restoreLastFocus();
+}
+
+async function openPlayerShareCard(p) {
+  if (!p) return;
+  if (!STATE.seasonsLoaded) await ensureSeasonsLoaded();
+  const prevEl = document.activeElement;
+  const dataUrl = await generatePlayerShareCardDataUrl(p, STATE);
+  const slug = String(p.id || p.n || 'player').replace(/[^a-z0-9_-]/gi, '_');
+  openShareCardModal({
+    title: L(`${playerDisplayName(p)} — PSI v1.4 Card`, `${playerDisplayName(p)} — PSI v1.4 实力卡片`),
+    filename: `nba_psi_v14_${slug}.png`,
+    dataUrl,
+    onOpen: () => {
+      STATE.lastFocusedEl = prevEl;
+      if (!STATE.shareOpen) pushOverlayHistory('share');
+      STATE.shareOpen = true;
+      setTimeout(() => document.getElementById('btn-share-download')?.focus(), 20);
+    },
+    onClose: () => {
+      const wasOpen = STATE.shareOpen;
+      STATE.shareOpen = false;
+      if (wasOpen) popOverlayHistoryIfActive('share');
+      restoreLastFocus();
+    },
+  });
+}
+
+async function openH2HShareCard(pA, pB) {
+  if (!pA || !pB) return;
+  if (!STATE.seasonsLoaded) await ensureSeasonsLoaded();
+  const prevEl = document.activeElement;
+  const dataUrl = await generateH2HShareCardDataUrl(pA, pB, STATE);
+  const slug = `${pA.id}_vs_${pB.id}`.replace(/[^a-z0-9_-]/gi, '_');
+  openShareCardModal({
+    title: L(`${playerDisplayName(pA)} vs. ${playerDisplayName(pB)}`, `${playerDisplayName(pA)} vs ${playerDisplayName(pB)}`),
+    filename: `nba_psi_h2h_${slug}.png`,
+    dataUrl,
+    onOpen: () => {
+      STATE.lastFocusedEl = prevEl;
+      if (!STATE.shareOpen) pushOverlayHistory('share');
+      STATE.shareOpen = true;
+      setTimeout(() => document.getElementById('btn-share-download')?.focus(), 20);
+    },
+    onClose: () => {
+      const wasOpen = STATE.shareOpen;
+      STATE.shareOpen = false;
+      if (wasOpen) popOverlayHistoryIfActive('share');
+      restoreLastFocus();
+    },
+  });
 }
 
 function formatLocalTime(isoStr) {
@@ -383,7 +475,10 @@ function renderLiveStrip() {
   const hubBtn = document.getElementById('btn-live-hub');
   if (hubPanel) hubPanel.hidden = !STATE.liveHubOpen;
   if (hubBd) hubBd.hidden = !STATE.liveHubOpen;
-  if (hubBtn) hubBtn.classList.toggle('open', STATE.liveHubOpen);
+  if (hubBtn) {
+    hubBtn.classList.toggle('open', STATE.liveHubOpen);
+    hubBtn.setAttribute('aria-expanded', String(STATE.liveHubOpen));
+  }
   badge.textContent = STATE.includeLive ? L(`${seasonLbl} LIVE`, `${seasonLbl} 实时`) : L('THROUGH 2025-26', '截至 2025-26');
   const provEl = document.getElementById('live-prov-badge');
   if (provEl) provEl.hidden = !STATE.includeLive;
@@ -801,7 +896,10 @@ function openCmdPalette() {
   const bd = document.getElementById('cmd-backdrop');
   const inp = document.getElementById('cmd-input');
   if (!bd || !inp) return;
-  if (!STATE.cmdOpen) pushOverlayHistory('cmd');
+  if (!STATE.cmdOpen) {
+    STATE.lastFocusedEl = document.activeElement;
+    pushOverlayHistory('cmd');
+  }
   STATE.cmdOpen = true;
   STATE.cmdIndex = 0;
   bd.classList.add('open');
@@ -819,6 +917,7 @@ function closeCmdPalette(fromPop = false) {
   bd.classList.remove('open');
   bd.setAttribute('aria-hidden', 'true');
   if (wasOpen && !fromPop) popOverlayHistoryIfActive('cmd');
+  restoreLastFocus();
 }
 
 function renderCmdResults() {
@@ -1193,9 +1292,11 @@ function renderLeaderboard() {
     })
     .join('');
 
-  tbody.querySelectorAll('tr').forEach((tr) => {
+  tbody.querySelectorAll('tr').forEach((tr, rowIdx) => {
+    if (rowIdx === STATE.kbRowIndex) tr.classList.add('kb-focus');
     tr.addEventListener('click', (e) => {
       if (e.target.closest('.btn-pin-vs')) return;
+      STATE.kbRowIndex = rowIdx;
       openDossier(tr.dataset.pid);
     });
   });
@@ -1207,129 +1308,25 @@ function renderLeaderboard() {
   });
 }
 
-/* ===========================
-   SLIDE-OVER PLAYER DOSSIER
-   =========================== */
-function renderHonorsLedgerHTML(p) {
-  const h = p.h || {};
-  const g = (k) => h[k] || 0;
-  const ringsTot = g('champ_count') + g('aba_champ_count');
-  const ringsLabel = ringsTot
-    ? `${g('champ_count') ? g('champ_count') + ' NBA' : ''}${g('champ_count') && g('aba_champ_count') ? ' + ' : ''}${g('aba_champ_count') ? g('aba_champ_count') + ' ABA' : ''} (${L('Role', '含金量')}: ${g('champ_role').toFixed(2)})`
-    : 0;
-  const mvpLabel = g('mvp')
-    ? `${g('mvp')}${g('aba_mvp_cnt') ? ` (${L('incl.', '含')} ${g('aba_mvp_cnt')} ABA)` : ''}`
-    : 0;
-  const fmvpLabel = g('fmvp')
-    ? `${g('fmvp')}${g('aba_fmvp_cnt') ? ` (${L('incl.', '含')} ${g('aba_fmvp_cnt')} ABA)` : ''}`
-    : 0;
-
-  const dynParts = [];
-  if (g('repeat_cnt')) dynParts.push(`${g('repeat_cnt')}× ${L('Repeat', '两连冠')}`);
-  if (g('threepeat_cnt')) dynParts.push(`${g('threepeat_cnt')}× ${L('3-Peat+', '三连冠+')}`);
-  const dynastyLabel = g('dynasty_bonus')
-    ? `${dynParts.length ? dynParts.join(', ') + ' ' : ''}(+${(g('dynasty_bonus') * (STATE.weights?.honors?.dynasty_bonus ?? 10)).toFixed(1)} ${L('raw', '分')})`
-    : 0;
-  const finalsRunLabel = g('finals_loss_cnt')
-    ? `${g('finals_loss_cnt')} ${L('Finals', '次总亚')} (${L('Role', '贡献')}: ${g('finals_app').toFixed(2)})`
-    : 0;
-
-  const tiers = [
-    {
-      title: L('Tier 1 · Playoff & Dynasty Pinnacle', '第一档 · 季后赛与王朝巅峰'),
-      rows: [
-        [L('Finals / ABA Playoff MVP', '总决赛 / ABA 季后赛 MVP'), fmvpLabel],
-        [L('Championships (Role-Wt)', '总冠军（含金量与贡献度）'), ringsLabel],
-        [L('Dynasty Repeats / 3-Peats', '王朝连冠 / 三连冠加成'), dynastyLabel],
-        [L('Finals Appearances (Non-Champ)', '总决赛亚军（非夺冠贡献）'), finalsRunLabel],
-        [L('Conference Finals MVP', '分区决赛 MVP'), g('cfmvp')],
-      ],
-    },
-    {
-      title: L('Tier 2 · Major Season Trophies & Voting', '第二档 · 赛季个人大奖与票选'),
-      rows: [
-        [L('Regular Season MVP', '常规赛 MVP'), mvpLabel],
-        [L('MVP Non-Winning Shares', 'MVP 未获奖票选份额'), g('mvp_share_rem') ? `${g('mvp_share_rem').toFixed(2)} ${L('sh', '份')}` : 0],
-        [L('Defensive Player of Year', '最佳防守球员 (DPOY)'), g('dpoy')],
-        [L('DPOY Non-Winning Shares', 'DPOY 未获奖票选份额'), g('dpoy_share_rem') ? `${g('dpoy_share_rem').toFixed(2)} ${L('sh', '份')}` : 0],
-        [L('Rookie of the Year', '最佳新秀 (ROY)'), g('roy')],
-        [L('Sixth Man of the Year', '最佳第六人 (6MOY)'), g('smoy')],
-        [L('Most Improved Player', '进步最快球员 (MIP)'), g('mip')],
-        [L('Clutch Player of the Year', '年度关键球员'), g('clutch_poy')],
-        [L('NBA Cup MVP / Title', 'NBA 杯 MVP / 冠军'), (g('cup_mvp') || g('cup_champ')) ? `${g('cup_mvp')} MVP · ${g('cup_champ')} ${L('Title', '冠')}` : 0],
-      ],
-    },
-    {
-      title: L('Tier 3 · Official League Teams & All-Star', '第三档 · 最佳阵容与全明星'),
-      rows: [
-        [L('All-NBA / All-ABA 1st / 2nd / 3rd', '最佳一阵 / 二阵 / 三阵'), (g('all_nba_1') + g('all_nba_2') + g('all_nba_3')) ? `${g('all_nba_1')} / ${g('all_nba_2')} / ${g('all_nba_3')}${g('all_aba_cnt') ? ` (${g('all_aba_cnt')} ABA)` : ''}` : 0],
-        [L('All-Defense 1st / 2nd', '最佳防守一阵 / 二阵'), (g('all_def_1') + g('all_def_2')) ? `${g('all_def_1')} / ${g('all_def_2')}` : 0],
-        [L('All-Star Selections', '全明星入选次数'), (g('all_star_cnt') || g('all_star')) ? `${g('all_star_cnt') || g('all_star')}${g('all_star_cnt') > 10 ? ` (${g('all_star').toFixed(1)} ${L('wt', '折算')})` : ''}${g('aba_all_star_cnt') ? ` · ${g('aba_all_star_cnt')} ABA` : ''}` : 0],
-        [L('All-Star Game MVP', '全明星赛 MVP'), g('asg_mvp')],
-        [L('All-Rookie 1st / 2nd', '最佳新秀一阵 / 二阵'), (g('all_rookie_1') + g('all_rookie_2')) ? `${g('all_rookie_1')} / ${g('all_rookie_2')}` : 0],
-        [L('NBA Cup All-Tournament', 'NBA 杯最佳阵容'), g('cup_all_tourn')],
-      ],
-    },
-    {
-      title: L('Tier 4 · Statistical League Leaders', '第四档 · 官方单项数据王'),
-      rows: [
-        [L('Scoring Champion (PPG)', '得分王 (PPG)'), g('scoring_title')],
-        [L('Assists Leader (APG)', '助攻王 (APG)'), g('ast_title')],
-        [L('Rebounds Leader (RPG)', '篮板王 (RPG)'), g('reb_title')],
-        [L('Steals / Blocks Leader', '抢断王 / 盖帽王'), (g('stl_title') + g('blk_title')) ? `${g('stl_title')} ${L('STL', '断')} · ${g('blk_title')} ${L('BLK', '帽')}` : 0],
-        [L('Shooting % Titles (FG/3P/FT)', '命中率王（投篮/三分/罚球）'), g('pct_title')],
-      ],
-    },
-    {
-      title: L('Tier 5 · Periodic Monthly & Weekly', '第五档 · 月最佳与周最佳'),
-      rows: [
-        [L('Player of Month (Pre-01 / 01+)', '月最佳（01前 / 01后）'), (g('pom_pre01') + g('pom_post01')) ? `${g('pom_pre01')} / ${g('pom_post01')}` : 0],
-        [L('Defensive Player of Month', '月最佳防守球员'), g('dpom')],
-        [L('Player of Week (Pre-01 / 01+)', '周最佳（01前 / 01后）'), (g('pow_pre01') + g('pow_post01')) ? `${g('pow_pre01')} / ${g('pow_post01')}` : 0],
-        [L('Rookie of Month (Pre-01 / 01+)', '月最佳新秀（01前 / 01后）'), (g('rom_pre01') + g('rom_post01')) ? `${g('rom_pre01')} / ${g('rom_post01')}` : 0],
-      ],
-    },
-    {
-      title: L('Tier 6 · Intangibles, Showcase & Meta', '第六档 · 精神/拼搏奖与元荣誉'),
-      rows: [
-        [L('NBA Hustle Award', 'NBA 最佳拼搏奖'), g('hustle')],
-        [L('Twyman-Stokes Teammate', '最佳队友奖'), g('teammate')],
-        [L('Sportsmanship Award', '体育道德风尚奖'), g('sportsmanship')],
-        [L('Citizenship / Social Justice', '公民奖 / 社会正义奖'), (g('citizenship') + g('social_justice')) ? `${g('citizenship')} ${L('Cit', '公民')} · ${g('social_justice')} ${L('SJ', '正义')}` : 0],
-        [L('All-Star Event (Dunk/3PT/Skills)', '全明星单项赛冠军'), g('asg_event')],
-        [L('Meta: 75th / 50th / HoF', '元荣誉：75大 / 50大 / 名人堂'), (g('nba_75') || g('nba_50') || g('hof')) ? `${g('nba_75') ? L('75th ', '75大 ') : ''}${g('nba_50') ? L('50th ', '50大 ') : ''}${g('hof') ? L('HoF', '名人堂') : ''}`.trim() : 0],
-      ],
-    },
-  ];
-
-  return `
-    <div class="honors-tiers">
-      ${tiers
-        .map((t) => {
-          const activeRows = t.rows.filter(([, val]) => val && val !== 0 && val !== '0');
-          return `
-            <div class="honor-tier-card">
-              <div class="honor-tier-title">${t.title}</div>
-              ${
-                activeRows.length
-                  ? activeRows
-                      .map(([lbl, val]) => `<div class="honor-line"><span>${lbl}</span><strong class="num">${val}</strong></div>`)
-                      .join('')
-                  : `<div style="font-size:12px;color:var(--text-subtle)">${L('None earned', '暂无获得')}</div>`
-              }
-            </div>
-          `;
-        })
-        .join('')}
-    </div>
-  `;
+function updateLeaderboardKbFocus(delta) {
+  const rows = [...document.querySelectorAll('#lb-tbody tr[data-pid]')];
+  if (!rows.length) return;
+  if (STATE.kbRowIndex < 0) STATE.kbRowIndex = delta > 0 ? 0 : rows.length - 1;
+  else STATE.kbRowIndex = Math.max(0, Math.min(rows.length - 1, STATE.kbRowIndex + delta));
+  rows.forEach((tr, i) => tr.classList.toggle('kb-focus', i === STATE.kbRowIndex));
+  rows[STATE.kbRowIndex]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
+/* ===========================
+   SLIDE-OVER PLAYER DOSSIER (MODULARIZED IN views_dossier.js)
+   =========================== */
 async function openDossier(pid) {
   const wasOpen = Boolean(STATE.dossierId);
   STATE.dossierId = pid;
-  if (!wasOpen) pushOverlayHistory('dossier', { pid });
-  else {
+  if (!wasOpen) {
+    STATE.lastFocusedEl = document.activeElement;
+    pushOverlayHistory('dossier', { pid });
+  } else {
     try {
       if (window.history?.state?.psiOverlay === 'dossier') {
         window.history.replaceState({ psiOverlay: 'dossier', view: STATE.activeView, pid }, '');
@@ -1346,6 +1343,7 @@ async function openDossier(pid) {
     if (STATE.dossierId !== pid) return;
   }
   renderDossier(pid);
+  if (!wasOpen) setTimeout(() => document.getElementById('dos-btn-close')?.focus(), 15);
   if (STATE.activeView === 'leaderboard') renderLeaderboard();
 }
 
@@ -1357,6 +1355,7 @@ function closeDossier(fromPop = false) {
   bd.setAttribute('aria-hidden', 'true');
   if (wasOpen && !fromPop) popOverlayHistoryIfActive('dossier');
   renderLeaderboard();
+  restoreLastFocus();
 }
 
 function stepDossierRank(delta) {
@@ -1368,300 +1367,36 @@ function stepDossierRank(delta) {
 }
 
 function renderDossier(pid) {
-  const p = STATE.byId.get(pid);
-  if (!p) return;
-  const maxYr = activeMaxYear();
-  const { primeRaw, cum, mean, aVals, usedSeasons } = computeSeasonAbilityRaw(p.s, STATE.weights, p.act === 1, STATE.includeLive, hasLivePlayoffs(), maxYr);
-  const dimLabels = getDimLabels();
-  const rankIdx = STATE.ranked.findIndex((x) => x.id === pid);
-  const hasPrev = rankIdx > 0;
-  const hasNext = rankIdx >= 0 && rankIdx < STATE.ranked.length - 1;
-
-  const effTo = p._to || p.to;
-  const effSn = usedSeasons.length;
-  const liveShiftTxt = !maxYr && STATE.includeLive && p._hasLive && p.rc > 0 && p.rc !== p.r
-    ? ` · ${L('26-27 Shift', '26-27 变动')}: ${p.rc - p.r > 0 ? '+' + (p.rc - p.r) : (p.rc - p.r)}`
-    : '';
-  const draftTag = p.dy ? `<span class="tag tag-pos">${L(`Draft ${p.dy} #${p.dp}`, `${p.dy}届 第${p.dp}顺位`)}</span>` : '';
-  const estPoNoteTag = p._hasEstPo
-    ? `<span class="tag tag-estpo" title="${L('Pre-1977 playoffs lack box-derived RAPTOR/NBA.com PO logs; estimated conservatively from RS Z at 65% RS / 35% Est. PO with zero honors leakage', '1977年前缺乏高阶季后赛记录；严格基于常规赛Z值按 65%常规赛 / 35%估算季后赛 折算，零荣誉泄漏')}">${L('Pre-77 Est. PO', '77前估算季后赛')}</span>`
-    : '';
-  const poElevTxt = p._poElevQual && p._poElev !== null ? `${p._poElev >= 0 ? '+' : ''}${p._poElev.toFixed(2)}` : '–';
-  const poElevCol = p._poElevQual && p._poElev >= 0.25 ? 'var(--green)' : (p._poElevQual && p._poElev <= -0.25 ? 'var(--nba-red)' : 'var(--text)');
-  const pctStr = p._pct !== undefined ? (isZh() ? `历史 ${p._pct.toFixed(2)}% 分位` : `${p._pct.toFixed(2)}th pct`) : '';
-  const pDisp = playerDisplayName(p);
-  const pin = pinBtnMeta(p.id);
-  const tab = STATE.dossierTab || 'overview';
-
-  let bodyHtml = '';
-  if (tab === 'overview') {
-    const radarSvg = renderRadarSVG(
-      [
-        { label: L('Peak-5 Seasons', '巅峰 5 季'), dims: p.pd, stroke: '#1D428A', fill: 'rgba(29, 66, 138, 0.16)' },
-        { label: L('Full Career', '完整生涯'), dims: p.cd, stroke: '#64748B', fill: 'rgba(100, 116, 139, 0.10)', dashed: true },
-      ],
-      265
-    );
-    const trajSvg = renderCareerTrajectorySVG(usedSeasons, aVals, 740, 215);
-    bodyHtml = `
-      <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">
-        <div class="kpi-box">
-          <div class="kpi-label">${L('7-Yr Prime Kernel', '7年巅峰核')}</div>
-          <div class="kpi-val num">${p._pk.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${primeRaw.toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.peak_share * 100)}%</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Career Longevity', '生涯累积')}</div>
-          <div class="kpi-val num">${p._cm.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${cum.toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.cum_share * 100)}%</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Bayesian Consistency', '贝叶斯稳定')}</div>
-          <div class="kpi-val num">${p._mn.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${mean.toFixed(2)} · ${L('Prior', '先验')} +${(STATE.weights.bayes_prior ?? 6).toFixed(1)}y</div>
-        </div>
-      </div>
-
-      <div class="section-block">
-        <div class="section-head">
-          <h3>${L('5-Dimension Orthogonal Era-Adjusted Skill Profile', '五维正交时代校准能力画像')}</h3>
-          <span class="brand-meta">${L('Peak-5 (Blue) vs. Full Career (Dashed)', '巅峰 5 季（蓝色）vs 完整生涯（虚线）')}</span>
-        </div>
-        <div class="two-col">
-          <div>${radarSvg}</div>
-          <div>
-            <table class="h2h-table">
-              <thead>
-                <tr><th>${L('Skill Dimension', '能力维度')}</th><th class="r">${L('Peak-5 (SD)', '巅峰 5 季 (SD)')}</th><th class="r">${L('Full Career (SD)', '完整生涯 (SD)')}</th></tr>
-              </thead>
-              <tbody>
-                ${dimLabels
-                  .map(
-                    (lbl, i) => `
-                    <tr>
-                      <td>${lbl}</td>
-                      <td class="r num" style="color:${p.pd[i] < 0 ? 'var(--nba-red)' : 'var(--nba-blue)'};font-weight:700">${p.pd[i] >= 0 ? '+' : ''}${p.pd[i].toFixed(2)}</td>
-                      <td class="r num" style="color:${p.cd[i] < 0 ? 'var(--nba-red)' : 'var(--text-muted)'}">${p.cd[i] >= 0 ? '+' : ''}${p.cd[i].toFixed(2)}</td>
-                    </tr>`
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-            <div style="margin-top:8px;font-size:11.5px;color:var(--text-subtle)">
-              ${L('Unit-variance standardized (μ=0, σ=1 per season) with zero defense double-counting: Off. Impact uses OBPM + OWS/48 + RAPTOR Off; Defense uses DBPM + DWS/48 + RAPTOR Def + STL/BLK + Team Rel DRtg.', '各维度按单赛季单位方差标准化（μ=0, σ=1）且杜绝防守重复计分：进攻影响力仅采用 OBPM + OWS/48 + RAPTOR 进攻；防守仅采用 DBPM + DWS/48 + RAPTOR 防守 + 抢断盖帽与球队相对防守效率。')}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="section-block">
-        <div class="section-head">
-          <h3>${L('Full-Career Season Trajectory (Every Season Included)', '完整生涯逐季实力曲线（纳入每一赛季）')}</h3>
-          <span class="brand-meta">${L('Hover or tap bars for RS / PO / rTS% breakdown', '悬停或点击柱状图查看常规赛 / 季后赛 / 相对真实命中率明细')}</span>
-        </div>
-        ${trajSvg}
-        <div class="legend-row">
-          ${(() => {
-            const hasLiveS = usedSeasons.some((s, i) => aVals[i] >= 0 && (s[17] || 0) > 0);
-            const hasModPo = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && s[1] === 0 && s[5] > 0);
-            const hasPre76 = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && s[1] >= 3 && s[5] > 0);
-            const hasAba = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && (s[1] === 1 || s[1] === 2));
-            const hasMiss = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && !(s[1] === 1 || s[1] === 2) && s[5] <= 0);
-            const hasNeg = aVals.some((a) => a < 0);
-            const items = [];
-            if (hasLiveS) items.push(`<span><i class="legend-dot" style="background:#0F8A5F"></i>${L('Live 2026–27 (Provisional)', '2026–27 实时（试运行）')}</span>`);
-            if (hasModPo) items.push(`<span><i class="legend-dot" style="background:#1D428A"></i>${L('Modern NBA Playoff', '现代 NBA 季后赛')}</span>`);
-            if (hasPre76) items.push(`<span><i class="legend-dot" style="background:#526DA1"></i>${L('Pre-1977 Est. PO (65/35)', '1977 前估算季后赛 (65/35)')}</span>`);
-            if (hasAba) items.push(`<span><i class="legend-dot" style="background:#991B3A"></i>${L('ABA Season', 'ABA 赛季')}</span>`);
-            if (hasMiss) items.push(`<span><i class="legend-dot" style="background:#9AA5B8"></i>${L('Missed Playoffs', '未进季后赛')}</span>`);
-            if (hasNeg) items.push(`<span><i class="legend-dot" style="background:#C8102E"></i>${L('Negative Season', '负贡献赛季')}</span>`);
-            return items.join('');
-          })()}
-        </div>
-      </div>
-    `;
-  } else if (tab === 'honors') {
-    const ringMetaList = (p.rm || []).filter((rm) => !maxYr || rm[0] <= maxYr);
-    const archClass = (arch) =>
-      arch === 'Solo Carry' ? 'arch-solo' : arch === 'Big Three' ? 'arch-big3' : arch === 'Ensemble' ? 'arch-ens' : 'arch-duo';
-    const ringContextHtml = ringMetaList.length
-      ? `
-        <div style="margin-bottom:14px">
-          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.03em">
-            ${L('Context-Weighted Championship Breakdown (Playoff Share × Teammate Support)', '总冠军含金量拆解（季后赛贡献占比 × 队友配置难度）')}
-          </div>
-          <div class="ring-context-grid">
-            ${ringMetaList
-              .map(
-                ([yr, tm, arch, pts]) => `
-              <span class="ring-chip ${archClass(arch)}" title="${yr} ${tm} (${getArchetypeLabel(arch)}) — ${L('Context-weighted championship value before era/availability scaling', '按季后赛贡献度与队友配置加权后的单冠基础分')}">
-                <strong class="num">${yr} ${esc(tm)}</strong>
-                <span>${esc(getArchetypeLabel(arch))}</span>
-                <strong class="num" style="color:var(--text)">${Number(pts).toFixed(1)} ${L('pts', '分')}</strong>
-              </span>`
-              )
-              .join('')}
-          </div>
-        </div>`
-      : '';
-    bodyHtml = `
-      <div class="section-block">
-        <div class="section-head">
-          <h3>${L('Complete Official NBA.com & ABA Honors Ledger', 'NBA 官方与 ABA 完整生涯荣誉账本')}</h3>
-          <span class="brand-meta">${L('Avail×Era Calibrated', '时代与奖项池校准')}: ${p._hraw.toFixed(1)} ${L('pts', '分')} · ${L('Honors Index', '荣誉指数')}: ${p._hn.toFixed(1)}</span>
-        </div>
-        ${ringContextHtml}
-        ${renderHonorsLedgerHTML(p)}
-      </div>
-    `;
-  } else {
-    bodyHtml = `
-      <div class="section-block">
-        <div class="section-head">
-          <h3>${L(`Season-by-Season Log (${effSn} Seasons)`, `逐赛季数据明细（共 ${effSn} 季）`)}</h3>
-          <span class="brand-meta">${L(`RS ${Math.round(STATE.weights.rs_share * 100)}% / PO ${Math.round(STATE.weights.po_share * 100)}% (Pre-77 Est. PO capped at 35%)`, `常规赛 ${Math.round(STATE.weights.rs_share * 100)}% / 季后赛 ${Math.round(STATE.weights.po_share * 100)}%（77年前估算季后赛上限 35%）`)}</span>
-        </div>
-        <div style="overflow-x:auto">
-          <table class="season-mini-table">
-            <thead>
-              <tr>
-                <th>${L('Yr', '年份')}</th><th>${L('Era', '时代')}</th><th>${L('Tm', '球队')}</th><th class="r">${L('G', '场')}</th><th class="r">MP</th><th class="r">${L('PO MP', '季后分')}</th>
-                <th class="r">PPG</th><th class="r">RPG</th><th class="r">APG</th><th class="r">rTS%</th>
-                <th class="r">${L('RS Z', '常规Z')}</th><th class="r">${L('PO Z', '季后Z')}</th><th class="r">${L('Season A', '赛季A')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${usedSeasons
-                .map((s, idx) => {
-                  const ph = s[1];
-                  const isLiveRow = (s[17] || 0) > 0;
-                  const isEstPo = s[19] === 1;
-                  const lg = isLiveRow ? L('LIVE', '实时') : getPhaseShort(ph);
-                  const a = aVals[idx];
-                  const rts = s[16] !== undefined ? s[16] : 0;
-                  const lgColor = isLiveRow ? '#0F8A5F' : (ph === 1 || ph === 2 ? 'var(--teal)' : ph >= 3 ? 'var(--nba-blue)' : 'var(--text-subtle)');
-                  const poCell = s[5] > 0
-                    ? `${s[14].toFixed(2)}${isEstPo ? `<span class="tag-estpo" title="${L('Zero-leakage pre-1977 RS-estimated playoff rating (65/35 blend)', '1977年前基于常规赛估算的零泄漏季后赛评分（65/35折算）')}">${L('Est', '估')}</span>` : ''}`
-                    : '–';
-                  return `
-                    <tr ${isLiveRow ? 'style="background:#ECFDF5"' : ''}>
-                      <td class="num">${s[0]}</td>
-                      <td class="num" style="color:${lgColor};font-weight:700">${lg}</td>
-                      <td class="num">${esc(s[2])}</td>
-                      <td class="r num">${s[3]}</td>
-                      <td class="r num">${s[4]}</td>
-                      <td class="r num" style="color:${s[5] === 0 ? 'var(--text-subtle)' : 'inherit'}">${s[5] || (isLiveRow ? L('Live', '实时') : '–')}</td>
-                      <td class="r num">${s[6].toFixed(1)}</td>
-                      <td class="r num">${s[7].toFixed(1)}</td>
-                      <td class="r num">${s[8].toFixed(1)}</td>
-                      <td class="r num" style="color:${rts < -1.5 ? 'var(--nba-red)' : rts > 2.5 ? 'var(--green)' : 'inherit'}">${rts >= 0 ? '+' : ''}${rts.toFixed(1)}</td>
-                      <td class="r num">${s[12].toFixed(2)}</td>
-                      <td class="r num">${poCell}</td>
-                      <td class="r num" style="font-weight:700;color:${a < 0 ? 'var(--nba-red)' : 'var(--text)'}">${a >= 0 ? '+' : ''}${a.toFixed(2)}</td>
-                    </tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  const el = document.getElementById('dossier-content');
-  el.innerHTML = `
-    <div class="drawer-sticky-top">
-      <div class="drawer-header">
-        <div class="drawer-title-row">
-          <div style="min-width:0;flex:1">
-            <h2 class="drawer-title">
-              <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
-              <span>${esc(pDisp)}</span>
-              ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
-            </h2>
-            <div class="drawer-sub">
-              <span class="tag tag-pos">${esc(p.pos)}</span>
-              ${draftTag}
-              ${p.pm === 0 ? `<span class="tag tag-pre">${L('Pre-Merger', '合并前')}</span>` : ''}
-              ${estPoNoteTag}
-              ${p.aba ? `<span class="tag tag-aba">ABA + NBA</span>` : ''}
-              ${!maxYr && STATE.includeLive && p._hasLive ? `<span class="tag tag-live">${L('Provisional 2026–27', '2026–27 试运行')}</span>` : (p.act ? `<span class="tag tag-act">${L('Active', '现役')}</span>` : '')}
-              <span class="num">${p.fr}–${effTo} (${effSn}${L('y', '季')} · ${p.g.toLocaleString()} ${L('G', '场')} · ${Math.round(p._poMpEff || p.pomp).toLocaleString()} ${L('PO min', '季后赛分')}${liveShiftTxt})</span>
-            </div>
-          </div>
-          <button id="dos-btn-close" class="btn btn-sm btn-ghost drawer-close-btn" type="button" aria-label="${L('Close Dossier', '关闭档案')}">✕</button>
-        </div>
-        <div class="drawer-action-bar">
-          <button id="dos-btn-prev" class="btn btn-sm" type="button" ${hasPrev ? '' : 'disabled'} title="${L('Previous Ranked Player (←)', '上一位排名球员 (←)')}">← ${L('Prev', '上一位')}</button>
-          <button id="dos-btn-next" class="btn btn-sm" type="button" ${hasNext ? '' : 'disabled'} title="${L('Next Ranked Player (→)', '下一位排名球员 (→)')}">${L('Next', '下一位')} →</button>
-          <button id="dos-btn-pin" class="btn btn-sm btn-pin-vs ${pin.cls}" type="button" title="${L('Pin to Compare Dock', '加入对比栏')}">${pin.label}</button>
-          <button id="dos-btn-sim" class="btn btn-sm" type="button" title="${L('Load this star into Simulation Lab Team A', '将此球星直接载入模拟实验室蓝队')}">→ ${L('Sim Lab', '去模拟')}</button>
-          <button id="dos-btn-clone" class="btn btn-sm" type="button">${L('What-If', '假设推演')}</button>
-        </div>
-      </div>
-
-      <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:0">
-        <div class="kpi-box" style="background:var(--nba-blue-soft);border-color:rgba(29,66,138,0.28)">
-          <div class="kpi-label" style="color:var(--nba-blue)">${L('Total PSI', '综合 PSI')}</div>
-          <div class="kpi-val num" style="color:var(--nba-blue)">${p._psi.toFixed(2)}</div>
-          <div class="kpi-sub">${pctStr}</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Ability Index', '球场硬实力')} (${Math.round(STATE.weights.ability_share * 100)}%)</div>
-          <div class="kpi-val num" style="color:var(--nba-blue)">${p._ab.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Prm', '峰')} ${p._pk.toFixed(0)} · ${L('Lon', '累')} ${p._cm.toFixed(0)} · ${L('Cs', '稳')} ${p._mn.toFixed(0)}</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Honors Index', '官方荣誉')} (${Math.round(STATE.weights.honors_share * 100)}%)</div>
-          <div class="kpi-val num" style="color:var(--nba-red)">${p._hn.toFixed(1)}</div>
-          <div class="kpi-sub">${p._rings}${L('R', '冠')} · ${p._fmvp}FMVP · ${p._mvp}MVP</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Playoff Elev.', '季后赛跃升')}</div>
-          <div class="kpi-val num" style="color:${poElevCol}">${poElevTxt}</div>
-          <div class="kpi-sub">${L('OLS Residual (SD)', 'OLS 残差 (SD)')}</div>
-        </div>
-      </div>
-
-      <div class="dossier-tabs" role="tablist">
-        <button class="dossier-tab ${tab === 'overview' ? 'active' : ''}" data-dtab="overview">${esc(t('dos_tab_overview'))}</button>
-        <button class="dossier-tab ${tab === 'honors' ? 'active' : ''}" data-dtab="honors">${esc(t('dos_tab_honors'))} (${p._rings}${L('R', '冠')})</button>
-        <button class="dossier-tab ${tab === 'seasons' ? 'active' : ''}" data-dtab="seasons">${esc(t('dos_tab_seasons'))} (${effSn})</button>
-      </div>
-    </div>
-
-    <div class="drawer-scroll-body">
-      ${bodyHtml}
-    </div>
-  `;
-
-  document.getElementById('dos-btn-close').addEventListener('click', closeDossier);
-  document.getElementById('dos-btn-prev').addEventListener('click', () => stepDossierRank(-1));
-  document.getElementById('dos-btn-next').addEventListener('click', () => stepDossierRank(1));
-  document.getElementById('dos-btn-pin').addEventListener('click', () => pinPlayerToDock(p.id));
-  document.getElementById('dos-btn-sim').addEventListener('click', () => {
-    const slotIdx = Math.max(0, SLOTS_5V5.findIndex((sl) => isNaturalForSlot(p.pos, sl, p)));
-    STATE.sim5v5.subtab = 'matchup';
-    STATE.sim5v5.activePreset = '';
-    STATE.sim5v5.teamA[slotIdx] = { id: p.id, ver: 'prime' };
-    STATE.sim5v5.teamAName = L(`${playerDisplayName(p)}'s Squad`, `${playerDisplayName(p)} 领衔蓝队`);
-    STATE.sim5v5.lastSeries = null;
-    STATE.sim5v5.lastMC = null;
-    closeDossier();
-    switchView('sim5v5');
-    showToast(L(`Placed ${playerDisplayName(p)} (${SLOTS_5V5[slotIdx]}) into Simulation Lab Team A!`, `已将 ${playerDisplayName(p)}（${SLOTS_5V5[slotIdx]}）放入模拟实验室蓝队！`));
+  renderDossierView(document.getElementById('dossier-content'), pid, STATE, {
+    activeMaxYear,
+    hasLivePlayoffs,
+    pinBtnMeta,
+    closeDossier: () => closeDossier(),
+    stepDossierRank,
+    pinPlayerToDock,
+    openShareCard: (p) => openPlayerShareCard(p),
+    sendToSim: (p) => {
+      const slotIdx = Math.max(0, SLOTS_5V5.findIndex((sl) => isNaturalForSlot(p.pos, sl, p)));
+      STATE.sim5v5.subtab = 'matchup';
+      STATE.sim5v5.activePreset = '';
+      STATE.sim5v5.teamA[slotIdx] = { id: p.id, ver: 'prime' };
+      STATE.sim5v5.teamAName = L(`${playerDisplayName(p)}'s Squad`, `${playerDisplayName(p)} 领衔蓝队`);
+      STATE.sim5v5.lastSeries = null;
+      STATE.sim5v5.lastMC = null;
+      closeDossier();
+      switchView('sim5v5');
+      showToast(L(`Placed ${playerDisplayName(p)} (${SLOTS_5V5[slotIdx]}) into Simulation Lab Team A!`, `已将 ${playerDisplayName(p)}（${SLOTS_5V5[slotIdx]}）放入模拟实验室蓝队！`));
+    },
+    cloneToWhatIf: (targetPid) => {
+      clonePlayerIntoWhatIf(targetPid);
+      closeDossier();
+      switchView('whatif');
+    },
+    onTabChange: (dtab, targetPid) => {
+      STATE.dossierTab = dtab;
+      renderDossier(targetPid);
+    },
   });
-  document.getElementById('dos-btn-clone').addEventListener('click', () => {
-    clonePlayerIntoWhatIf(p.id);
-    closeDossier();
-    switchView('whatif');
-  });
-  el.querySelectorAll('.dossier-tab').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      STATE.dossierTab = btn.dataset.dtab;
-      renderDossier(pid);
-    })
-  );
 }
 
 /* ===========================
@@ -1846,6 +1581,10 @@ function renderCompare() {
       </div>
     </div>
   `;
+  const h2hShareBtn = document.getElementById('btn-h2h-share');
+  if (h2hShareBtn) {
+    h2hShareBtn.addEventListener('click', () => openH2HShareCard(pA, pB));
+  }
 }
 
 /* ===========================
@@ -2245,9 +1984,11 @@ function buildWeightLabUI() {
 }
 
 function syncLabTabUI() {
-  document.querySelectorAll('#lab-subtabs .lab-subtab').forEach((b) =>
-    b.classList.toggle('active', b.dataset.ltab === STATE.labTab)
-  );
+  document.querySelectorAll('#lab-subtabs .lab-subtab').forEach((b) => {
+    const active = b.dataset.ltab === STATE.labTab;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
   document.querySelectorAll('#lab-sliders-col .lab-tab-pane').forEach((pane) => {
     pane.hidden = pane.dataset.ltabPane !== STATE.labTab;
   });
@@ -2418,7 +2159,7 @@ function renderLabPreview() {
 }
 
 /* ===========================
-   VIEW 4: WHAT-IF CALCULATOR
+   VIEW 4: WHAT-IF CALCULATOR (MODULARIZED IN views_whatif.js)
    =========================== */
 function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) {
   const p = STATE.byId.get(pid);
@@ -2447,276 +2188,21 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
   renderWhatIfResult();
 }
 
-const WHATIF_SEASON_ARCHETYPES = {
-  mvp: {
-    en: '+ MVP Peak', zh: '+ MVP 巅峰季',
-    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 76, 2780, 740, 29.5, 9.0, 7.5, 63.0, 11.0, 15.5, 3.6, 1.0, 3.4, 1.0, 5.5, 0, null, 0, 76, pos],
-  },
-  allnba: {
-    en: '+ All-NBA', zh: '+ 最佳阵主力季',
-    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 74, 2650, 560, 25.5, 7.0, 5.8, 60.5, 7.0, 11.5, 2.5, 1.0, 2.3, 1.0, 3.0, 0, null, 0, 74, pos],
-  },
-  allstar: {
-    en: '+ All-Star', zh: '+ 全明星季',
-    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 72, 2480, 360, 21.5, 6.0, 4.5, 58.5, 4.2, 8.2, 1.6, 1.0, 1.4, 0.86, 1.5, 0, null, 0, 72, pos],
-  },
-  twilight: {
-    en: '+ Twilight', zh: '+ 生涯末期季',
-    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 60, 1650, 0, 13.5, 4.2, 3.0, 53.5, 0.2, 3.2, -0.2, 0.91, 0.0, 0.0, -2.0, 0, null, 0, 20, pos],
-  },
-};
-
-const DECIMAL_HONOR_KEYS = new Set(['champ_role', 'dynasty_bonus', 'finals_app', 'mvp_share_rem', 'dpoy_share_rem', 'all_star']);
-
-function renderWhatIfHonorField(it, wi) {
-  const k = it.key;
-  const isDec = DECIMAL_HONOR_KEYS.has(k);
-  const rawVal = Number(wi.honors[k] || 0);
-  const dispVal = isDec ? Number(rawVal.toFixed(2)) : Math.round(rawVal);
-  const lbl = isZh() && HONOR_ITEM_ZH[k] ? HONOR_ITEM_ZH[k] : it.label;
-  const hint = k === 'champ_role'
-    ? `<span class="wi-field-hint">${L('1.0 ≈ #1 option · 1.35 = solo carry · 0.85 = Big 3', '1.0 ≈ 核心夺冠 · 1.35 单核奇迹 · 0.85 三巨头')}</span>`
-    : k === 'dynasty_bonus'
-      ? `<span class="wi-field-hint">${L('+0.15 repeat · +0.30 3-peat', '两连冠 +0.15 · 三连冠 +0.30')}</span>`
-      : '';
-  return `
-    <label class="honor-input-item">
-      <span>${esc(lbl)}${hint}</span>
-      <input type="number" step="${isDec ? '0.1' : '1'}" min="0" class="wi-h" data-hk="${k}" value="${dispVal}" />
-    </label>`;
-}
-
 function renderWhatIfEditor() {
-  const wi = STATE.whatIf;
-  const col = document.getElementById('wi-editor-col');
-  const primaryGroups = HONOR_GROUPS.filter((g) => ['tier1', 'tier2', 'tier3'].includes(g.id));
-  const extraGroups = HONOR_GROUPS.filter((g) => !['tier1', 'tier2', 'tier3'].includes(g.id));
-  const primaryItems = primaryGroups.flatMap((g) => g.items);
-  const extraItems = extraGroups.flatMap((g) => g.items);
-
-  col.innerHTML = `
-    <div class="panel-card" style="margin-bottom:14px">
-      <div class="section-head">
-        <h3>${L(`Profile & Career Seasons (${wi.seasons.length} Seasons)`, `球星档案与生涯赛季（共 ${wi.seasons.length} 季）`)}</h3>
-        <span class="brand-meta">${L('1-Click Season Archetypes', '一键添加典型赛季模板')}</span>
-      </div>
-      <div style="margin-bottom:10px">
-        <input id="wi-name" class="input" style="width:100%;font-weight:700" value="${esc(wi.name)}" />
-      </div>
-      <div class="wi-arch-bar">
-        ${Object.entries(WHATIF_SEASON_ARCHETYPES)
-          .map(([akey, cfg]) => `<button type="button" class="btn btn-sm ${akey === 'mvp' ? 'btn-primary' : ''} wi-add-arch" data-arch="${akey}">${esc(L(cfg.en, cfg.zh))}</button>`)
-          .join('')}
-      </div>
-      <div style="overflow-x:auto;max-height:360px;overflow-y:auto">
-        <table class="season-mini-table">
-          <thead>
-            <tr>
-              <th>${L('Year', '年份')}</th><th>${L('Era', '时代')}</th><th>${L('Tm', '球队')}</th><th>MP</th><th>${L('PO MP', '季后分')}</th><th>${L('RS Z', '常规Z')}</th><th>${L('PO Z', '季后Z')}</th><th>rTS%</th><th></th>
-            </tr>
-          </thead>
-          <tbody id="wi-seasons-body">
-            ${wi.seasons
-              .map(
-                (s, i) => `
-              <tr>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="0" value="${s[0]}" /></td>
-                <td>
-                  <select class="wi-s" data-i="${i}" data-c="1" style="font-size:11.5px;padding:2px">
-                    <option value="0" ${s[1] === 0 ? 'selected' : ''}>NBA</option>
-                    <option value="1" ${s[1] === 1 ? 'selected' : ''}>${getPhaseShort(1)}</option>
-                    <option value="2" ${s[1] === 2 ? 'selected' : ''}>${getPhaseShort(2)}</option>
-                    <option value="3" ${s[1] === 3 ? 'selected' : ''}>${getPhaseShort(3)}</option>
-                    <option value="4" ${s[1] === 4 ? 'selected' : ''}>${getPhaseShort(4)}</option>
-                    <option value="5" ${s[1] === 5 ? 'selected' : ''}>${getPhaseShort(5)}</option>
-                  </select>
-                </td>
-                <td><input type="text" class="wi-s" data-i="${i}" data-c="2" value="${esc(s[2])}" style="width:46px" /></td>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="4" value="${s[4]}" /></td>
-                <td><input type="number" class="wi-s" data-i="${i}" data-c="5" value="${s[5]}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="12" value="${Number(s[12] || 0).toFixed(2)}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="14" value="${Number(s[14] || 0).toFixed(2)}" /></td>
-                <td><input type="number" step="0.5" class="wi-s" data-i="${i}" data-c="16" value="${Number(s[16] ?? 0).toFixed(1)}" /></td>
-                <td><button class="btn btn-sm btn-ghost wi-del" data-i="${i}" title="${L('Remove season', '删除该赛季')}">✕</button></td>
-              </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="panel-card">
-      <div class="section-head">
-        <h3>${L('Complete Official Career Honors Editor (All 47 Honors)', '完整生涯官方荣誉编辑器（全 47 项）')}</h3>
-        <span class="brand-meta">${L('Tiers 1–3 shown · Tiers 4–6 expandable below', '默认显示第 1–3 档 · 下方可展开第 4–6 档')}</span>
-      </div>
-      <div class="honors-edit-grid">
-        ${primaryItems.map((it) => renderWhatIfHonorField(it, wi)).join('')}
-      </div>
-      <details class="wi-extra-honors">
-        <summary>${L(`Show Tiers 4–6: Stat Leaders, Monthly/Weekly, Intangibles & Meta (${extraItems.length} more)`, `展开第 4–6 档：单项数据王、月/周最佳与元荣誉（共 ${extraItems.length} 项）`)}</summary>
-        <div class="honors-edit-grid">
-          ${extraItems.map((it) => renderWhatIfHonorField(it, wi)).join('')}
-        </div>
-      </details>
-    </div>
-  `;
-
-  document.getElementById('wi-name').addEventListener('input', (e) => {
-    STATE.whatIf.name = e.target.value;
-    STATE.whatIf.titlePair = null;
-    renderWhatIfResult();
-  });
-
-  col.querySelectorAll('.wi-add-arch').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const cfg = WHATIF_SEASON_ARCHETYPES[btn.dataset.arch];
-      if (!cfg) return;
-      const lastYr = wi.seasons.length ? wi.seasons[wi.seasons.length - 1][0] + 1 : 2028;
-      const lastTm = wi.seasons.length ? (wi.seasons[wi.seasons.length - 1][2] || 'PRO') : 'PRO';
-      const lastPos = wi.seasons.length ? (wi.seasons[wi.seasons.length - 1][21] || wi.basePlayer?.pos || 'SF') : 'SF';
-      wi.seasons.push(cfg.row(lastYr, lastTm, lastPos));
+  renderWhatIfEditorView(document.getElementById('wi-editor-col'), STATE, {
+    onFullUpdate: () => {
       renderWhatIfEditor();
       renderWhatIfResult();
-    });
-  });
-
-  col.querySelectorAll('.wi-del').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      wi.seasons.splice(Number(btn.dataset.i), 1);
-      renderWhatIfEditor();
-      renderWhatIfResult();
-    });
-  });
-
-  col.querySelectorAll('.wi-s').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const i = Number(inp.dataset.i);
-      const c = Number(inp.dataset.c);
-      const s = wi.seasons[i];
-      if (c === 2) {
-        s[2] = inp.value.toUpperCase();
-      } else {
-        const v = parseFloat(inp.value) || 0;
-        s[c] = c === 0 || c === 1 || c === 4 || c === 5 ? Math.round(v) : v;
-        if (c === 4) s[13] = Math.min(1.0, Math.sqrt(Math.max(0, s[4]) / 2000.0));
-        if (c === 5) s[15] = s[5] > 0 ? Math.min(1.0, Math.pow(s[5] / 520.0, 0.42)) : 0;
-      }
-      renderWhatIfResult();
-    });
-  });
-
-  col.querySelectorAll('.wi-h').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const k = inp.dataset.hk;
-      wi.honors[k] = Math.max(0, parseFloat(inp.value) || 0);
-      renderWhatIfResult();
-    });
+    },
+    onResultUpdate: () => renderWhatIfResult(),
   });
 }
 
 function renderWhatIfResult() {
-  const wi = STATE.whatIf;
-  const res = evaluateCustomPlayer(
-    wi.seasons,
-    wi.honors,
-    STATE.weights,
-    STATE.benchmarks,
-    STATE.ranked,
-    wi.isActive,
-    STATE.includeLive,
-    hasLivePlayoffs(),
-    {
-      basePlayer: wi.basePlayer || null,
-      baseHonors: wi.baseHonors || null,
-      honorKeys: STATE.db?.meta?.honor_keys || null,
-      honorAvail: STATE.db?.meta?.honor_avail || null,
-      completedSeason: completedSeason(),
-    }
-  );
-  const trajSvg = renderCareerTrajectorySVG(res.usedSeasons, res.aVals, 480, 175);
-  const baseP = wi.basePlayer ? STATE.byId.get(wi.basePlayer.id) : null;
-  let deltaBannerHtml = '';
-  if (baseP && baseP._rank) {
-    const rkDelta = baseP._rank - res.estRank;
-    const psiDelta = res.psi - baseP._psi;
-    const cls = rkDelta > 0 || psiDelta > 0.05 ? 'is-up' : (rkDelta < 0 || psiDelta < -0.05 ? 'is-dn' : '');
-    const rkTag = rkDelta > 0 ? `▲${rkDelta}` : (rkDelta < 0 ? `▼${Math.abs(rkDelta)}` : L('No Rank Change', '排名不变'));
-    deltaBannerHtml = `
-      <div class="wi-delta-banner ${cls}">
-        <span class="num">${L('Real', '真实')} #${baseP._rank} → ${L('Projected', '推演')} #${res.estRank} (${rkTag})</span>
-        <span class="num">${psiDelta >= 0 ? '+' : ''}${psiDelta.toFixed(2)} PSI</span>
-      </div>`;
-  }
-
-  document.getElementById('wi-result-col').innerHTML = `
-    <div class="panel-card" style="margin-bottom:14px">
-      <div class="section-head">
-        <h3>${esc(wi.name || L('Custom Player', '自定义球员'))}</h3>
-        <span class="psi-pill num">${L('Projected', '预计排名')} #${res.estRank}</span>
-      </div>
-      ${deltaBannerHtml}
-      <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
-        <div class="kpi-box" style="background:var(--accent-soft);border-color:#BFDBFE">
-          <div class="kpi-label" style="color:var(--accent)">${L('Total PSI', '综合 PSI')}</div>
-          <div class="kpi-val num" style="color:var(--accent)">${res.psi.toFixed(2)}</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Ability', '球场实力')}</div>
-          <div class="kpi-val num">${res.abIdx.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Prm', '峰')} ${res.pkN.toFixed(0)} · ${L('Cum', '累')} ${res.cmN.toFixed(0)} · ${L('Cs', '稳')} ${res.mnN.toFixed(0)}</div>
-        </div>
-        <div class="kpi-box">
-          <div class="kpi-label">${L('Honors', '荣誉指数')}</div>
-          <div class="kpi-val num" style="color:var(--amber)">${res.hnIdx.toFixed(1)}</div>
-          <div class="kpi-sub">${res.hraw.toFixed(1)} ${L('raw pts', '原始分')}</div>
-        </div>
-      </div>
-      ${trajSvg}
-    </div>
-
-    <div class="panel-card">
-      <div class="section-head">
-        <h3>${L('Nearest Historical Neighbors', '相邻历史参照球员')}</h3>
-        <span class="brand-meta">${L(`In current ${STATE.ranked.length.toLocaleString()}-player scope`, `当前 ${STATE.ranked.length.toLocaleString()} 人池中定位`)}</span>
-      </div>
-      <table class="season-mini-table">
-        <thead><tr><th>${L('Rk', '排名')}</th><th>${L('Player', '球员')}</th><th class="r">PSI</th><th class="r">${L('Abil', '实力')}</th><th class="r">${L('Hon', '荣誉')}</th></tr></thead>
-        <tbody>
-          ${(() => {
-            const customRowHtml = `<tr style="background:var(--accent-soft);font-weight:700">
-              <td class="num" style="color:var(--accent)">#${res.estRank}</td>
-              <td style="color:var(--accent)">★ ${esc(wi.name)}</td>
-              <td class="r num" style="color:var(--accent)">${res.psi.toFixed(2)}</td>
-              <td class="r num">${res.abIdx.toFixed(1)}</td>
-              <td class="r num">${res.hnIdx.toFixed(1)}</td>
-            </tr>`;
-            let inserted = false;
-            const out = [];
-            for (const p of res.neighbors) {
-              if (!inserted && p._rank >= res.estRank) {
-                out.push(customRowHtml);
-                inserted = true;
-              }
-              const shifted = p._rank >= res.estRank;
-              const dispRk = shifted ? p._rank + 1 : p._rank;
-              const shiftTag = shifted ? ' <span class="rank-shift-dn" title="' + esc(L('Displaced down 1 spot by custom entry', '因自定义球员插入顺延 1 位')) + '">↓1</span>' : '';
-              out.push(`<tr>
-                <td class="num">#${dispRk}${shiftTag}</td>
-                <td>${esc(playerDisplayName(p))}</td>
-                <td class="r num">${p._psi.toFixed(2)}</td>
-                <td class="r num">${p._ab.toFixed(1)}</td>
-                <td class="r num">${p._hn.toFixed(1)}</td>
-              </tr>`);
-            }
-            if (!inserted) out.push(customRowHtml);
-            return out.join('');
-          })()}
-        </tbody>
-      </table>
-    </div>
-  `;
+  renderWhatIfResultView(document.getElementById('wi-result-col'), STATE, {
+    hasLivePlayoffs,
+    completedSeason,
+  });
 }
 
 /* ===========================
@@ -2778,7 +2264,7 @@ function renderSavedProfilesBar() {
       STATE.weights = sanitizeWeights(hit.weights, STATE.defaults);
       buildWeightLabUI();
       recomputeAndRender();
-      showToast(`Loaded saved formula profile "${hit.name}".`);
+      showToast(L(`Loaded saved formula profile "${hit.name}".`, `已载入已保存的公式配置「${hit.name}」。`));
     })
   );
   el.querySelectorAll('.prof-del').forEach((btn) =>
@@ -3170,9 +2656,11 @@ function renderRulesPanel() {
 
 function syncLabPreviewTabUI() {
   const active = STATE.labPreviewTab || 'top15';
-  document.querySelectorAll('#lab-preview-tabs .lab-ptab').forEach((b) =>
-    b.classList.toggle('active', b.dataset.ptab === active)
-  );
+  document.querySelectorAll('#lab-preview-tabs .lab-ptab').forEach((b) => {
+    const isAct = b.dataset.ptab === active;
+    b.classList.toggle('active', isAct);
+    b.setAttribute('aria-selected', String(isAct));
+  });
   document.querySelectorAll('#lab-inspector-card .lab-ppane').forEach((pane) => {
     const show = pane.dataset.ppane === active;
     pane.classList.toggle('active', show);
@@ -3187,15 +2675,19 @@ function syncSubbarsUI() {
   if (rBar) {
     rBar.hidden = grp !== 'rankings';
     const rActive = STATE.activeView === 'leaderboard' ? 'leaderboard' : STATE.franchiseSubtab;
-    rBar.querySelectorAll('.subbar-tab').forEach((b) =>
-      b.classList.toggle('active', b.dataset.rsub === rActive)
-    );
+    rBar.querySelectorAll('.subbar-tab').forEach((b) => {
+      const isAct = b.dataset.rsub === rActive;
+      b.classList.toggle('active', isAct);
+      b.setAttribute('aria-selected', String(isAct));
+    });
   }
   if (fBar) {
     fBar.hidden = grp !== 'formula';
-    fBar.querySelectorAll('.subbar-tab').forEach((b) =>
-      b.classList.toggle('active', b.dataset.fsub === STATE.activeView)
-    );
+    fBar.querySelectorAll('.subbar-tab').forEach((b) => {
+      const isAct = b.dataset.fsub === STATE.activeView;
+      b.classList.toggle('active', isAct);
+      b.setAttribute('aria-selected', String(isAct));
+    });
   }
 }
 
@@ -3232,9 +2724,11 @@ async function switchView(viewId, fromPop = false) {
   const prevView = STATE.activeView;
   STATE.activeView = viewId;
   const grp = navGroupOf(viewId);
-  document.querySelectorAll('.nav-tab, .mb-tab').forEach((el) =>
-    el.classList.toggle('active', el.dataset.navGroup === grp)
-  );
+  document.querySelectorAll('.nav-tab, .mb-tab').forEach((el) => {
+    const isAct = el.dataset.navGroup === grp;
+    el.classList.toggle('active', isAct);
+    el.setAttribute('aria-selected', String(isAct));
+  });
   document.querySelectorAll('.view-panel').forEach((p) => p.classList.toggle('active', p.id === `view-${viewId}`));
   syncSubbarsUI();
   renderCompareDock();
@@ -3288,7 +2782,14 @@ async function init() {
     STATE.weights = hashWeights ? hashWeights : cloneWeights(db.defaults);
     if (hashWeights) STATE.activePreset = '';
     STATE.dataVersion = db.meta?.live?.data_version || 0;
-    STATE.timeYear = db.meta?.live?.season || 2027;
+    STATE.timeYear = db.meta?.live?.season || db.meta?.completed_season || 2027;
+    const initSl = document.getElementById('sl-time-year');
+    if (initSl) {
+      initSl.max = String(STATE.timeYear);
+      initSl.value = String(STATE.timeYear);
+    }
+    const liveChip = document.querySelector('#time-quick-chips .chip:last-child');
+    if (liveChip) liveChip.dataset.yr = String(STATE.timeYear);
     STATE.byId = new Map();
     for (const p of STATE.players) STATE.byId.set(p.id, p);
 
@@ -3373,14 +2874,14 @@ async function init() {
       const inp = document.getElementById('prof-name-input');
       const nm = (inp.value || '').trim();
       if (!nm) {
-        showToast('Enter a profile name first (e.g. "Ring Culture" or "Two-Way Defense").');
+        showToast(L('Enter a profile name first (e.g. "Ring Culture" or "Two-Way Defense").', '请先输入公式名称（例如「冠军至上」或「攻防一体」）。'));
         inp.focus();
         return;
       }
       saveFormulaProfile(nm, STATE.weights);
       inp.value = '';
       renderSavedProfilesBar();
-      showToast(`Saved custom formula profile "${nm}".`);
+      showToast(L(`Saved custom formula profile "${nm}".`, `已保存自定义公式「${nm}」。`));
     });
     document.getElementById('btn-prof-share').addEventListener('click', async () => {
       const hash = encodeWeightsToHash(STATE.weights, STATE.defaults);
@@ -3388,9 +2889,9 @@ async function init() {
       window.history.replaceState(null, '', hash);
       try {
         await navigator.clipboard.writeText(fullUrl);
-        showToast('Copied shareable formula link to clipboard (URL updated).');
+        showToast(L('Copied shareable formula link to clipboard (URL updated).', '已复制公式分享链接到剪贴板（地址栏已同步更新）。'));
       } catch {
-        showToast('Updated page URL with encoded formula hash — copy from your address bar.');
+        showToast(L('Updated page URL with encoded formula hash — copy from your address bar.', '已将公式参数写入当前网址 — 可直接从地址栏复制分享。'));
       }
     });
     document.getElementById('btn-prof-export').addEventListener('click', () => {
@@ -3416,9 +2917,9 @@ async function init() {
         STATE.activePreset = '';
         buildWeightLabUI();
         recomputeAndRender();
-        showToast(`Imported formula weights from ${file.name}.`);
+        showToast(L(`Imported formula weights from ${file.name}.`, `已从 ${file.name} 导入自定义公式权重。`));
       } catch (err) {
-        showToast(`Invalid JSON file: ${err.message}`);
+        showToast(L(`Invalid JSON file: ${err.message}`, `无效的 JSON 配置文件：${err.message}`));
       }
       e.target.value = '';
     });
@@ -3503,6 +3004,7 @@ async function init() {
         suppressNextPop = false;
         return;
       }
+      if (STATE.shareOpen) { closeShareCard(true); return; }
       if (STATE.cmdOpen) { closeCmdPalette(true); return; }
       if (STATE.liveHubOpen) { closeLiveHub(true); return; }
       if (STATE.dossierId) { closeDossier(true); return; }
@@ -3513,20 +3015,25 @@ async function init() {
 
     // Filter Popover, Time-Travel Drawer & Column Density Controls
     const filterPop = document.getElementById('filter-popover');
-    document.getElementById('btn-filters-pop').addEventListener('click', (e) => {
+    const filtersBtn = document.getElementById('btn-filters-pop');
+    const timeBtn = document.getElementById('btn-time-toggle');
+    filtersBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       STATE.filtersOpen = !STATE.filtersOpen;
       filterPop.hidden = !STATE.filtersOpen;
+      filtersBtn.setAttribute('aria-expanded', String(STATE.filtersOpen));
     });
     document.addEventListener('click', (e) => {
       if (STATE.filtersOpen && !e.target.closest('.popover-anchor')) {
         STATE.filtersOpen = false;
         filterPop.hidden = true;
+        filtersBtn.setAttribute('aria-expanded', 'false');
       }
     });
-    document.getElementById('btn-time-toggle').addEventListener('click', () => {
+    timeBtn.addEventListener('click', () => {
       STATE.timeOpen = !STATE.timeOpen;
       document.getElementById('time-slider-bar').hidden = !STATE.timeOpen;
+      timeBtn.setAttribute('aria-expanded', String(STATE.timeOpen));
     });
     document.getElementById('btn-col-density').addEventListener('click', () => {
       STATE.compactMode = !STATE.compactMode;
@@ -3627,6 +3134,12 @@ async function init() {
       if (e.target.id === 'dossier-backdrop') closeDossier();
     });
     window.addEventListener('keydown', (e) => {
+      // Focus traps for open modal dialogs (WAI-ARIA APG)
+      if (STATE.shareOpen) trapModalFocus(document.querySelector('#share-modal-backdrop .share-modal-dialog'), e);
+      else if (STATE.cmdOpen) trapModalFocus(document.querySelector('#cmd-backdrop .cmd-dialog'), e);
+      else if (STATE.liveHubOpen) trapModalFocus(document.getElementById('live-hub-panel'), e);
+      else if (STATE.dossierId) trapModalFocus(document.querySelector('#dossier-backdrop .drawer'), e);
+
       const tag = (document.activeElement?.tagName || '').toUpperCase();
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -3635,20 +3148,44 @@ async function init() {
         else openCmdPalette();
         return;
       }
-      if (e.key === '/' && !inField && !STATE.cmdOpen) {
+      if (e.key === '/' && !inField && !STATE.cmdOpen && !STATE.shareOpen) {
         e.preventDefault();
         openCmdPalette();
         return;
       }
       if (e.key === 'Escape') {
+        if (STATE.shareOpen) { closeShareCard(); return; }
         if (STATE.cmdOpen) { closeCmdPalette(); return; }
-        if (STATE.filtersOpen) { STATE.filtersOpen = false; filterPop.hidden = true; return; }
+        if (STATE.filtersOpen) { STATE.filtersOpen = false; filterPop.hidden = true; filtersBtn.setAttribute('aria-expanded', 'false'); return; }
         if (STATE.liveHubOpen) { closeLiveHub(); return; }
         if (STATE.dossierId) { closeDossier(); return; }
       }
-      if (STATE.dossierId && !STATE.cmdOpen && !inField) {
+      if (STATE.dossierId && !STATE.cmdOpen && !STATE.shareOpen && !inField) {
         if (e.key === 'ArrowLeft') { e.preventDefault(); stepDossierRank(-1); }
         else if (e.key === 'ArrowRight') { e.preventDefault(); stepDossierRank(1); }
+        return;
+      }
+      // Linear-style Leaderboard keyboard navigation (↑/↓ row focus, Enter Dossier, c Pin Compare)
+      if (STATE.activeView === 'leaderboard' && !STATE.dossierId && !STATE.cmdOpen && !STATE.shareOpen && !STATE.liveHubOpen && !inField) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          updateLeaderboardKbFocus(1);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          updateLeaderboardKbFocus(-1);
+        } else if (e.key === 'Enter' && STATE.kbRowIndex >= 0) {
+          const focusedTr = document.querySelectorAll('#lb-tbody tr[data-pid]')[STATE.kbRowIndex];
+          if (focusedTr?.dataset?.pid) {
+            e.preventDefault();
+            openDossier(focusedTr.dataset.pid);
+          }
+        } else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && STATE.kbRowIndex >= 0) {
+          const focusedTr = document.querySelectorAll('#lb-tbody tr[data-pid]')[STATE.kbRowIndex];
+          if (focusedTr?.dataset?.pid) {
+            e.preventDefault();
+            pinPlayerToDock(focusedTr.dataset.pid);
+          }
+        }
       }
     });
 
@@ -3777,6 +3314,11 @@ async function init() {
     }
     await pollLiveStatus();
     setInterval(pollLiveStatus, 60000);
+
+    // Offline-First PWA Service Worker registration (cache-first immutable chunks + network-first live status)
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol !== 'file:') {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
   } catch (err) {
     if (errBox && errMsg) {
       errMsg.textContent = L(`Unable to load NBA PSI dataset (${err.message}). Check network and retry.`, `无法加载 NBA PSI 数据集（${err.message}），请检查网络后重试。`);

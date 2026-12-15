@@ -49,6 +49,37 @@ jobs:
           python -m unittest discover -s tests -p "test_*.py" -v
           node --test tests/test_js_parity.mjs
 
+      - name: Publish Build Audit & Chunk Telemetry Summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+          manifest = json.loads(pathlib.Path("app/data/manifest.json").read_text(encoding="utf-8"))
+          audit = json.loads(pathlib.Path("data/processed/build_audit_report.json").read_text(encoding="utf-8"))
+          status = json.loads(pathlib.Path("app/data/live_status.json").read_text(encoding="utf-8"))
+          sizes = manifest.get("sizes", {})
+          lines = [
+              "## NBA PSI v1.4 Live Sync & Build Telemetry",
+              "",
+              "| Metric | Value |",
+              "| :--- | ---: |",
+              f"| Live Season | `{status.get('live_season_label', 'N/A')}` (Provider: `{status.get('provider', 'billmill')}`) |",
+              f"| Completed Finals | `{status.get('completed_games', 0)}` (through `{status.get('latest_game_date', '—')}`) |",
+              f"| All-Time / Post-Merger Pool | `{audit.get('alltime_count', 0):,}` / `{audit.get('postmerger_count', 0):,}` |",
+              f"| Live RS Players Tracked | `{audit.get('live_rs_players', 0):,}` (`+{audit.get('live_rookies_added', 0)}` rookies) |",
+              f"| Unresolved Audit Rows | `{audit.get('unresolved_total', 0)}` |",
+              f"| Chunk: `leaderboard` | `{sizes.get('leaderboard', 0):,}` B (`{manifest['chunks'].get('leaderboard', '')}`) |",
+              f"| Chunk: `seasons_modern` | `{sizes.get('seasons_modern', 0):,}` B |",
+              f"| Chunk: `seasons_classic` | `{sizes.get('seasons_classic', 0):,}` B |",
+              "",
+          ]
+          with open(summary_path, "a", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          PY
+
       - name: Commit & push updated live rankings (triggers Netlify auto-redeploy)
         run: |
           git config user.name "nba-psi-sync-bot"

@@ -1,0 +1,53 @@
+/* Reference Netlify Functions v2 + Netlify Blobs Durable CDN Snapshot Proxy (ADR-001)
+ *
+ * Activation steps:
+ *   1. Install `@netlify/blobs` in package.json (`npm install @netlify/blobs`)
+ *   2. Copy this file to `netlify/functions/data-proxy.mjs`
+ *   3. Push live chunks from GitHub Actions into the `psi-live-data` Netlify Blob store
+ *   4. Add a `[[redirects]]` rule in netlify.toml mapping `/data/*` -> `/.netlify/functions/data-proxy/:splat`
+ */
+
+import { getStore } from '@netlify/blobs';
+
+const ALLOWED_KEYS = /^(manifest\.json|live_status\.json|rank_history\.json|chunks\/(leaderboard|seasons_modern|seasons_classic)\.[0-9a-f]{8}\.json)$/;
+
+export default async function handler(req) {
+  const url = new URL(req.url);
+  const rawKey = url.pathname
+    .replace(/^\/\.netlify\/functions\/data-proxy\/?/, '')
+    .replace(/^\/data\/?/, '');
+
+  if (!ALLOWED_KEYS.test(rawKey)) {
+    return new Response(JSON.stringify({ error: 'Not found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  const store = getStore('psi-live-data');
+  const body = await store.get(rawKey, { type: 'text' });
+  if (body === null) {
+    return new Response(JSON.stringify({ error: 'Snapshot not yet published' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  const isImmutableChunk = rawKey.startsWith('chunks/');
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': isImmutableChunk
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=0, must-revalidate',
+      'Netlify-CDN-Cache-Control': isImmutableChunk
+        ? 'public, durable, max-age=31536000, immutable'
+        : 'public, durable, max-age=60, stale-while-revalidate=300',
+    },
+  });
+}
+
+export const config = {
+  path: '/.netlify/functions/data-proxy/*',
+};

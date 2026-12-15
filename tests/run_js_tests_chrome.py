@@ -52,6 +52,8 @@ import {
   buildHistoricalYearLeague, classifySimulatedRing, simulateRegularSeason
 } from '/app/sim5v5.js';
 import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
+import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
+import { generateH2HShareCardDataUrl, generatePlayerShareCardDataUrl } from '/app/shareCard.js';
 
 const results = [];
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -247,6 +249,24 @@ async function runTest(name, fn) {
     for (let i = 0; i < wkRes.rows.length; i++) {
       assert(wkRes.rows[i][0] === db.players[i].id, `Worker rank mismatch at #${i+1}`);
     }
+  });
+
+  await runTest('Phase 4 Canvas 2D Share Card PNGs (Player + H2H) & 250+ Bilingual Top-100 coverage', async () => {
+    assert(Object.keys(PLAYER_NAME_ZH).length >= 250, `PLAYER_NAME_ZH too small: ${Object.keys(PLAYER_NAME_ZH).length}`);
+    for (const p of db.players.slice(0, 100)) {
+      assert(Boolean(PLAYER_NAME_ZH[p.n]), `Top-100 player missing ZH name: ${p.n}`);
+    }
+    const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const fakeState = { db, scope: 'alltime', weights: w, benchmarks };
+    const p1 = ranked[0];
+    const p2 = ranked[1];
+    const urlPlayer = await generatePlayerShareCardDataUrl(p1, fakeState);
+    assert(urlPlayer.startsWith('data:image/png;base64,') && urlPlayer.length > 20000, `Bad player PNG length=${urlPlayer.length}`);
+    setLang('zh');
+    const urlH2H = await generateH2HShareCardDataUrl(p2, p1, fakeState);
+    setLang('en');
+    assert(urlH2H.startsWith('data:image/png;base64,') && urlH2H.length > 20000, `Bad H2H PNG length=${urlH2H.length}`);
+    assert(playerDisplayName({ n: 'Nikola Jokić' }) === 'Nikola Jokić', 'Restored EN lang failed');
   });
 
   window.__TEST_RESULTS__ = results;

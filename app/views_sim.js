@@ -90,19 +90,21 @@ function wireSlotInputs(root, state, onPickPlayer, onChangeVer) {
 /* ===================================================
    SHARED LEAGUE SELECTOR & INLINE 8-MAN ROSTER EDITOR
    =================================================== */
-function renderLeagueControlBar(sim, mode) {
+function renderLeagueControlBar(sim, mode, state) {
   const src = sim.leagueSource || 'year';
   const yr = sim.leagueYear || 2017;
-  const quickYears = [1965, 1972, 1986, 1996, 2001, 2011, 2017, 2023, 2027];
+  const maxYr = state?.db?.meta?.live?.season || state?.db?.meta?.completed_season || 2027;
+  const liveLabel = state?.db?.meta?.live?.season_label || `${maxYr - 1}–${String(maxYr).slice(-2)}`;
+  const quickYears = [1965, 1972, 1986, 1996, 2001, 2011, 2017, 2023, maxYr];
   const allYears = [];
-  for (let y = 2027; y >= 1955; y--) allYears.push(y);
+  for (let y = maxYr; y >= 1955; y--) allYears.push(y);
 
   return `
     <div class="panel-card" style="margin-bottom:12px;padding:12px 14px">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
           <span class="kpi-label">${L('League Pool:', '联赛池:')}</span>
-          <button class="chip chip-sm lg-src-btn ${src === 'year' ? 'active' : ''}" data-src="year">${L('Year-by-Year (1955–2027)', '逐年真实赛季 (1955–2027)')}</button>
+          <button class="chip chip-sm lg-src-btn ${src === 'year' ? 'active' : ''}" data-src="year">${L(`Year-by-Year (1955–${maxYr})`, `逐年真实赛季 (1955–${maxYr})`)}</button>
           <button class="chip chip-sm lg-src-btn ${src === 'dynasties16' ? 'active' : ''}" data-src="dynasties16">${L('16 Greatest Dynasties', '历史 16 大王朝')}</button>
           <button class="chip chip-sm lg-src-btn ${src === 'franchises16' ? 'active' : ''}" data-src="franchises16">${L('16 All-Time Franchises', '16 支队史全明星')}</button>
           <button class="chip chip-sm lg-src-btn ${src === 'decades8' ? 'active' : ''}" data-src="decades8">${L('8 All-Decade Cup', '8 大年代冠军杯')}</button>
@@ -118,10 +120,10 @@ function renderLeagueControlBar(sim, mode) {
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px dashed var(--border)">
           <label class="kpi-label" for="sel-lg-year">${L('Season Year:', '选择赛季年份:')}</label>
           <select id="sel-lg-year" class="select" style="height:28px;font-size:12px;font-family:var(--font-mono);font-weight:700">
-            ${allYears.map((y) => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y === 2027 ? L('2027 (Live 2026–27)', '2027（实时 2026–27）') : `${y - 1}–${String(y).slice(-2)} (${y})`}</option>`).join('')}
+            ${allYears.map((y) => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y === maxYr ? L(`${maxYr} (Live ${liveLabel})`, `${maxYr}（实时 ${liveLabel}）`) : `${y - 1}–${String(y).slice(-2)} (${y})`}</option>`).join('')}
           </select>
           <div style="display:flex;flex-wrap:wrap;gap:4px">
-            ${quickYears.map((qy) => `<button class="chip chip-sm lg-yr-chip ${qy === yr ? 'active' : ''}" data-yr="${qy}">${qy === 2027 ? L('2027 Live', '2027实时') : qy}</button>`).join('')}
+            ${quickYears.map((qy) => `<button class="chip chip-sm lg-yr-chip ${qy === yr ? 'active' : ''}" data-yr="${qy}">${qy === maxYr ? L(`${maxYr} Live`, `${maxYr}实时`) : qy}</button>`).join('')}
           </div>
           <span class="brand-meta" style="margin-left:auto">${L(`${sim.leagueTeams.length} authentic NBA teams reconstructed (8-man rotations)`, `已真实还原 ${sim.leagueTeams.length} 支当年 NBA 球队（8 人轮换）`)}</span>
         </div>`
@@ -804,7 +806,7 @@ function renderBracketMode(container, state, cb) {
   `;
 
   container.innerHTML = `
-    ${renderLeagueControlBar(sim, 'bracket')}
+    ${renderLeagueControlBar(sim, 'bracket', state)}
     <div class="toolbar">
       <button id="btn-br-round" class="btn btn-sm btn-primary" ${br?.complete ? 'disabled' : ''}>${L('Sim Next Round', '模拟下一轮')}</button>
       <button id="btn-br-full" class="btn btn-sm btn-red" ${br?.complete ? 'disabled' : ''}>${L('Sim Full Playoffs', '一键模拟全部季后赛')}</button>
@@ -921,8 +923,8 @@ function renderSeasonMode(container, state, cb) {
               <tr>
                 <th>#</th>
                 <th>${L('Team', '球队')}</th>
-                <th class="r">W–L</th>
-                <th class="r">Pct</th>
+                <th class="r">${L('W–L', '胜–负')}</th>
+                <th class="r">${L('Pct', '胜率')}</th>
                 <th class="r">${L('Diff', '净胜')}</th>
                 <th class="r">${L('Bench', '替补')}</th>
                 <th class="r">${L('Chem', '化学')}</th>
@@ -984,7 +986,7 @@ function renderSeasonMode(container, state, cb) {
   }
 
   container.innerHTML = `
-    ${renderLeagueControlBar(sim, 'season')}
+    ${renderLeagueControlBar(sim, 'season', state)}
     <div class="toolbar">
       <button id="btn-rs-sim" class="btn btn-sm btn-primary">${L('Simulate Full 82-Game Season', '模拟完整 82 场常规赛')}</button>
       ${st ? `<button id="btn-rs-to-po" class="btn btn-sm btn-red">${L('Launch Auto-Seeded Playoffs →', '按此排位开启季后赛 →')}</button>` : ''}

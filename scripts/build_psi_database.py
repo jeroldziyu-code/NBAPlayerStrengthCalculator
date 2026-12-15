@@ -29,18 +29,45 @@ Outputs:
 from __future__ import annotations
 
 import argparse
-import csv
-import hashlib
-import io
 import json
 import math
 import re
-import unicodedata
 from collections import defaultdict
-from datetime import datetime, timezone
 from pathlib import Path
 
-from io_utils import atomic_write_bytes, atomic_write_json, atomic_write_text
+from io_utils import atomic_write_json
+from psi_core import (
+    DEFAULT_WEIGHTS,
+    FRANCHISES_META,
+    MAX_COMPLETED_SEASON,
+    NAME_ALIASES,
+    NON_PLAYER_HONORS,
+    ROOT,
+    SEASON_GAMES,
+    TEAM_ALIAS,
+    ability_phase_mult,
+    build_name_resolver,
+    clamp,
+    compute_pool_po_elevation,
+    era_phase_id,
+    fval,
+    honors_phase_mult,
+    is_multi_team,
+    ival,
+    norm_name,
+    pos_group,
+    read_csv_rows,
+    robust_scale_value,
+    robust_weighted_mean_std,
+    top5_anchor,
+    weighted_mean_std,
+    weighted_median,
+    write_audit_report,
+    write_rank_history,
+    write_split_chunks_and_manifest,
+    write_top100_csv,
+    zscore,
+)
 from official_honors_registry import (
     ABA_ASG_MVP,
     ABA_CHAMPIONS,
@@ -71,13 +98,11 @@ from official_honors_registry import (
     ROM_VERIFIED,
 )
 
-ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 SUMITRO = RAW / "sumitro"
 LIVE_STATUS = ROOT / "data" / "processed" / "live_status.json"
 LIVE_RS_CSV = RAW / "billmill" / "live_season_rs.csv"
 LIVE_PO_CSV = RAW / "billmill" / "live_season_po.csv"
-ALIASES_CONFIG = ROOT / "data" / "config" / "player_aliases.json"
 AUDIT_REPORT = ROOT / "data" / "processed" / "build_audit_report.json"
 RANK_HISTORY_PROC = ROOT / "data" / "processed" / "rank_history.json"
 RANK_HISTORY_APP = ROOT / "app" / "data" / "rank_history.json"
@@ -86,357 +111,6 @@ OUT_MANIFEST = ROOT / "app" / "data" / "manifest.json"
 OUT_CHUNKS_DIR = ROOT / "app" / "data" / "chunks"
 OUT_CSV_ALL = ROOT / "data" / "processed" / "psi_v14_alltime_top100.csv"
 OUT_CSV_PM = ROOT / "data" / "processed" / "psi_v14_postmerger_top100.csv"
-
-MAX_COMPLETED_SEASON = 2026
-
-SEASON_GAMES = {
-    1947: 60, 1948: 48, 1949: 60, 1950: 68, 1951: 68, 1952: 66, 1953: 70,
-    1954: 72, 1955: 72, 1956: 72, 1957: 72, 1958: 72, 1959: 72, 1960: 75,
-    1961: 79, 1962: 80, 1963: 80, 1964: 80, 1965: 80, 1966: 80, 1967: 81,
-    1999: 50, 2012: 66, 2020: 72, 2021: 72,
-}
-
-def _load_alias_config() -> tuple[dict[str, str], set[str]]:
-    if ALIASES_CONFIG.exists():
-        cfg = json.loads(ALIASES_CONFIG.read_text(encoding="utf-8"))
-        return dict(cfg.get("aliases", {})), set(cfg.get("non_player_honors", []))
-    return {}, set()
-
-
-NAME_ALIASES, NON_PLAYER_HONORS = _load_alias_config()
-
-TEAM_ALIAS = {
-    "CHH": "CHA", "CHO": "CHA", "NOH": "NOP", "NOK": "NOP",
-    "NJN": "BKN", "BRK": "BKN", "NYN": "BKN", "NYA": "BKN", "NJA": "BKN",
-    "WSB": "WAS", "CAP": "WAS", "BAL": "WAS", "CHZ": "WAS", "CHP": "WAS",
-    "VAN": "MEM", "SDC": "LAC", "BUF": "LAC",
-    "KCK": "SAC", "KCO": "SAC", "CIN": "SAC", "ROC": "SAC",
-    "NOJ": "UTA", "SEA": "OKC", "PHO": "PHX",
-    "MNL": "LAL", "SYR": "PHI", "SFW": "GSW", "PHW": "GSW", "FTW": "DET",
-    "STL": "ATL", "MLH": "ATL", "TRI": "ATL", "SDR": "HOU",
-    "DNA": "DEN", "DNR": "DEN", "INA": "IND", "SAA": "SAS", "DLC": "SAS", "TEX": "SAS",
-}
-
-FRANCHISES_META = [
-    {"id": "ATL", "name": "Atlanta Hawks", "lineage": "ATL / STL / MLH / TRI", "conference": "E"},
-    {"id": "BOS", "name": "Boston Celtics", "lineage": "BOS", "conference": "E"},
-    {"id": "BKN", "name": "Brooklyn Nets", "lineage": "BKN / NJN / NYA (ABA)", "conference": "E"},
-    {"id": "CHA", "name": "Charlotte Hornets", "lineage": "CHA / CHH / CHO", "conference": "E"},
-    {"id": "CHI", "name": "Chicago Bulls", "lineage": "CHI", "conference": "E"},
-    {"id": "CLE", "name": "Cleveland Cavaliers", "lineage": "CLE", "conference": "E"},
-    {"id": "DAL", "name": "Dallas Mavericks", "lineage": "DAL", "conference": "W"},
-    {"id": "DEN", "name": "Denver Nuggets", "lineage": "DEN / DNA / DNR (ABA)", "conference": "W"},
-    {"id": "DET", "name": "Detroit Pistons", "lineage": "DET / FTW", "conference": "E"},
-    {"id": "GSW", "name": "Golden State Warriors", "lineage": "GSW / SFW / PHW", "conference": "W"},
-    {"id": "HOU", "name": "Houston Rockets", "lineage": "HOU / SDR", "conference": "W"},
-    {"id": "IND", "name": "Indiana Pacers", "lineage": "IND / INA (ABA)", "conference": "E"},
-    {"id": "LAC", "name": "LA Clippers", "lineage": "LAC / SDC / BUF", "conference": "W"},
-    {"id": "LAL", "name": "Los Angeles Lakers", "lineage": "LAL / MNL", "conference": "W"},
-    {"id": "MEM", "name": "Memphis Grizzlies", "lineage": "MEM / VAN", "conference": "W"},
-    {"id": "MIA", "name": "Miami Heat", "lineage": "MIA", "conference": "E"},
-    {"id": "MIL", "name": "Milwaukee Bucks", "lineage": "MIL", "conference": "E"},
-    {"id": "MIN", "name": "Minnesota Timberwolves", "lineage": "MIN", "conference": "W"},
-    {"id": "NOP", "name": "New Orleans Pelicans", "lineage": "NOP / NOH / NOK", "conference": "W"},
-    {"id": "NYK", "name": "New York Knicks", "lineage": "NYK", "conference": "E"},
-    {"id": "OKC", "name": "Oklahoma City Thunder", "lineage": "OKC / SEA SuperSonics", "conference": "W"},
-    {"id": "ORL", "name": "Orlando Magic", "lineage": "ORL", "conference": "E"},
-    {"id": "PHI", "name": "Philadelphia 76ers", "lineage": "PHI / SYR Nationals", "conference": "E"},
-    {"id": "PHX", "name": "Phoenix Suns", "lineage": "PHX", "conference": "W"},
-    {"id": "POR", "name": "Portland Trail Blazers", "lineage": "POR", "conference": "W"},
-    {"id": "SAC", "name": "Sacramento Kings", "lineage": "SAC / KCK / CIN / ROC", "conference": "W"},
-    {"id": "SAS", "name": "San Antonio Spurs", "lineage": "SAS / SAA / DLC (ABA)", "conference": "W"},
-    {"id": "TOR", "name": "Toronto Raptors", "lineage": "TOR", "conference": "E"},
-    {"id": "UTA", "name": "Utah Jazz", "lineage": "UTA / NOJ", "conference": "W"},
-    {"id": "WAS", "name": "Washington Wizards", "lineage": "WAS / WSB / BAL Bullets", "conference": "E"},
-]
-
-for _f_meta in FRANCHISES_META:
-    _fid = _f_meta["id"]
-    _f_meta["codes"] = sorted({_fid} | {old for old, canon in TEAM_ALIAS.items() if canon == _fid})
-
-# Era Phase IDs:
-#   0 = Modern NBA (1977-2026)
-#   1 = Early ABA (1968-1971)
-#   2 = Mature ABA (1972-1976)
-#   3 = Pioneer / Pre-Shot-Clock BAA/NBA (1947-1954)
-#   4 = 8-Team Classic NBA (1955-1966)
-#   5 = Expansion / Split-League NBA (1967-1976)
-DEFAULT_WEIGHTS = {
-    "ability_share": 0.60,
-    "honors_share": 0.40,
-    "rs_share": 0.42,
-    "po_share": 0.58,
-    "peak_share": 0.40,           # 7-Year Exponential Prime Kernel (0.72 decay = 24.0% of PSI)
-    "cum_share": 0.38,            # Full-Career Cumulative Longevity (0.92 decay = 22.8% of PSI)
-    "mean_share": 0.22,           # Smooth Bayesian Consistency (sum(Aw)/(sum(w)+6) = 13.2% of PSI)
-    "prime_decay": 0.72,          # Variable-length 7-yr prime kernel decay
-    "cum_decay": 0.92,            # Slow-decay career accumulation curve
-    "bayes_prior": 6.0,           # Smooth Bayesian prior seasons (replaces hard 15-yr cliff!)
-    "active_aging_tax": 0.0,      # Optional simulated aging-curve tax (0% default = strict earned-only)
-    "weakness_mult": 1.15,
-    "norm_mode": "robust",        # 'robust' (Top-5 Anchor + soft tail) | 'linear' (classic /max)
-    # Live 5-Dimension Skill Weights (Orthogonal 63% Off / 37% Def+Reb — empirically matched to EPM/DARKO variance!)
-    "dim_scoring": 0.28,
-    "dim_defense": 0.26,
-    "dim_playmaking": 0.14,
-    "dim_off_impact": 0.21,
-    "dim_rebounding": 0.11,
-    # 6-Phase Pure Era Competition Strength Multipliers (paired with Per-Season Objective Award Availability!)
-    "aba_ability_early": 0.72,
-    "aba_ability_late": 0.86,
-    "aba_honors_early": 0.60,
-    "aba_honors_late": 0.74,
-    "nba_ability_pioneer": 0.68,
-    "nba_ability_classic": 0.84,
-    "nba_ability_expansion": 0.92,
-    "nba_honors_pioneer": 0.63,
-    "nba_honors_classic": 0.77,
-    "nba_honors_expansion": 0.85,
-    "honors": {
-        "fmvp": 12.0,
-        "champ_role": 10.0,
-        "dynasty_bonus": 10.0,      # Role-weighted repeat (+15%) & 3-peat (+30%, capped) same-franchise bonus
-        "finals_app": 2.5,          # Role-weighted Finals runner-up appearance (non-champions only)
-        "cfmvp": 3.0,
-        "mvp": 10.0,
-        "mvp_share_rem": 2.5,       # Non-winning MVP voting shares (default ON)
-        "dpoy": 5.5,
-        "dpoy_share_rem": 1.2,      # Non-winning DPOY voting shares (default ON)
-        "roy": 2.5,
-        "smoy": 2.0,
-        "mip": 1.5,
-        "clutch_poy": 1.5,
-        "cup_mvp": 1.5,
-        "cup_champ": 0.5,
-        "all_nba_1": 5.0,
-        "all_nba_2": 3.0,
-        "all_nba_3": 1.5,
-        "all_def_1": 2.5,
-        "all_def_2": 1.25,
-        "all_star": 1.0,
-        "asg_mvp": 1.0,
-        "all_rookie_1": 0.8,
-        "all_rookie_2": 0.4,
-        "cup_all_tourn": 0.5,
-        "scoring_title": 2.0,
-        "ast_title": 1.5,
-        "reb_title": 1.5,
-        "stl_title": 1.0,
-        "blk_title": 1.0,
-        "pct_title": 0.4,
-        "pom_pre01": 0.90,
-        "pom_post01": 0.60,
-        "dpom": 0.35,
-        "pow_pre01": 0.24,
-        "pow_post01": 0.15,
-        "rom_pre01": 0.20,
-        "rom_post01": 0.12,
-        "hustle": 0.50,
-        "teammate": 0.30,
-        "sportsmanship": 0.30,
-        "citizenship": 0.20,
-        "social_justice": 0.20,
-        "asg_event": 0.15,
-        "nba_75": 0.0,
-        "nba_50": 0.0,
-        "hof": 0.0,
-    },
-}
-
-
-_ASCII_TRANSLIT = str.maketrans({
-    "ı": "i", "İ": "I", "ğ": "g", "Ğ": "G",
-    "ł": "l", "Ł": "L", "đ": "d", "Đ": "D",
-    "ø": "o", "Ø": "O", "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
-})
-
-
-def norm_name(s: str) -> str:
-    if not s:
-        return ""
-    s = s.translate(_ASCII_TRANSLIT)
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(ch for ch in s if not unicodedata.combining(ch))
-    s = s.lower().replace("*", "").replace("'", "").replace("’", "")
-    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
-    # Collapse adjacent single-letter initials: "a j green" -> "aj green", "c j mccollum" -> "cj mccollum"
-    while True:
-        collapsed = re.sub(r"\b([a-z])\s+([a-z])\b", r"\1\2", s)
-        if collapsed == s:
-            break
-        s = collapsed
-    return NAME_ALIASES.get(s, s)
-
-
-def fval(x, default=None):
-    if x is None:
-        return default
-    s = str(x).strip()
-    if s == "" or s.upper() in {"NA", "NAN", "NONE"}:
-        return default
-    try:
-        v = float(s)
-        return default if math.isnan(v) or math.isinf(v) else v
-    except ValueError:
-        return default
-
-
-def ival(x, default=0):
-    v = fval(x, None)
-    return int(round(v)) if v is not None else default
-
-
-def clamp(v: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, v))
-
-
-def weighted_mean_std(pairs: list[tuple[float, float]]) -> tuple[float, float]:
-    if not pairs:
-        return 0.0, 1.0
-    total_w = sum(w for _, w in pairs)
-    if total_w <= 0:
-        return 0.0, 1.0
-    mean = sum(v * w for v, w in pairs) / total_w
-    var = sum(w * (v - mean) ** 2 for v, w in pairs) / total_w
-    std = math.sqrt(var) if var > 1e-9 else 1.0
-    return mean, std
-
-
-def weighted_median(pairs: list[tuple[float, float]]) -> float:
-    if not pairs:
-        return 0.0
-    s = sorted(pairs, key=lambda x: x[0])
-    half = sum(w for _, w in s) * 0.5
-    acc = 0.0
-    for v, w in s:
-        acc += w
-        if acc >= half:
-            return v
-    return s[-1][0]
-
-
-def robust_weighted_mean_std(pairs: list[tuple[float, float]], trim: float = 0.05) -> tuple[float, float]:
-    """Robust minutes-weighted mean & scale using exact 5%-trimmed SD (1/0.7894) blended with weighted MAD*1.4826."""
-    if len(pairs) < 12:
-        return weighted_mean_std(pairs)
-    s = sorted(pairs, key=lambda x: x[0])
-    k = max(1, int(len(s) * trim))
-    core = s[k:-k] if len(s) - 2 * k >= 8 else s
-    mean, trim_sd = weighted_mean_std(core)
-    # Exact 5% two-sided normal truncated SD is 0.7894 (not 0.86!)
-    sd_trim = trim_sd / 0.7894
-    med = weighted_median(pairs)
-    mad = weighted_median([(abs(v - med), w) for v, w in pairs]) * 1.4826
-    sd = 0.50 * sd_trim + 0.50 * mad if mad > 1e-4 else sd_trim
-    return mean, (sd if sd > 1e-6 else 1.0)
-
-
-def robust_scale_value(v: float, anchor: float, mode: str = "robust") -> float:
-    """Outlier-resistant 0-100 scale: linear up to Top-5 Anchor -> 90, smooth tanh ceiling 90->100."""
-    if anchor <= 1e-9:
-        return 0.0
-    if mode == "linear":
-        return (v / anchor) * 100.0
-    if v <= anchor:
-        return 90.0 * (v / anchor)
-    return 90.0 + 10.0 * math.tanh((v - anchor) / (0.35 * anchor))
-
-
-def zscore(v: float | None, mean: float, std: float, cap: float = 5.5) -> float:
-    if v is None:
-        return 0.0
-    return clamp((v - mean) / (std if std > 1e-9 else 1.0), -cap, cap)
-
-
-def is_multi_team(tm: str) -> bool:
-    t = (tm or "").upper()
-    return t == "TOT" or bool(re.match(r"^\d+TM$", t))
-
-
-def read_csv_rows(path: Path) -> list[dict]:
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def pos_group(pos: str) -> str:
-    p = (pos or "").upper()
-    if p.startswith("C"):
-        return "C"
-    if p.startswith("PG") or p.startswith("SG") or p == "G":
-        return "G"
-    return "F"
-
-
-def era_phase_id(lg: str, season: int) -> int:
-    if lg == "ABA":
-        return 1 if season <= 1971 else 2
-    if season <= 1954:
-        return 3  # Pioneer / Pre-Shot-Clock BAA/NBA
-    if season <= 1966:
-        return 4  # 8-Team Classic NBA
-    if season <= 1976:
-        return 5  # Expansion / Split-League NBA
-    return 0      # Modern Post-Merger NBA (1977-2026)
-
-
-def ability_phase_mult(ph: int, w: dict) -> float:
-    if ph == 0: return 1.0
-    if ph == 1: return w["aba_ability_early"]
-    if ph == 2: return w["aba_ability_late"]
-    if ph == 3: return w["nba_ability_pioneer"]
-    if ph == 4: return w["nba_ability_classic"]
-    if ph == 5: return w["nba_ability_expansion"]
-    return 1.0
-
-
-def honors_phase_mult(ph: int, w: dict) -> float:
-    if ph == 0: return 1.0
-    if ph == 1: return w["aba_honors_early"]
-    if ph == 2: return w["aba_honors_late"]
-    if ph == 3: return w["nba_honors_pioneer"]
-    if ph == 4: return w["nba_honors_classic"]
-    if ph == 5: return w["nba_honors_expansion"]
-    return 1.0
-
-
-def build_name_resolver(career_info: dict[str, dict]):
-    by_norm: dict[str, list[str]] = defaultdict(list)
-    for pid, info in career_info.items():
-        n = norm_name(info["player"])
-        by_norm[n].append(pid)
-        base = re.sub(r"\b(jr|sr|ii|iii|iv)\b$", "", n).strip()
-        if base and base != n:
-            by_norm[base + "__nosuf"].append(pid)
-
-    def resolve(name: str, season: int | None = None) -> str | None:
-        n = norm_name(name)
-        cands = by_norm.get(n)
-        if not cands:
-            base = re.sub(r"\b(jr|sr|ii|iii|iv)\b$", "", n).strip()
-            cands = by_norm.get(base) or by_norm.get(base + "__nosuf")
-        if not cands:
-            return None
-        if len(cands) == 1:
-            return cands[0]
-        if season is not None:
-            in_range = [
-                pid for pid in cands
-                if (career_info[pid]["from"] - 1) <= season <= (career_info[pid]["to"] + 1)
-            ]
-            if len(in_range) == 1:
-                return in_range[0]
-            if in_range:
-                cands = in_range
-        cands.sort(
-            key=lambda pid: (
-                career_info[pid]["to"] >= 1977,
-                career_info[pid]["to"] - career_info[pid]["from"],
-            ),
-            reverse=True,
-        )
-        return cands[0]
-
-    return resolve
 
 
 def main(staging_status_path: Path | None = None, with_monolith: bool = False):
@@ -1842,15 +1516,6 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     honor_keys_list = list(DEFAULT_WEIGHTS["honors"].keys())
     honor_key_idx = {k: i for i, k in enumerate(honor_keys_list)}
 
-    def top5_anchor(vals: list[float], mode: str) -> float:
-        s = sorted(vals, reverse=True)
-        if not s or s[0] <= 1e-9:
-            return 1.0
-        if mode == "linear":
-            return s[0]
-        k = min(5, len(s))
-        return sum(s[:k]) / k
-
     def score_pool(player_objs: list[dict], w: dict, include_live: bool = True) -> list[dict]:
         """Score & normalize any subset (All-Time or Post-Merger) using exact quantized JSON parity math."""
         p_dec = w["prime_decay"]
@@ -2025,57 +1690,6 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
             "ring_meta": sorted(ring_meta.get(pid, []), key=lambda x: x[0]),
             "seasons": s_list,
         })
-
-    def compute_pool_po_elevation(pool_objs: list[dict], include_live: bool = True) -> dict[str, tuple[float | None, int, int]]:
-        """Mirror JS computePlayoffElevation + within-pool OLS stats bit-for-bit for precomputed leaderboard hydration."""
-        po_w = 0.0
-        rs_sum = 0.0
-        po_sum = 0.0
-        for p in pool_objs:
-            for s in p["seasons"]:
-                if (not include_live) and s.get("live_prog", 0.0) > 0:
-                    continue
-                if s["po_mp"] >= 40 and s["est_po"] != 1:
-                    rs_sum += s["rs_z"] * s["po_mp"]
-                    po_sum += s["po_z"] * s["po_mp"]
-                    po_w += s["po_mp"]
-        rs_mu = (rs_sum / po_w) if po_w > 0 else 0.7
-        po_mu = (po_sum / po_w) if po_w > 0 else 0.2
-        rs_var = 0.0
-        po_var = 0.0
-        cov = 0.0
-        for p in pool_objs:
-            for s in p["seasons"]:
-                if (not include_live) and s.get("live_prog", 0.0) > 0:
-                    continue
-                if s["po_mp"] >= 40 and s["est_po"] != 1:
-                    dr = s["rs_z"] - rs_mu
-                    dp = s["po_z"] - po_mu
-                    rs_var += s["po_mp"] * dr * dr
-                    po_var += s["po_mp"] * dp * dp
-                    cov += s["po_mp"] * dr * dp
-        rs_sd = max(0.5, math.sqrt(rs_var / po_w)) if po_w > 0 else 1.15
-        po_sd = max(0.5, math.sqrt(po_var / po_w)) if po_w > 0 else 0.95
-        corr = clamp((cov / po_w) / (rs_sd * po_sd), 0.4, 0.95) if po_w > 0 else 0.72
-
-        out: dict[str, tuple[float | None, int, int]] = {}
-        for p in pool_objs:
-            num = 0.0
-            pmp = 0.0
-            for s in p["seasons"]:
-                if (not include_live) and s.get("live_prog", 0.0) > 0:
-                    continue
-                if s["po_mp"] >= 40 and s["est_po"] != 1:
-                    z_rs = (s["rs_z"] - rs_mu) / rs_sd
-                    z_po = (s["po_z"] - po_mu) / po_sd
-                    num += (z_po - corr * z_rs) * s["po_mp"]
-                    pmp += s["po_mp"]
-            if pmp < 40:
-                out[p["id"]] = (None, 0, 0)
-            else:
-                shrunk = (num / pmp) * (pmp / (pmp + 700.0))
-                out[p["id"]] = (round(shrunk, 4), int(round(pmp)), 1 if pmp >= 500 else 0)
-        return out
 
     # Compute Completed-Only ranks (through 2025-26) first, then default Live All-Time & Post-Merger ranks
     ranked_all_comp = score_pool(players_all, DEFAULT_WEIGHTS, include_live=False)
@@ -2284,50 +1898,26 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
         }
         atomic_write_json(OUT_JSON, payload)
 
-    # Emit split content-hashed immutable chunks + manifest.json (fast ~350KB gz initial load!)
-    OUT_CHUNKS_DIR.mkdir(parents=True, exist_ok=True)
+    # Emit split content-hashed immutable chunks + manifest.json (fast ~380KB gz initial load!)
     lb_payload = {
         "meta": meta_obj,
         "defaults": DEFAULT_WEIGHTS,
         "benchmarks": {"alltime": bench_all, "postmerger": bench_pm},
         "players": lb_players,
     }
-    chunk_specs = {
-        "leaderboard": lb_payload,
-        "seasons_modern": seasons_modern,
-        "seasons_classic": seasons_classic,
-    }
-    chunk_manifest_paths: dict[str, str] = {}
-    chunk_sizes: dict[str, int] = {}
-    written_files: set[str] = set()
-    for cname, cdata in chunk_specs.items():
-        raw_bytes = json.dumps(cdata, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        h8 = hashlib.sha256(raw_bytes).hexdigest()[:8]
-        fname = f"{cname}.{h8}.json"
-        fpath = OUT_CHUNKS_DIR / fname
-        atomic_write_bytes(fpath, raw_bytes)
-        written_files.add(fname)
-        chunk_manifest_paths[cname] = f"chunks/{fname}"
-        chunk_sizes[cname] = len(raw_bytes)
-
-    # Prune stale hashed chunk files so repository & CDN never accumulate dead snapshots
-    for old_f in OUT_CHUNKS_DIR.glob("*.json"):
-        if old_f.name not in written_files:
-            try:
-                old_f.unlink()
-            except OSError:
-                pass
-
-    manifest_payload = {
-        "version": "PSI v1.4",
-        "data_version": live_meta.get("data_version", 0),
-        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "alltime_count": len(export_players),
-        "postmerger_count": len(ranked_pm),
-        "chunks": chunk_manifest_paths,
-        "sizes": chunk_sizes,
-    }
-    atomic_write_json(OUT_MANIFEST, manifest_payload, indent=2)
+    manifest_payload = write_split_chunks_and_manifest(
+        OUT_CHUNKS_DIR,
+        OUT_MANIFEST,
+        {
+            "leaderboard": lb_payload,
+            "seasons_modern": seasons_modern,
+            "seasons_classic": seasons_classic,
+        },
+        data_version=live_meta.get("data_version", 0),
+        alltime_count=len(export_players),
+        postmerger_count=len(ranked_pm),
+    )
+    chunk_sizes = manifest_payload["sizes"]
     print(
         f"   Split chunks ready: leaderboard={chunk_sizes['leaderboard']:,} B | "
         f"seasons_modern={chunk_sizes['seasons_modern']:,} B | "
@@ -2335,93 +1925,33 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
         flush=True,
     )
 
-    # Emit structured build audit report (unresolved names, rookie splits, database counts)
-    unresolved_summary = {
-        src: sorted({(x["name"], x["norm"], x["season"]) for x in items})
-        for src, items in sorted(unresolved_by_source.items())
-        if items
-    }
-    audit_payload = {
-        "version": "PSI v1.4",
-        "alltime_count": len(export_players),
-        "postmerger_count": len(ranked_pm),
-        "live_rs_players": live_rs_count,
-        "live_rookies_added": live_rookies_added,
-        "unresolved_total": sum(len(v) for v in unresolved_summary.values()),
-        "unresolved_by_source": {
-            src: [{"name": n, "norm": nm, "season": yr} for n, nm, yr in lst]
-            for src, lst in unresolved_summary.items()
-        },
-    }
-    atomic_write_json(AUDIT_REPORT, audit_payload, indent=2)
+    audit_payload = write_audit_report(
+        AUDIT_REPORT,
+        alltime_count=len(export_players),
+        postmerger_count=len(ranked_pm),
+        live_rs_count=live_rs_count,
+        live_rookies_added=live_rookies_added,
+        unresolved_by_source=unresolved_by_source,
+    )
     print(
         f"   Audit report: {audit_payload['unresolved_total']} unique unresolved rows across "
-        f"{len(unresolved_summary)} sources -> {AUDIT_REPORT}",
+        f"{len(audit_payload['unresolved_by_source'])} sources -> {AUDIT_REPORT}",
         flush=True,
     )
 
-    # Maintain Rolling Daily Rank Snapshot Archive for "Overnight Movers & Shakers"
-    hist_obj = {"snapshots": []}
-    if RANK_HISTORY_PROC.exists():
-        try:
-            hist_obj = json.loads(RANK_HISTORY_PROC.read_text(encoding="utf-8"))
-        except Exception:
-            hist_obj = {"snapshots": []}
-    snaps = hist_obj.get("snapshots", [])
+    write_rank_history(
+        RANK_HISTORY_PROC,
+        RANK_HISTORY_APP,
+        ranked_all=ranked_all,
+        comp_rank_map=comp_rank_map,
+        comp_psi_map=comp_psi_map,
+        all_rank_map=all_rank_map,
+        live_rs_count=live_rs_count,
+        live_meta=live_meta,
+    )
 
-    # Keep Top 250 + all live 2026-27 active players in each snapshot
-    tracked_ids = {p["id"] for p in ranked_all[:250]} | {
-        p["id"] for p in ranked_all if any(s.get("live_prog", 0) > 0 for s in p["seasons"])
-    }
-    baseline_snap = {
-        "date": "2025-26-final",
-        "label": "Completed 2025-26 Baseline",
-        "completed_games": 0,
-        "players": {
-            pid: [comp_rank_map[pid], comp_psi_map[pid]]
-            for pid in tracked_ids
-            if pid in comp_rank_map
-        },
-    }
-    snaps = [s for s in snaps if s.get("date") != "2025-26-final"]
-    snaps.insert(0, baseline_snap)
-
-    if live_rs_count > 0:
-        live_date = live_meta.get("latest_game_date") or "live-current"
-        today_snap = {
-            "date": live_date,
-            "label": f"{live_meta.get('live_season_label', '2026-27')} Live · Through {live_date} ({live_meta.get('completed_games', 0)} Finals)",
-            "updated_utc": live_meta.get("source_updated_utc", ""),
-            "completed_games": live_meta.get("completed_games", 0),
-            "players": {
-                pid: [all_rank_map[pid][0], round(all_rank_map[pid][1], 2)]
-                for pid in tracked_ids
-                if pid in all_rank_map
-            },
-        }
-        snaps = [s for s in snaps if s.get("date") != live_date]
-        snaps.append(today_snap)
-        # Keep baseline + last 45 game dates
-        if len(snaps) > 46:
-            snaps = [snaps[0]] + snaps[-45:]
-
-    hist_obj = {"snapshots": snaps}
-    atomic_write_json(RANK_HISTORY_PROC, hist_obj)
-    atomic_write_json(RANK_HISTORY_APP, hist_obj)
-
-    def write_csv(path: Path, rlist: list[dict], rmap: dict):
-        buf = io.StringIO()
-        w = csv.writer(buf, lineterminator="\n")
-        w.writerow(["Rank", "Player", "From", "To", "Seasons", "PostMerger", "ABA", "PSI", "AbilityIdx", "HonorsIdx", "Prime7", "Cumul", "BayesCons", "HonorsRaw", "Rings", "FMVP", "MVP"])
-        for p in rlist[:100]:
-            rk, psi, ab, hn, pk, cm, mn, hraw = rmap[p["id"]][:8]
-            h = p["h_tot"]
-            rings = int(h.get("champ_count", 0) + h.get("aba_champ_count", 0))
-            w.writerow([rk, p["name"], p["from"], p["to"], p["seasons_n"], p["pm"], p["aba"], round(psi, 2), round(ab, 2), round(hn, 2), round(pk, 1), round(cm, 1), round(mn, 1), round(hraw, 1), rings, int(h.get("fmvp", 0)), int(h.get("mvp", 0))])
-        atomic_write_text(path, buf.getvalue())
-
-    write_csv(OUT_CSV_ALL, ranked_all, all_rank_map)
-    write_csv(OUT_CSV_PM, ranked_pm, pm_rank_map)
+    write_top100_csv(OUT_CSV_ALL, ranked_all, all_rank_map)
+    write_top100_csv(OUT_CSV_PM, ranked_pm, pm_rank_map)
     if with_monolith and OUT_JSON.exists():
         print(f"   Saved optional monolith {OUT_JSON} ({OUT_JSON.stat().st_size:,} B)", flush=True)
 

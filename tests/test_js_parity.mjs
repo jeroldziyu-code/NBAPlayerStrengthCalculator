@@ -38,6 +38,7 @@ import {
   renderDualTrajectorySVG,
   renderRadarSVG,
 } from '../app/charts.js';
+import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '../app/i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '..', 'app', 'data');
@@ -271,4 +272,21 @@ test('Split-bundle cold-boot hydration (zero NaN in Franchises & What-If), PO 5-
   // Court short names
   assert.equal(formatCourtShortName({ n: 'Stephen Curry' }, (p) => p.n, 14), 'Stephen Curry');
   assert.equal(formatCourtShortName({ n: 'Shai Gilgeous-Alexander' }, (p) => p.n, 14), 'S. Gilgeous-A.');
+});
+
+test('Phase 4 expanded bilingual dictionary (250+ names, 100% Top-100 coverage)', () => {
+  const keys = Object.keys(PLAYER_NAME_ZH);
+  assert.ok(keys.length >= 250, `Expected >=250 Chinese player names, got ${keys.length}`);
+  const prevLang = 'en';
+  setLang('zh');
+  try {
+    assert.equal(playerDisplayName({ n: 'Nikola Jokić' }), '尼古拉·约基奇');
+    assert.equal(playerDisplayName({ n: 'Anfernee Hardaway' }), '安芬尼·哈达威 (便士)');
+    assert.equal(playerDisplayName({ n: 'Alperen Şengün' }), '阿尔佩伦·申京');
+    for (const p of db.players.slice(0, 100)) {
+      assert.ok(PLAYER_NAME_ZH[p.n], `Top-100 player missing Chinese translation: ${p.n}`);
+    }
+  } finally {
+    setLang(prevLang);
+  }
 });

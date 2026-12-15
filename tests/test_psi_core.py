@@ -235,5 +235,71 @@ class TestPhase3BundlesAndAssets(unittest.TestCase):
             self.assertGreater(len(raw), 10_000)
 
 
+class TestPhase4ModularityPWAAndI18n(unittest.TestCase):
+    def test_psi_core_modular_exports_and_provider_fallback(self):
+        import live_nba_sync
+        import psi_core
+
+        self.assertEqual(psi_core.norm_name("Alperen Şengün"), "alperen sengun")
+        self.assertEqual(psi_core.DEFAULT_WEIGHTS["ability_share"], 0.60)
+
+        class BrokenProvider(psi_core.LiveStatsProvider):
+            name = "broken_primary"
+
+            def check_metadata(self):
+                raise ConnectionError("Primary mirror unreachable")
+
+            def sync_season_csvs(self, live_season, work_dir, rs_csv, po_csv):
+                raise ConnectionError("Unreachable")
+
+        class HealthyFallback(psi_core.LiveStatsProvider):
+            name = "healthy_fallback"
+
+            def check_metadata(self):
+                return {"live_season": 2027, "season_label": "2026-27", "source_updated_utc": "2026-12-15T00:00:00Z"}
+
+            def sync_season_csvs(self, live_season, work_dir, rs_csv, po_csv):
+                return {}
+
+        active_prov, meta = live_nba_sync.resolve_live_provider([BrokenProvider(), HealthyFallback()])
+        self.assertEqual(active_prov.name, "healthy_fallback")
+        self.assertEqual(meta["live_season"], 2027)
+
+    def test_pwa_sw_manifest_and_headers_contract(self):
+        sw_path = ROOT / "app" / "sw.js"
+        self.assertTrue(sw_path.exists(), "app/sw.js Service Worker missing")
+        sw_txt = sw_path.read_text(encoding="utf-8")
+        self.assertIn("/data/chunks/", sw_txt)
+        self.assertIn("/assets/fonts/", sw_txt)
+
+        mf = json.loads((ROOT / "app" / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(mf["background_color"], "#F7F6F2")
+
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        self.assertIn('for = "/sw.js"', toml_txt)
+
+        for mod_name in ("shareCard.js", "views_dossier.js", "views_whatif.js"):
+            self.assertTrue((ROOT / "app" / mod_name).exists(), f"Missing modular Phase 4 file app/{mod_name}")
+
+    def test_bilingual_top100_player_coverage(self):
+        import re
+
+        i18n_txt = (ROOT / "app" / "i18n.js").read_text(encoding="utf-8")
+        m = re.search(r"export const PLAYER_NAME_ZH = \{([\s\S]*?)\};", i18n_txt)
+        self.assertIsNotNone(m, "PLAYER_NAME_ZH block not found")
+        block = m.group(1)
+        keys = set(re.findall(r"""(?:['"]([^'"]+)['"]|"([^"]+)")\s*:""", block))
+        # Parse cleanly by matching full single- or double-quoted JS object keys
+        single_keys = re.findall(r"^\s*'((?:\\'|[^'])+)'\s*:", block, re.M)
+        double_keys = re.findall(r'^\s*"([^"]+)"\s*:', block, re.M)
+        have = {k.replace("\\'", "'") for k in single_keys} | set(double_keys)
+        self.assertGreaterEqual(len(have), 250, f"Expected >=250 Chinese player names, got {len(have)}")
+
+        db = load_hydrated_db()
+        top100 = sorted(db["players"], key=lambda p: p["r"])[:100]
+        missing_top100 = [p["n"] for p in top100 if p["n"] not in have]
+        self.assertEqual(missing_top100, [], f"Top-100 players missing Chinese names: {missing_top100[:10]}")
+
+
 if __name__ == "__main__":
     unittest.main()

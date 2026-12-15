@@ -147,7 +147,10 @@ export function renderH2HVerdictHTML(pA, pB, w, benchmarks) {
     <div class="verdict-card ${v.aWins ? '' : 'verdict-b'}">
       <div class="section-head" style="margin-bottom:4px">
         <h3>${L('Automated Formula Verdict', '公式自动裁决')} — ${esc(v.headline)}</h3>
-        <span class="brand-meta">${L('Exact Additive Breakdown', '精确加权分差拆解')} (${esc(sA)} − ${esc(sB)} = ${v.totalDiff >= 0 ? '+' : ''}${v.totalDiff.toFixed(2)})</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="brand-meta">${L('Exact Additive Breakdown', '精确加权分差拆解')} (${esc(sA)} − ${esc(sB)} = ${v.totalDiff >= 0 ? '+' : ''}${v.totalDiff.toFixed(2)})</span>
+          <button id="btn-h2h-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 WeChat Moments Comparison Poster', '生成 1080×1350 微信朋友圈对比海报')}">${L('Share Card', '生成对比海报')}</button>
+        </div>
       </div>
       <p class="verdict-summary">${esc(v.summary)}</p>
       <div class="verdict-bars">${barsHtml}</div>
@@ -319,11 +322,14 @@ export function renderFranchisesView(container, state, cb) {
     const drBench = activeClass.players.filter((p) => !usedDr.has(p.id)).slice(0, 3).map((p) => p.id);
     const s8DrIds = [...s5Ids, ...drBench];
 
+    const draftYears = classes.map((c) => c.year);
+    const minDraftYr = draftYears.length ? Math.min(...draftYears) : 1947;
+    const maxDraftYr = draftYears.length ? Math.max(...draftYears) : 2026;
     container.innerHTML = `
       <div class="toolbar" style="margin-bottom:12px">
         <label class="kpi-label" for="draft-search-input">${L('Jump to Draft Year / Star:', '搜索选秀年份或球星:')}</label>
         <input id="draft-search-input" class="input" type="search" value="${esc(state.draftSearch || '')}" placeholder="${L('e.g. 1984, 2003, LeBron, Curry…', '例如 1984、2003、詹姆斯、库里…')}" style="flex:1 1 220px;max-width:300px;height:32px" />
-        <span class="brand-meta" style="margin-left:auto">${L(`Showing ${visibleClasses.length} of ${classes.length} draft classes (1947–2026)`, `显示 ${visibleClasses.length} / ${classes.length} 届选秀（1947–2026）`)}</span>
+        <span class="brand-meta" style="margin-left:auto">${L(`Showing ${visibleClasses.length} of ${classes.length} draft classes (${minDraftYr}–${maxDraftYr})`, `显示 ${visibleClasses.length} / ${classes.length} 届选秀（${minDraftYr}–${maxDraftYr}）`)}</span>
       </div>
       <div class="compare-grid" style="grid-template-columns:1.15fr 0.85fr;align-items:start">
         <div class="table-wrap">

@@ -20,6 +20,11 @@
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
 # 3. Broad /assets/* default (poster image, video)
 [[headers]]
   for = "/assets/*"
