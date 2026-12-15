@@ -1,14 +1,14 @@
 {
-  "data_version": 11,
+  "data_version": 12,
   "live_season": 2027,
   "live_season_label": "2026-27",
   "source_mode": "Official stats.nba.com Automated Feed (via NBA Data Mirror)",
-  "source_updated_utc": "2026-12-14T04:37:00Z",
-  "last_sync_utc": "2026-12-14T04:56:42Z",
-  "last_checked_utc": "2026-12-14T04:56:42Z",
+  "source_updated_utc": "2026-12-14T16:45:50Z",
+  "last_sync_utc": "2026-12-15T01:18:05Z",
+  "last_checked_utc": "2026-12-15T01:18:05Z",
   "latest_game_date": "2026-12-13",
-  "completed_games": 369,
-  "in_progress_games": 1,
+  "completed_games": 370,
+  "in_progress_games": 0,
   "max_player_gp": 26,
   "season_progress": 0.3171,
   "live_rs_players": 495,
@@ -19,6 +19,12 @@
     "reason": "HTTP Error 403: Forbidden"
   },
   "recent_finals": [
+    {
+      "date": "2026-12-13",
+      "matchup": "NOP @ SAC",
+      "status": "Final",
+      "label": ""
+    },
     {
       "date": "2026-12-13",
       "matchup": "LAC @ SAS",
@@ -84,22 +90,9 @@
       "matchup": "ORL @ PHI",
       "status": "Final",
       "label": ""
-    },
-    {
-      "date": "2026-12-12",
-      "matchup": "CHA @ WAS",
-      "status": "Final",
-      "label": ""
     }
   ],
   "upcoming_games": [
-    {
-      "date": "2026-12-13",
-      "matchup": "NOP @ SAC",
-      "live": true,
-      "status": "4th Qtr",
-      "label": ""
-    },
     {
       "date": "2026-12-14",
       "matchup": "TOR @ CHA",
@@ -176,8 +169,15 @@
       "live": false,
       "status": "10:00 pm ET",
       "label": ""
+    },
+    {
+      "date": "2026-12-15",
+      "matchup": "SAS @ CLE",
+      "live": false,
+      "status": "8:00 pm ET",
+      "label": ""
     }
   ],
   "changed": true,
-  "elapsed_sec": 7.66
+  "elapsed_sec": 6.62
 }
