@@ -40,8 +40,20 @@ import {
 } from '../app/charts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dbPath = path.resolve(__dirname, '..', 'app', 'data', 'psi_database.json');
-const db = JSON.parse(fs.readFileSync(dbPath, 'utf-8'));
+const dataDir = path.resolve(__dirname, '..', 'app', 'data');
+const manifest = JSON.parse(fs.readFileSync(path.join(dataDir, 'manifest.json'), 'utf-8'));
+const lbChunk = JSON.parse(fs.readFileSync(path.join(dataDir, manifest.chunks.leaderboard), 'utf-8'));
+const smChunk = JSON.parse(fs.readFileSync(path.join(dataDir, manifest.chunks.seasons_modern), 'utf-8'));
+const scChunk = JSON.parse(fs.readFileSync(path.join(dataDir, manifest.chunks.seasons_classic), 'utf-8'));
+const db = {
+  meta: lbChunk.meta,
+  defaults: lbChunk.defaults,
+  benchmarks: lbChunk.benchmarks,
+  players: lbChunk.players.map((p) => ({
+    ...p,
+    ...(smChunk[p.id] || scChunk[p.id] || {}),
+  })),
+};
 const byId = new Map(db.players.map((p) => [p.id, p]));
 const optsBase = {
   honorKeys: db.meta.honor_keys,
@@ -218,18 +230,30 @@ test('Weight sanitization, URL hash codec & SVG XSS escaping', () => {
   assert.ok(!traj.includes('<svg onload='), 'Trajectory SVG must escape XSS payload');
 });
 
-test('Split-bundle fast hydration, Playoff 5-skill sensitivity & Court short names', () => {
-  const manifestPath = path.resolve(__dirname, '..', 'app', 'data', 'manifest.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-  const lb = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'app', 'data', manifest.chunks.leaderboard), 'utf-8'));
-
-  const fastAll = hydratePrecomputedPool(lb.players, 'alltime', lb.benchmarks);
+test('Split-bundle cold-boot hydration (zero NaN in Franchises & What-If), PO 5-skill delta & Court names', () => {
+  // Fresh copy hydrated ONLY via hydratePrecomputedPool + merged seasons (exact cold-boot browser path!)
+  const coldPlayers = lbChunk.players.map((p) => ({ ...p, ...(smChunk[p.id] || scChunk[p.id] || {}) }));
+  const fastAll = hydratePrecomputedPool(coldPlayers, 'alltime', lbChunk.benchmarks);
   assert.equal(fastAll.ranked.length, db.players.length);
   for (let i = 0; i < fastAll.ranked.length; i++) {
     assert.equal(fastAll.ranked[i].id, db.players[i].id, `Fast hydration mismatch at #${i + 1}`);
   }
-  const fastPm = hydratePrecomputedPool(lb.players, 'postmerger', lb.benchmarks);
+  const fastPm = hydratePrecomputedPool(coldPlayers, 'postmerger', lbChunk.benchmarks);
   assert.equal(fastPm.ranked.length, db.meta.postmerger_count);
+
+  // Cold-boot P0-R1 regression guard: Franchises & What-If MUST produce finite exact scores before recalculatePool()!
+  const wDef = cloneWeights(db.defaults);
+  const lalCold = computeFranchiseRankings(coldPlayers, wDef, fastAll.benchmarks, 'LAL', db.meta, true, false);
+  assert.ok(Number.isFinite(lalCold.entries[0].fPsi) && lalCold.entries[0].fPsi > 70, `Cold LAL #1 NaN/invalid: ${lalCold.entries[0].fPsi}`);
+  assert.equal(lalCold.entries[0].id, 'johnsma02', `Cold LAL #1 should be Magic Johnson, got ${lalCold.entries[0].id}`);
+
+  const drJ = coldPlayers.find((p) => p.id === 'ervinju01');
+  const wiCold = evaluateCustomPlayer(
+    drJ.s.map((r) => r.slice()), { ...drJ.h }, wDef, fastAll.benchmarks, fastAll.ranked, false, true, false,
+    { basePlayer: drJ, baseHonors: { ...drJ.h }, ...optsBase }
+  );
+  assert.ok(Number.isFinite(wiCold.psi) && Math.abs(wiCold.psi - drJ._psi) < 0.02, `Cold What-If Dr.J drift/NaN: ${wiCold.psi} vs ${drJ._psi}`);
+  assert.equal(wiCold.estRank, drJ._rank, `Cold What-If Dr.J rank mismatch: ${wiCold.estRank} vs ${drJ._rank}`);
 
   // Moving 5-skill defense weight shifts modern playoff season A-score (not just regular season)
   const kawhi = byId.get('leonaka01');

@@ -26,7 +26,10 @@
       <div class="brand">
         <div class="nba-emblem" aria-hidden="true"><span>PSI</span></div>
         <div class="brand-text">
-          <h1 data-i18n="app_title">NBA Player Strength Calculator</h1>
+          <h1>
+            <span class="brand-title-full" data-i18n="app_title">NBA Player Strength Calculator</span>
+            <span class="brand-title-short" data-i18n="app_title_short">NBA PSI</span>
+          </h1>
           <span class="brand-meta" id="meta-badge">PSI v1.4 · Loading dataset…</span>
         </div>
       </div>
@@ -47,12 +50,12 @@
           <span id="live-trigger-label" class="num">2026–27 LIVE</span>
         </button>
 
-        <button id="btn-cmd-open" class="quick-jump-btn" type="button" title="Quick jump to any player (/ or Ctrl+K)" aria-label="Quick player search">
+        <button id="btn-cmd-open" class="quick-jump-btn" type="button" data-i18n-title="btn_quick_jump" data-i18n-aria="aria_quick_search" title="Quick jump to any player (/ or Ctrl+K)" aria-label="Quick player search">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <span class="kbd-key">/</span>
         </button>
 
-        <button id="btn-lang-toggle" class="lang-toggle-btn" type="button" aria-label="Switch language">中文</button>
+        <button id="btn-lang-toggle" class="lang-toggle-btn" type="button" data-i18n-aria="aria_switch_lang" aria-label="Switch language">中文</button>
       </div>
     </div>
   </header>

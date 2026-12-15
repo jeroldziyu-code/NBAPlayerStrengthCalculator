@@ -126,12 +126,7 @@ def sync_live_nba(force: bool = False, rebuild: bool = True) -> dict:
     APP_STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     try:
-        lock_ctx = os_file_lock(LOCK_FILE, blocking=False)
-    except Exception:
-        lock_ctx = os_file_lock(LOCK_FILE, blocking=False)
-
-    try:
-        with lock_ctx:
+        with os_file_lock(LOCK_FILE, blocking=False):
             return _sync_live_nba_locked(force=force, rebuild=rebuild, t0=t0)
     except SyncLockError:
         print("Sync already in progress in another process; skipping duplicate run.", flush=True)
@@ -212,7 +207,7 @@ def _sync_live_nba_locked(force: bool, rebuild: bool, t0: float) -> dict:
                 SELECT
                     MAX(s.season) AS season,
                     ANY_VALUE(p.name) AS player_name,
-                    STRING_AGG(DISTINCT t.nba_abbrev, '/' ORDER BY s.min DESC) AS team_abbrev,
+                    STRING_AGG(DISTINCT t.nba_abbrev, '/' ORDER BY s.min ASC) AS team_abbrev,
                     MAX(s.age) AS age,
                     SUM(s.gp) AS gp,
                     SUM(s.w) AS w,
@@ -233,20 +228,20 @@ def _sync_live_nba_locked(force: bool, rebuild: bool, t0: float) -> dict:
                     SUM(s.reb) AS reb,
                     SUM(s.stl) AS stl,
                     SUM(s.blk) AS blk,
-                    SUM(s.ts_pct * s.min) / NULLIF(SUM(s.min), 0) AS ts_pct,
-                    SUM(s.ast_pct * s.min) / NULLIF(SUM(s.min), 0) AS ast_pct,
-                    SUM(s.ast_to * s.min) / NULLIF(SUM(s.min), 0) AS ast_to,
-                    SUM(s.tm_tov_pct * s.min) / NULLIF(SUM(s.min), 0) AS tm_tov_pct,
-                    SUM(s.oreb_pct * s.min) / NULLIF(SUM(s.min), 0) AS oreb_pct,
-                    SUM(s.dreb_pct * s.min) / NULLIF(SUM(s.min), 0) AS dreb_pct,
-                    SUM(s.reb_pct * s.min) / NULLIF(SUM(s.min), 0) AS reb_pct,
-                    SUM(s.usg_pct * s.min) / NULLIF(SUM(s.min), 0) AS usg_pct,
-                    SUM(s.off_rating * s.min) / NULLIF(SUM(s.min), 0) AS off_rating,
-                    SUM(s.def_rating * s.min) / NULLIF(SUM(s.min), 0) AS def_rating,
-                    SUM(s.net_rating * s.min) / NULLIF(SUM(s.min), 0) AS net_rating,
+                    SUM(s.ts_pct * s.min) / NULLIF(SUM(CASE WHEN s.ts_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS ts_pct,
+                    SUM(s.ast_pct * s.min) / NULLIF(SUM(CASE WHEN s.ast_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS ast_pct,
+                    SUM(s.ast_to * s.min) / NULLIF(SUM(CASE WHEN s.ast_to IS NOT NULL THEN s.min ELSE 0 END), 0) AS ast_to,
+                    SUM(s.tm_tov_pct * s.min) / NULLIF(SUM(CASE WHEN s.tm_tov_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS tm_tov_pct,
+                    SUM(s.oreb_pct * s.min) / NULLIF(SUM(CASE WHEN s.oreb_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS oreb_pct,
+                    SUM(s.dreb_pct * s.min) / NULLIF(SUM(CASE WHEN s.dreb_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS dreb_pct,
+                    SUM(s.reb_pct * s.min) / NULLIF(SUM(CASE WHEN s.reb_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS reb_pct,
+                    SUM(s.usg_pct * s.min) / NULLIF(SUM(CASE WHEN s.usg_pct IS NOT NULL THEN s.min ELSE 0 END), 0) AS usg_pct,
+                    SUM(s.off_rating * s.min) / NULLIF(SUM(CASE WHEN s.off_rating IS NOT NULL THEN s.min ELSE 0 END), 0) AS off_rating,
+                    SUM(s.def_rating * s.min) / NULLIF(SUM(CASE WHEN s.def_rating IS NOT NULL THEN s.min ELSE 0 END), 0) AS def_rating,
+                    SUM(s.net_rating * s.min) / NULLIF(SUM(CASE WHEN s.net_rating IS NOT NULL THEN s.min ELSE 0 END), 0) AS net_rating,
                     SUM(s.def_ws) AS def_ws,
-                    SUM(s.pie * s.min) / NULLIF(SUM(s.min), 0) AS pie,
-                    SUM(s.pace * s.min) / NULLIF(SUM(s.min), 0) AS pace
+                    SUM(s.pie * s.min) / NULLIF(SUM(CASE WHEN s.pie IS NOT NULL THEN s.min ELSE 0 END), 0) AS pie,
+                    SUM(s.pace * s.min) / NULLIF(SUM(CASE WHEN s.pace IS NOT NULL THEN s.min ELSE 0 END), 0) AS pace
                 FROM read_parquet('{p_s}') s
                 LEFT JOIN read_parquet('{p_p}') p USING (player_id)
                 LEFT JOIN read_parquet('{p_t}') t USING (team_id)

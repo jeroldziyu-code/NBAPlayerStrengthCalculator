@@ -7,6 +7,7 @@ __pycache__/
 *.tmp
 
 # Heavy local-only binaries / duplicate archives (keeps GitHub repo lean ~30 MB)
+app/data/psi_database.json
 data/raw/wheels/
 data/raw/sumitro.zip
 data/raw/billmill/*.parquet.tmp

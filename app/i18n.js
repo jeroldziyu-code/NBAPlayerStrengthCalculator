@@ -204,6 +204,9 @@ export const I18N_TEXT = {
     rule_90s: '1990s Physical Hand-Check',
     rule_2020s: '2020s Pace & Space',
     wi_btn_blank: 'Blank Hypothetical',
+    app_title_short: 'NBA PSI',
+    aria_quick_search: 'Quick player search',
+    aria_switch_lang: 'Switch language',
   },
   zh: {
     page_title: 'NBA 球员实力计算器 (PSI v1.4 · 历史全时代、队史与 8 人模拟)',
@@ -356,6 +359,9 @@ export const I18N_TEXT = {
     rule_90s: '90年代对抗与禁区规则',
     rule_2020s: '2020s 空间与提速规则',
     wi_btn_blank: '空白自定义球星',
+    app_title_short: 'NBA 实力榜',
+    aria_quick_search: '快速搜索球星',
+    aria_switch_lang: '切换语言',
   },
 };
 
@@ -377,6 +383,9 @@ export function applyStaticI18n() {
   });
   document.querySelectorAll('[data-i18n-title]').forEach((el) => {
     el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.dataset.i18nAria));
   });
   document.querySelectorAll('.lang-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.lang === currentLang);

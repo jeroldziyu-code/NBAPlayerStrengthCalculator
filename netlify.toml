@@ -3,30 +3,34 @@
 [build]
   publish = "app"
 
+# 1. Broad /data/* default (manifest.json, live_status.json, rank_history.json)
+[[headers]]
+  for = "/data/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+# 2. Specific content-hashed chunks OVERRIDE /data/* (Netlify uses last-match-wins!)
 [[headers]]
   for = "/data/chunks/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
-  for = "/data/*"
-  [headers.values]
-    Cache-Control = "public, max-age=0, must-revalidate"
-
-[[headers]]
   for = "/index.html"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
-[[headers]]
-  for = "/assets/fonts/*"
-  [headers.values]
-    Cache-Control = "public, max-age=31536000, immutable"
-
+# 3. Broad /assets/* default (poster image, video)
 [[headers]]
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=604800"
+
+# 4. Specific self-hosted WOFF2 fonts OVERRIDE /assets/* with 1-year immutable cache
+[[headers]]
+  for = "/assets/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
   for = "/*"

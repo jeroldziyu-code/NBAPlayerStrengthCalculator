@@ -1,0 +1,2 @@
+# Local test / CDP harness development dependencies (in addition to requirements.txt)
+aiohttp>=3.9.0

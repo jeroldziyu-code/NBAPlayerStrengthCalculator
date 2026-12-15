@@ -14,6 +14,8 @@ let workerInitPromise = null;
 let nextReqId = 1;
 const pending = new Map();
 let latestRecomputeId = 0;
+let recomputeInFlight = false;
+let queuedRecompute = null;
 
 function ensureWorker() {
   if (workerFailed || typeof Worker === 'undefined') return null;
@@ -116,7 +118,8 @@ export function applyCompactRankedRows(rows, byId, scope = 'alltime') {
 }
 
 /**
- * Compute full pool rankings off the main thread when Worker is ready (with latest-wins cancellation).
+ * Compute full pool rankings off the main thread when Worker is ready.
+ * Uses a 1-slot in-flight coalescing gate so rapid slider drags never queue up stale jobs inside the Worker.
  * Returns `{ stale: true }` if a newer request superseded this one.
  */
 export async function computePoolAsync(players, byId, meta, weights, scope, includeLive, hasLivePlayoffs, maxYear) {
@@ -127,6 +130,21 @@ export async function computePoolAsync(players, byId, meta, weights, scope, incl
   if (myToken !== latestRecomputeId) return { stale: true };
 
   if (workerReady && !workerFailed) {
+    // Coalesce while a Worker recompute is already running: supersede any earlier queued job immediately
+    if (recomputeInFlight) {
+      if (queuedRecompute) {
+        queuedRecompute.resolve({ stale: true });
+      }
+      return new Promise((resolve) => {
+        queuedRecompute = {
+          token: myToken,
+          args: [players, byId, meta, weights, scope, includeLive, hasLivePlayoffs, maxYear],
+          resolve,
+        };
+      });
+    }
+
+    recomputeInFlight = true;
     try {
       const msg = await callWorker({
         type: 'recompute',
@@ -141,6 +159,17 @@ export async function computePoolAsync(players, byId, meta, weights, scope, incl
       return { stale: false, ranked, benchmarks: msg.benchmarks };
     } catch {
       // Fall through to synchronous main-thread fallback
+    } finally {
+      recomputeInFlight = false;
+      if (queuedRecompute) {
+        const next = queuedRecompute;
+        queuedRecompute = null;
+        if (next.token !== latestRecomputeId) {
+          next.resolve({ stale: true });
+        } else {
+          computePoolAsync(...next.args).then(next.resolve);
+        }
+      }
     }
   }
   if (myToken !== latestRecomputeId) return { stale: true };
@@ -168,12 +197,13 @@ export async function runMcAuditAsync(ranked, byId, meta, weights, includeLive, 
         opts,
       });
       const raw = msg.mc;
+      const summary = raw.summary.map((s) => ({ ...s, player: byId.get(s.id) }));
       return {
         runs: raw.runs,
         jitter: raw.jitter,
         goatOdds: raw.goatOdds,
-        byId: new Map(raw.byIdEntries),
-        summary: raw.summary.map((s) => ({ ...s, player: byId.get(s.id) })),
+        byId: new Map(summary.map((s) => [s.id, s])),
+        summary,
       };
     } catch {
       // Fallback below

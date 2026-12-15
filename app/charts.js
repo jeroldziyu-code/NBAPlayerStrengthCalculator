@@ -54,9 +54,12 @@ export function renderRadarSVG(series, size = 280) {
     axesSvg += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" class="svg-axis-label">${escXml(DIM_LABELS[i])}</text>`;
   }
 
-  // League avg label positioned cleanly on bottom vertical bisector with crisp white halo (zero polygon collision)
+  // League avg label positioned cleanly on bottom vertical bisector with opaque white pill backdrop (zero polygon collision)
   const bottomY = cy + mapR(0.0) + 12;
-  axesSvg += `<text x="${cx.toFixed(1)}" y="${bottomY.toFixed(1)}" text-anchor="middle" class="svg-micro-label" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">${escXml(L('Lg Avg (0)', '联盟均值 (0)'))}</text>`;
+  const lgAvgTxt = L('Lg Avg (0)', '联盟均值 (0)');
+  const pillW = isZh() ? 78 : 68;
+  axesSvg += `<rect x="${(cx - pillW / 2).toFixed(1)}" y="${(bottomY - 9.5).toFixed(1)}" width="${pillW}" height="13" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>`;
+  axesSvg += `<text x="${cx.toFixed(1)}" y="${bottomY.toFixed(1)}" text-anchor="middle" class="svg-micro-label">${escXml(lgAvgTxt)}</text>`;
 
   // Data polygons
   let dataSvg = '';
@@ -316,6 +319,13 @@ export function renderCourt8ManSVG(teamAName, instsA, teamBName, instsB, display
       </g>`;
   };
 
+  const shortTeamHdr = (nm) => {
+    const clean = String(nm || '').replace(/\s*\([^)]*\)\s*/g, '').replace(/\s*（[^）]*）\s*/g, '').trim() || String(nm || '');
+    return clean.length > 30 ? clean.slice(0, 29) + '…' : clean;
+  };
+  const hdrA = shortTeamHdr(teamAName);
+  const hdrB = shortTeamHdr(teamBName);
+
   return `
     <svg viewBox="0 0 ${w} ${h}" class="court-svg" role="img" aria-label="8-Man Basketball Court & Bench Formation">
       <!-- Clean Architectural Hardwood / Studio Floor -->
@@ -336,8 +346,8 @@ export function renderCourt8ManSVG(teamAName, instsA, teamBName, instsB, display
       <rect x="${w - 142}" y="${courtH / 2 - 54}" width="134" height="114" fill="rgba(200,16,46,0.055)" stroke="#C8102E" stroke-opacity="0.28" stroke-width="1.2"/>
       <path d="M ${w - 8} 40 L ${w - 82} 40 A 142 142 0 0 0 ${w - 82} ${courtH - 32} L ${w - 8} ${courtH - 32}" fill="none" stroke="#C8102E" stroke-opacity="0.26" stroke-width="1.3" stroke-dasharray="4 3"/>
       <!-- Team Corner Headers -->
-      <text x="20" y="26" fill="#1D428A" font-size="11" font-weight="800" letter-spacing="0.4">${escXml(teamAName.length > 34 ? teamAName.slice(0, 33) + '…' : teamAName)}</text>
-      <text x="${w - 20}" y="26" text-anchor="end" fill="#C8102E" font-size="11" font-weight="800" letter-spacing="0.4">${escXml(teamBName.length > 34 ? teamBName.slice(0, 33) + '…' : teamBName)}</text>
+      <text x="20" y="26" fill="#1D428A" font-size="11" font-weight="800" letter-spacing="0.4">${escXml(hdrA)}</text>
+      <text x="${w - 20}" y="26" text-anchor="end" fill="#C8102E" font-size="11" font-weight="800" letter-spacing="0.4">${escXml(hdrB)}</text>
       <!-- Starting 5 Spatial Nodes -->
       ${posA.map((cfg, i) => renderNode(cfg, instsA[i], '#1D428A')).join('')}
       ${posB.map((cfg, i) => renderNode(cfg, instsB[i], '#C8102E')).join('')}

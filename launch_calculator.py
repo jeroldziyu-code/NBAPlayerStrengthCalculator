@@ -60,16 +60,17 @@ def get_full_status() -> dict:
     return st
 
 
-def run_sync(force: bool = False) -> dict:
+def run_sync(force: bool = False) -> tuple[dict, bool]:
+    """Run live sync if unlocked. Returns (status_dict, already_running)."""
     if READONLY_MODE:
-        return get_full_status()
+        return get_full_status(), False
     if not SYNC_LOCK.acquire(blocking=False):
-        return get_full_status()
+        return get_full_status(), True
     try:
         SYNC_STATE["syncing"] = True
         SYNC_STATE["last_error"] = None
         sync_live_nba(force=force, rebuild=True)
-        return get_full_status()
+        return get_full_status(), False
     except Exception as exc:
         SYNC_STATE["last_error"] = str(exc)[:240]
         print(f"[auto-sync] warning: {exc}", flush=True)
@@ -94,12 +95,20 @@ def auto_sync_loop() -> None:
             return
 
 
-def _is_safe_local_origin(origin_hdr: str | None) -> bool:
+def _is_safe_local_origin(origin_hdr: str | None, expected_port: int | None = None) -> bool:
     if not origin_hdr:
         return True
     try:
         parsed = urllib.parse.urlparse(origin_hdr)
-        return parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        if expected_port is not None:
+            actual_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if actual_port != expected_port:
+                return False
+        return True
     except Exception:
         return False
 
@@ -204,12 +213,15 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
             if READONLY_MODE:
                 self._send_json(403, {"ok": False, "error": "Server running in read-only mode"})
                 return
-            if not _is_safe_local_origin(self.headers.get("Origin")):
+            if not _is_safe_local_origin(self.headers.get("Origin"), PORT):
                 self._send_json(403, {"ok": False, "error": "Cross-origin sync blocked"})
                 return
             try:
-                st = run_sync(force=True)
-                self._send_json(200, {"ok": True, "status": st})
+                st, busy = run_sync(force=True)
+                if busy:
+                    self._send_json(202, {"ok": True, "already_running": True, "status": st})
+                else:
+                    self._send_json(200, {"ok": True, "already_running": False, "status": st})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)[:240], "status": get_full_status()})
             return

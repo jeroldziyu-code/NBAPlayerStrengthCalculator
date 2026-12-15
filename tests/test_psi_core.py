@@ -14,8 +14,24 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 
 import build_psi_database as bpd
+import download_data
 import io_utils
 import launch_calculator as lc
+
+
+def load_hydrated_db() -> dict:
+    """Hydrate database directly from manifest.json + immutable split chunks (zero monolith dependency)."""
+    data_dir = ROOT / "app" / "data"
+    manifest = json.loads((data_dir / "manifest.json").read_text(encoding="utf-8"))
+    chunks = manifest["chunks"]
+    db = json.loads((data_dir / chunks["leaderboard"]).read_text(encoding="utf-8"))
+    by_id = {p["id"]: p for p in db["players"]}
+    for key in ("seasons_modern", "seasons_classic"):
+        part = json.loads((data_dir / chunks[key]).read_text(encoding="utf-8"))
+        for pid, entry in part.items():
+            if pid in by_id:
+                by_id[pid].update(entry)
+    return db
 
 
 class TestNameNormalizationAndIO(unittest.TestCase):
@@ -53,8 +69,7 @@ class TestNameNormalizationAndIO(unittest.TestCase):
 class TestDatabaseContractsAndInvariants(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        db_path = ROOT / "app" / "data" / "psi_database.json"
-        cls.db = json.loads(db_path.read_text(encoding="utf-8"))
+        cls.db = load_hydrated_db()
         cls.by_id = {p["id"]: p for p in cls.db["players"]}
         audit_path = ROOT / "data" / "processed" / "build_audit_report.json"
         cls.audit = json.loads(audit_path.read_text(encoding="utf-8"))
@@ -138,8 +153,18 @@ class TestLauncherSecurity(unittest.TestCase):
         self.assertTrue(lc._is_safe_local_origin(""))
         self.assertTrue(lc._is_safe_local_origin("http://127.0.0.1:8765"))
         self.assertTrue(lc._is_safe_local_origin("http://localhost:8765"))
+        self.assertTrue(lc._is_safe_local_origin("http://127.0.0.1:8791", 8791))
+        self.assertFalse(lc._is_safe_local_origin("http://127.0.0.1:3000", 8791))
         self.assertFalse(lc._is_safe_local_origin("https://evil.example"))
         self.assertFalse(lc._is_safe_local_origin("https://127.0.0.1.evil.example"))
+
+    def test_download_post_fetch_sha_verification(self):
+        import hashlib
+        good = b"nba-psi-test-bytes"
+        good_sha = hashlib.sha256(good).hexdigest()
+        download_data.verify_downloaded_sha(good, good_sha, "sample.csv")
+        with self.assertRaises(ValueError):
+            download_data.verify_downloaded_sha(b"tampered", good_sha, "sample.csv")
 
     def test_rfc9110_range_parser(self):
         self.assertEqual(lc._parse_single_range("bytes=0-99", 1000), (0, 99))
@@ -174,18 +199,30 @@ class TestPhase3BundlesAndAssets(unittest.TestCase):
         lb_data = json.loads(lb_bytes.decode("utf-8"))
         sm_data = json.loads((ROOT / "app" / "data" / chunks["seasons_modern"]).read_text(encoding="utf-8"))
         sc_data = json.loads((ROOT / "app" / "data" / chunks["seasons_classic"]).read_text(encoding="utf-8"))
-        mono = json.loads((ROOT / "app" / "data" / "psi_database.json").read_text(encoding="utf-8"))
 
-        self.assertEqual(len(lb_data["players"]), len(mono["players"]))
-        self.assertEqual(len(sm_data) + len(sc_data), len(mono["players"]))
+        self.assertEqual(len(sm_data) + len(sc_data), len(lb_data["players"]))
         self.assertNotIn("s", lb_data["players"][0], "Leaderboard chunk must not embed raw seasons")
         self.assertIn("pa", lb_data["players"][0], "Leaderboard chunk must embed precomputed pa array")
         self.assertIn("tms", lb_data["players"][0], "Leaderboard chunk must embed career teams tms")
+        # Canonical benchmark keys must match JS engine.js consumers (prevents cold-boot NaN!)
+        for scope_k in ("alltime", "postmerger"):
+            b = lb_data["benchmarks"][scope_k]
+            for bk in ("maxPeak", "maxCum", "maxMean", "maxAb", "maxHon"):
+                self.assertIn(bk, b, f"Missing canonical benchmark key {bk} in {scope_k}")
+                self.assertGreater(b[bk], 0.0)
+
+    def test_netlify_headers_last_match_precedence(self):
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        idx_data = toml_txt.index('for = "/data/*"')
+        idx_chunks = toml_txt.index('for = "/data/chunks/*"')
+        idx_assets = toml_txt.index('for = "/assets/*"')
+        idx_fonts = toml_txt.index('for = "/assets/fonts/*"')
+        self.assertLess(idx_data, idx_chunks, "/data/* must precede /data/chunks/* under Netlify last-match-wins")
+        self.assertLess(idx_assets, idx_fonts, "/assets/* must precede /assets/fonts/* under Netlify last-match-wins")
 
     def test_self_hosted_woff2_fonts_valid(self):
         fonts_dir = ROOT / "app" / "assets" / "fonts"
         expected = [
-            "barlow-condensed-700.woff2",
             "barlow-condensed-800.woff2",
             "jetbrains-mono-500.woff2",
             "jetbrains-mono-700.woff2",

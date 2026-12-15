@@ -170,7 +170,7 @@ export function honorsPhaseMult(ph, w) {
 }
 
 export function robustScaleValue(v, anchor, mode = 'robust') {
-  if (anchor <= 1e-9) return 0.0;
+  if (!Number.isFinite(anchor) || anchor <= 1e-9 || !Number.isFinite(v)) return 0.0;
   if (mode === 'linear') return (v / anchor) * 100.0;
   if (v <= anchor) return 90.0 * (v / anchor);
   return 90.0 + 10.0 * Math.tanh((v - anchor) / (0.35 * anchor));
@@ -566,7 +566,18 @@ export function hydratePrecomputedPool(allPlayers, scope = 'alltime', benchmarks
     ranked[i]._rank = i + 1;
     ranked[i]._pct = n > 1 ? ((n - 1 - i) / (n - 1)) * 100.0 : 100.0;
   }
-  const benchmarks = benchmarksByScope ? (benchmarksByScope[scope] || benchmarksByScope.alltime) : null;
+  const rawBench = benchmarksByScope ? (benchmarksByScope[scope] || benchmarksByScope.alltime) : null;
+  const benchmarks = rawBench
+    ? {
+        maxPeak: rawBench.maxPeak ?? rawBench.ancPk,
+        maxCum: rawBench.maxCum ?? rawBench.ancCm,
+        maxMean: rawBench.maxMean ?? rawBench.ancMn,
+        maxAb: rawBench.maxAb ?? rawBench.ancAb,
+        maxHon: rawBench.maxHon ?? rawBench.ancHn,
+        normMode: rawBench.normMode || 'robust',
+        n: rawBench.n || n,
+      }
+    : null;
   return { ranked, benchmarks };
 }
 

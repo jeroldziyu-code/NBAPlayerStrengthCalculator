@@ -229,8 +229,8 @@ function updateTopStatus() {
   const effEndYr = STATE.timeYear < liveEndYr ? STATE.timeYear : liveEndYr;
   const timeTag = STATE.timeYear < liveEndYr ? L(` · As of ${STATE.timeYear}`, ` · 截至 ${STATE.timeYear}`) : '';
   const scopeLabel = STATE.scope === 'alltime'
-    ? L(`All-Time 1947–${effEndYr}${timeTag} (${STATE.ranked.length.toLocaleString()} players)`, `全历史 1947–${effEndYr}${timeTag}（${STATE.ranked.length.toLocaleString()} 名球员）`)
-    : L(`Post-Merger 1976–${effEndYr}${timeTag} (${STATE.ranked.length.toLocaleString()} players)`, `合并后 1976–${effEndYr}${timeTag}（${STATE.ranked.length.toLocaleString()} 名球员）`);
+    ? L(`1947–${effEndYr}${timeTag} (${STATE.ranked.length.toLocaleString()})`, `全历史 1947–${effEndYr}${timeTag}（${STATE.ranked.length.toLocaleString()}人）`)
+    : L(`1976–${effEndYr}${timeTag} (${STATE.ranked.length.toLocaleString()})`, `合并后 1976–${effEndYr}${timeTag}（${STATE.ranked.length.toLocaleString()}人）`);
   document.getElementById('meta-badge').textContent = `${STATE.db.meta.version} · ${scopeLabel}`;
 
   const cutoffEl = document.getElementById('time-cutoff-label');
@@ -277,7 +277,9 @@ let toastTimer = null;
 function showToast(msg, ms = 4800) {
   const el = document.getElementById('live-toast');
   if (!el) return;
-  el.textContent = msg;
+  el.innerHTML = `<span>${esc(msg)}</span><button type="button" class="toast-close-btn" aria-label="${esc(L('Dismiss', '关闭'))}">✕</button>`;
+  const closeBtn = el.querySelector('.toast-close-btn');
+  if (closeBtn) closeBtn.addEventListener('click', clearToast);
   el.hidden = false;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -596,6 +598,10 @@ async function triggerManualSync() {
     }
     const payload = await resp.json();
     if (payload.status) STATE.liveStatus = payload.status;
+    if (resp.status === 202 || payload.already_running) {
+      showToast(L('Live NBA sync is already running in the background — rankings will refresh automatically once finished.', 'NBA 实时同步已在后台运行中 — 完成后榜单将自动刷新。'));
+      return;
+    }
     const newVer = payload.status?.data_version || Date.now();
     await reloadDatabase(newVer, false);
     const c = payload.status?.completed_games || 0;
@@ -1104,19 +1110,19 @@ function renderLeaderboard() {
       let deltaHtml = '';
       if (!isTimeSliced && isCustom && p._delta !== 0) {
         const cls = p._delta > 0 ? 'delta-up' : 'delta-dn';
-        deltaHtml = `<span class="delta ${cls}" title="Shift vs. Default PSI v1.4">${p._delta > 0 ? '▲' + p._delta : '▼' + Math.abs(p._delta)}</span>`;
+        deltaHtml = `<span class="delta ${cls}" title="${esc(L('Shift vs. Default PSI v1.4', '相对 PSI v1.4 默认排名的变动'))}">${p._delta > 0 ? '▲' + p._delta : '▼' + Math.abs(p._delta)}</span>`;
       } else if (!isTimeSliced && !isCustom && STATE.includeLive && STATE.scope === 'alltime' && p._hasLive) {
         if (p.rc === 0) {
-          deltaHtml = `<span class="delta delta-up" title="2026-27 NBA Rookie">NEW</span>`;
+          deltaHtml = `<span class="delta delta-up" title="${esc(L('2026-27 NBA Rookie', '2026–27 赛季 NBA 新秀'))}">${L('NEW', '新秀')}</span>`;
         } else if (p.rc > 0 && p.rc !== p._rank) {
           const ldiff = p.rc - p._rank;
           const cls = ldiff > 0 ? 'delta-up' : 'delta-dn';
-          deltaHtml = `<span class="delta ${cls}" title="2026-27 Provisional Shift vs. Completed Through 2025-26">${ldiff > 0 ? '▲' + ldiff : '▼' + Math.abs(ldiff)}</span>`;
+          deltaHtml = `<span class="delta ${cls}" title="${esc(L('2026-27 Provisional Shift vs. Completed Through 2025-26', '纳入 2026–27 实时赛季后相对截至 2025–26 完赛排名的变动'))}">${ldiff > 0 ? '▲' + ldiff : '▼' + Math.abs(ldiff)}</span>`;
         }
       }
       const mcRec = STATE.mcAudit?.byId?.get(p.id);
       const mcHtml = mcRec
-        ? `<span class="tag-mc" title="90% Monte Carlo Rank Interval across ${STATE.mcAudit.runs} ±20% weight perturbations (Median #${mcRec.med})">#${mcRec.p05}–${mcRec.p95}</span>`
+        ? `<span class="tag-mc" title="${esc(L(`90% Monte Carlo Rank Interval across ${STATE.mcAudit.runs} ±20% weight perturbations (Median #${mcRec.med})`, `${STATE.mcAudit.runs} 轮 ±20% 权重扰动下的 90% 排名置信区间（中位数 #${mcRec.med}）`))}">#${mcRec.p05}–${mcRec.p95}</span>`
         : '';
       const abBar = Math.max(0, Math.min(100, p._ab));
       const hnBar = Math.max(0, Math.min(100, p._hn));
@@ -1365,7 +1371,7 @@ function renderDossier(pid) {
   const p = STATE.byId.get(pid);
   if (!p) return;
   const maxYr = activeMaxYear();
-  const { aVals, usedSeasons } = computeSeasonAbilityRaw(p.s, STATE.weights, p.act === 1, STATE.includeLive, hasLivePlayoffs(), maxYr);
+  const { primeRaw, cum, mean, aVals, usedSeasons } = computeSeasonAbilityRaw(p.s, STATE.weights, p.act === 1, STATE.includeLive, hasLivePlayoffs(), maxYr);
   const dimLabels = getDimLabels();
   const rankIdx = STATE.ranked.findIndex((x) => x.id === pid);
   const hasPrev = rankIdx > 0;
@@ -1402,17 +1408,17 @@ function renderDossier(pid) {
         <div class="kpi-box">
           <div class="kpi-label">${L('7-Yr Prime Kernel', '7年巅峰核')}</div>
           <div class="kpi-val num">${p._pk.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${(p._pkRaw || 0).toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.peak_share * 100)}%</div>
+          <div class="kpi-sub">${L('Raw', '原始')} ${primeRaw.toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.peak_share * 100)}%</div>
         </div>
         <div class="kpi-box">
           <div class="kpi-label">${L('Career Longevity', '生涯累积')}</div>
           <div class="kpi-val num">${p._cm.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${(p._cmRaw || 0).toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.cum_share * 100)}%</div>
+          <div class="kpi-sub">${L('Raw', '原始')} ${cum.toFixed(2)} · ${L('Wt', '权重')} ${Math.round(STATE.weights.cum_share * 100)}%</div>
         </div>
         <div class="kpi-box">
           <div class="kpi-label">${L('Bayesian Consistency', '贝叶斯稳定')}</div>
           <div class="kpi-val num">${p._mn.toFixed(1)}</div>
-          <div class="kpi-sub">${L('Raw', '原始')} ${(p._mnRaw || 0).toFixed(2)} · ${L('Prior', '先验')} +${(STATE.weights.bayes_prior ?? 6).toFixed(1)}y</div>
+          <div class="kpi-sub">${L('Raw', '原始')} ${mean.toFixed(2)} · ${L('Prior', '先验')} +${(STATE.weights.bayes_prior ?? 6).toFixed(1)}y</div>
         </div>
       </div>
 
@@ -2444,19 +2450,19 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
 const WHATIF_SEASON_ARCHETYPES = {
   mvp: {
     en: '+ MVP Peak', zh: '+ MVP 巅峰季',
-    row: (yr, tm) => [yr, 0, tm, 76, 2780, 740, 29.5, 9.0, 7.5, 63.0, 11.0, 15.5, 3.6, 1.0, 3.4, 1.0, 5.5, 0, null, 0],
+    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 76, 2780, 740, 29.5, 9.0, 7.5, 63.0, 11.0, 15.5, 3.6, 1.0, 3.4, 1.0, 5.5, 0, null, 0, 76, pos],
   },
   allnba: {
     en: '+ All-NBA', zh: '+ 最佳阵主力季',
-    row: (yr, tm) => [yr, 0, tm, 74, 2650, 560, 25.5, 7.0, 5.8, 60.5, 7.0, 11.5, 2.5, 1.0, 2.3, 1.0, 3.0, 0, null, 0],
+    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 74, 2650, 560, 25.5, 7.0, 5.8, 60.5, 7.0, 11.5, 2.5, 1.0, 2.3, 1.0, 3.0, 0, null, 0, 74, pos],
   },
   allstar: {
     en: '+ All-Star', zh: '+ 全明星季',
-    row: (yr, tm) => [yr, 0, tm, 72, 2480, 360, 21.5, 6.0, 4.5, 58.5, 4.2, 8.2, 1.6, 1.0, 1.4, 0.86, 1.5, 0, null, 0],
+    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 72, 2480, 360, 21.5, 6.0, 4.5, 58.5, 4.2, 8.2, 1.6, 1.0, 1.4, 0.86, 1.5, 0, null, 0, 72, pos],
   },
   twilight: {
     en: '+ Twilight', zh: '+ 生涯末期季',
-    row: (yr, tm) => [yr, 0, tm, 60, 1650, 0, 13.5, 4.2, 3.0, 53.5, 0.2, 3.2, -0.2, 0.91, 0.0, 0.0, -2.0, 0, null, 0],
+    row: (yr, tm, pos = 'SF') => [yr, 0, tm, 60, 1650, 0, 13.5, 4.2, 3.0, 53.5, 0.2, 3.2, -0.2, 0.91, 0.0, 0.0, -2.0, 0, null, 0, 20, pos],
   },
 };
 
@@ -2569,7 +2575,8 @@ function renderWhatIfEditor() {
       if (!cfg) return;
       const lastYr = wi.seasons.length ? wi.seasons[wi.seasons.length - 1][0] + 1 : 2028;
       const lastTm = wi.seasons.length ? (wi.seasons[wi.seasons.length - 1][2] || 'PRO') : 'PRO';
-      wi.seasons.push(cfg.row(lastYr, lastTm));
+      const lastPos = wi.seasons.length ? (wi.seasons[wi.seasons.length - 1][21] || wi.basePlayer?.pos || 'SF') : 'SF';
+      wi.seasons.push(cfg.row(lastYr, lastTm, lastPos));
       renderWhatIfEditor();
       renderWhatIfResult();
     });
@@ -3133,7 +3140,7 @@ function renderSim5v5Panel() {
         (o) => {
           const lastYr = o.seasons.length ? o.seasons[o.seasons.length - 1][0] + 1 : 2028;
           const best = o.seasons.slice().sort((a, b) => b[12] - a[12])[0];
-          const simS = best ? best.slice() : [lastYr, 0, champTeam.tm || 'SIM', 76, 2700, 740, p.ppg, p.rpg, p.apg, 61.0, 9.0, 14.0, 3.2, 1.0, 3.1, 1.0, 4.0, 0, null, 0];
+          const simS = best ? best.slice() : [lastYr, 0, champTeam.tm || 'SIM', 76, 2700, 740, p.ppg, p.rpg, p.apg, 61.0, 9.0, 14.0, 3.2, 1.0, 3.1, 1.0, 4.0, 0, null, 0, 76, p.pos || 'SF'];
           simS[0] = lastYr;
           simS[2] = champTeam.tm || 'SIM';
           simS[5] = Math.max(680, simS[5] || 720);
@@ -3709,7 +3716,7 @@ async function init() {
       clonePlayerIntoWhatIf('wembavi01', (o) => {
         const startYr = o.seasons.length ? o.seasons[o.seasons.length - 1][0] + 1 : 2028;
         for (let yr = startYr; yr < startYr + 5; yr++) {
-          o.seasons.push([yr, 0, 'SAS', 75, 2650, 720, 28.5, 11.8, 5.2, 62.5, 11.5, 15.0, 3.6, 1.0, 3.4, 1.0, 4.5, 0, null, 0]);
+          o.seasons.push([yr, 0, 'SAS', 75, 2650, 720, 28.5, 11.8, 5.2, 62.5, 11.5, 15.0, 3.6, 1.0, 3.4, 1.0, 4.5, 0, null, 0, 75, 'C']);
         }
         o.honors.mvp = (o.honors.mvp || 0) + 2;
         o.honors.dpoy = (o.honors.dpoy || 0) + 3;
@@ -3724,7 +3731,7 @@ async function init() {
       clonePlayerIntoWhatIf('jokicni01', (o) => {
         const startYr = o.seasons.length ? o.seasons[o.seasons.length - 1][0] + 1 : 2028;
         for (let yr = startYr; yr < startYr + 3; yr++) {
-          o.seasons.push([yr, 0, 'DEN', 74, 2580, 740, 27.5, 12.2, 9.8, 66.0, 12.5, 16.0, 3.8, 1.0, 3.4, 1.0, 7.5, 0, null, 0]);
+          o.seasons.push([yr, 0, 'DEN', 74, 2580, 740, 27.5, 12.2, 9.8, 66.0, 12.5, 16.0, 3.8, 1.0, 3.4, 1.0, 7.5, 0, null, 0, 74, 'C']);
         }
         o.honors.mvp = (o.honors.mvp || 0) + 1;
         o.honors.fmvp = (o.honors.fmvp || 0) + 2;
@@ -3739,10 +3746,10 @@ async function init() {
         name: L(tp[0], tp[1]),
         titlePair: tp,
         seasons: [
-          [2020, 0, 'CUS', 78, 2800, 620, 26.0, 7.0, 6.5, 60.0, 7.5, 12.0, 2.8, 1.0, 2.6, 1.0, 3.0, 0, null, 0],
-          [2021, 0, 'CUS', 76, 2750, 710, 28.5, 7.5, 7.0, 61.5, 9.0, 14.0, 3.3, 1.0, 3.1, 1.0, 4.0, 0, null, 0],
-          [2022, 0, 'CUS', 79, 2850, 740, 29.0, 7.8, 7.2, 62.0, 9.5, 14.5, 3.4, 1.0, 3.2, 1.0, 4.5, 0, null, 0],
-          [2023, 0, 'CUS', 75, 2700, 580, 27.0, 7.2, 6.8, 60.5, 8.0, 12.5, 2.9, 1.0, 2.4, 1.0, 3.2, 0, null, 0],
+          [2020, 0, 'CUS', 78, 2800, 620, 26.0, 7.0, 6.5, 60.0, 7.5, 12.0, 2.8, 1.0, 2.6, 1.0, 3.0, 0, null, 0, 78, 'SF'],
+          [2021, 0, 'CUS', 76, 2750, 710, 28.5, 7.5, 7.0, 61.5, 9.0, 14.0, 3.3, 1.0, 3.1, 1.0, 4.0, 0, null, 0, 76, 'SF'],
+          [2022, 0, 'CUS', 79, 2850, 740, 29.0, 7.8, 7.2, 62.0, 9.5, 14.5, 3.4, 1.0, 3.2, 1.0, 4.5, 0, null, 0, 79, 'SF'],
+          [2023, 0, 'CUS', 75, 2700, 580, 27.0, 7.2, 6.8, 60.5, 8.0, 12.5, 2.9, 1.0, 2.4, 1.0, 3.2, 0, null, 0, 75, 'SF'],
         ],
         honors: { mvp: 1, fmvp: 1, champ_role: 1.0, all_nba_1: 3, all_star: 4 },
         isActive: false,

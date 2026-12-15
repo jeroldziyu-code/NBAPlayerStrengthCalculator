@@ -65,7 +65,16 @@ async function runTest(name, fn) {
 }
 
 (async () => {
-  const db = await (await fetch('/app/data/psi_database.json')).json();
+  const manifest = await (await fetch('/app/data/manifest.json')).json();
+  const lbChunk = await (await fetch('/app/data/' + manifest.chunks.leaderboard)).json();
+  const smChunk = await (await fetch('/app/data/' + manifest.chunks.seasons_modern)).json();
+  const scChunk = await (await fetch('/app/data/' + manifest.chunks.seasons_classic)).json();
+  const db = {
+    meta: lbChunk.meta,
+    defaults: lbChunk.defaults,
+    benchmarks: lbChunk.benchmarks,
+    players: lbChunk.players.map((p) => ({ ...p, ...(smChunk[p.id] || scChunk[p.id] || {}) })),
+  };
   const byId = new Map(db.players.map((p) => [p.id, p]));
   const optsBase = {
     honorKeys: db.meta.honor_keys,
@@ -186,14 +195,24 @@ async function runTest(name, fn) {
     assert(!renderCareerTrajectorySVG([[2024,0,xss,70,2000,500,20,5,5,60,5,10,2,1,2,1,3,0,null,0]], [2]).includes('<svg onload='));
   });
 
-  await runTest('Split-bundle fast hydration, Web Worker parity, PO 5-skill delta & Court names', async () => {
-    const manifest = await (await fetch('/app/data/manifest.json')).json();
-    const lb = await (await fetch('/app/data/' + manifest.chunks.leaderboard)).json();
-    const fastAll = hydratePrecomputedPool(lb.players, 'alltime', lb.benchmarks);
+  await runTest('Cold-boot split hydration (zero NaN Franchises/What-If), Web Worker parity & PO 5-skill delta', async () => {
+    const coldPlayers = lbChunk.players.map((p) => ({ ...p, ...(smChunk[p.id] || scChunk[p.id] || {}) }));
+    const fastAll = hydratePrecomputedPool(coldPlayers, 'alltime', lbChunk.benchmarks);
     assert(fastAll.ranked.length === db.players.length, 'Fast hydration count mismatch');
     for (let i = 0; i < fastAll.ranked.length; i++) {
       assert(fastAll.ranked[i].id === db.players[i].id, `Fast hydration mismatch at #${i+1}`);
     }
+
+    // Cold-boot P0-R1 regression guard: Franchises & What-If right after hydratePrecomputedPool!
+    const lalCold = computeFranchiseRankings(coldPlayers, cloneWeights(db.defaults), fastAll.benchmarks, 'LAL', db.meta, true, hasLivePo);
+    assert(Number.isFinite(lalCold.entries[0].fPsi) && lalCold.entries[0].id === 'johnsma02', `Cold LAL #1 invalid: ${lalCold.entries[0].id} ${lalCold.entries[0].fPsi}`);
+    const drJ = coldPlayers.find((p) => p.id === 'ervinju01');
+    const wiCold = evaluateCustomPlayer(
+      drJ.s.map((r) => r.slice()), { ...drJ.h }, cloneWeights(db.defaults), fastAll.benchmarks, fastAll.ranked, false, true, hasLivePo,
+      { basePlayer: drJ, baseHonors: { ...drJ.h }, ...optsBase }
+    );
+    assert(Number.isFinite(wiCold.psi) && Math.abs(wiCold.psi - drJ._psi) < 0.02, `Cold What-If Dr.J NaN/drift: ${wiCold.psi} vs ${drJ._psi}`);
+    assert(wiCold.estRank === drJ._rank, `Cold What-If Dr.J rank: ${wiCold.estRank} vs ${drJ._rank}`);
 
     const kawhi = byId.get('leonaka01');
     const baseAb = computeSeasonAbilityRaw(kawhi.s, cloneWeights(db.defaults), true, true, false);

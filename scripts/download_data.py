@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import time
 import urllib.parse
@@ -109,6 +110,16 @@ def fetch_chunk(url: str, start: int, end: int) -> bytes:
     raise RuntimeError(f"Chunk {start}-{end} failed for {url}")
 
 
+def verify_downloaded_sha(data: bytes, expected_sha: str, label: str) -> None:
+    if not expected_sha:
+        return
+    got_sha = hashlib.sha256(data).hexdigest()
+    if got_sha != expected_sha.lower():
+        raise ValueError(
+            f"SHA-256 mismatch for {label}: expected {expected_sha[:12]}, got {got_sha[:12]}"
+        )
+
+
 def download_file(entry: dict, *, verify_sha: bool = True) -> str:
     rel_path = entry["path"]
     url = entry["url"]
@@ -141,8 +152,12 @@ def download_file(entry: dict, *, verify_sha: bool = True) -> str:
                     enc = (r.headers.get("Content-Encoding") or "").lower()
                     data = gzip.decompress(raw) if "gzip" in enc else raw
                 if len(data) == total:
+                    if verify_sha and expected_sha:
+                        verify_downloaded_sha(data, expected_sha, rel_path)
                     atomic_write_bytes(dst, data)
                     return f"OK (small): {rel_path} ({total:,} B, {time.time()-t0:.1f}s)"
+            except ValueError:
+                raise
             except Exception:
                 time.sleep(1.0 * (attempt + 1))
 
@@ -156,6 +171,8 @@ def download_file(entry: dict, *, verify_sha: bool = True) -> str:
     blob = b"".join(parts)
     if len(blob) != total:
         return f"FAIL (size {len(blob)} != {total}): {rel_path}"
+    if verify_sha and expected_sha:
+        verify_downloaded_sha(blob, expected_sha, rel_path)
     atomic_write_bytes(dst, blob)
     return f"OK (chunked {len(ranges)}x): {rel_path} ({total:,} B, {time.time()-t0:.1f}s)"
 

@@ -290,6 +290,11 @@ function renderDynamicCopy(container, onNavigate) {
     }).join('');
   }
 
+  const vidFb = container.querySelector('#rules-vid-fallback');
+  if (vidFb) {
+    vidFb.textContent = L('Your browser does not support HTML5 MP4 video playback.', '当前浏览器暂不支持 HTML5 MP4 视频播放。');
+  }
+
   updateActiveChapterHighlight(container, rulesState.activeIdx);
 
   // Wire dynamic buttons

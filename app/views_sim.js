@@ -360,11 +360,15 @@ function renderMatchupMode(container, state, cb) {
           ${s.games
             .map((g) => {
               const bWin = g.winner === 'B';
+              const shortVenue = (nm) => {
+                const clean = String(nm || '').replace(/\s*\([^)]*\)\s*/g, '').replace(/\s*（[^）]*）\s*/g, '').trim() || String(nm || '');
+                return clean.length > 18 ? clean.slice(0, 17) + '…' : clean;
+              };
               return `
                 <div class="game-box-card ${bWin ? 'win-b' : ''}">
-                  <div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px">
-                    <span>${L(`Game ${g.game}`, `第 ${g.game} 场`)} ${g.ot ? L('(OT)', '(加时)') : ''} · @ ${g.home === 'A' ? esc(nameA.slice(0, 12)) : esc(nameB.slice(0, 12))}</span>
-                    <span class="num">${g.seriesAfter}</span>
+                  <div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px;gap:6px">
+                    <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${L(`Game ${g.game}`, `第 ${g.game} 场`)} ${g.ot ? L('(OT)', '(加时)') : ''} · @ ${esc(shortVenue(g.home === 'A' ? nameA : nameB))}</span>
+                    <span class="num" style="flex-shrink:0">${g.seriesAfter}</span>
                   </div>
                   <div class="num" style="font-size:14px;font-weight:800;margin-bottom:4px">
                     <span style="color:${!bWin ? 'var(--nba-blue)' : 'var(--text-muted)'}">${g.scoreA}</span> –
@@ -478,8 +482,6 @@ function renderMatchupMode(container, state, cb) {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">
         <button id="btn-sim-autodraft" class="btn btn-sm" type="button">${L('Auto-Draft Both (8-Man)', '双队自动选 8 人')}</button>
         <button id="btn-sim-swap" class="btn btn-sm" type="button">${L('Swap Sides', '互换主客队')}</button>
-        <button id="btn-sim-series" class="btn btn-sm btn-primary" type="button">${L('Simulate 7-Game Series', '模拟 7 场系列赛')}</button>
-        <button id="btn-sim-mc" class="btn btn-sm btn-red" type="button">${L('1,000-Series Monte Carlo', '1,000 轮蒙特卡洛')}</button>
       </div>
     </div>
 
@@ -515,8 +517,6 @@ function renderMatchupMode(container, state, cb) {
   document.getElementById('sim-cap-select').addEventListener('change', (e) => cb.setCap(Number(e.target.value)));
   document.getElementById('btn-sim-autodraft').addEventListener('click', () => cb.autoDraftBoth());
   document.getElementById('btn-sim-swap').addEventListener('click', () => cb.swapSides());
-  document.getElementById('btn-sim-series').addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeries(); });
-  document.getElementById('btn-sim-mc').addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeriesMC(); });
   const rSer = document.getElementById('btn-ribbon-series');
   if (rSer) rSer.addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeries(); });
   const rMc = document.getElementById('btn-ribbon-mc');

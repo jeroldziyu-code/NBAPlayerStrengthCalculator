@@ -113,7 +113,6 @@ self.onmessage = (e) => {
         runs: mc.runs,
         jitter: mc.jitter,
         goatOdds: mc.goatOdds,
-        byIdEntries: Array.from(mc.byId.entries()),
         summary: mc.summary.map((r) => ({
           id: r.id,
           baseRank: r.baseRank,

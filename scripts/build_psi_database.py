@@ -439,7 +439,7 @@ def build_name_resolver(career_info: dict[str, dict]):
     return resolve
 
 
-def main(staging_status_path: Path | None = None):
+def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     print("1/8 Loading Sumitro Datta BBR CSVs (All-Time 1947-2026)...", flush=True)
     career_rows = read_csv_rows(SUMITRO / "Player Career Info.csv")
     career_info: dict[str, dict] = {}
@@ -2086,11 +2086,11 @@ def main(staging_status_path: Path | None = None):
     all_rank_map = {p["id"]: (p["_rank"], p["_psi"], p["_ab_idx"], p["_hn_idx"], p["_pk_n"], p["_cm_n"], p["_mn_n"], p["_honors_raw"], p["_peak_raw"], p["_cum_raw"], p["_mean_raw"]) for p in ranked_all}
     all_po_elev_map = compute_pool_po_elevation(ranked_all, include_live=True)
     bench_all = {
-        "ancPk": round(top5_anchor([p["_peak_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancCm": round(top5_anchor([p["_cum_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancMn": round(top5_anchor([p["_mean_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancAb": round(top5_anchor([p["_ab_blend"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancHn": round(top5_anchor([p["_honors_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxPeak": round(top5_anchor([p["_peak_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxCum": round(top5_anchor([p["_cum_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxMean": round(top5_anchor([p["_mean_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxAb": round(top5_anchor([p["_ab_blend"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxHon": round(top5_anchor([p["_honors_raw"] for p in ranked_all], DEFAULT_WEIGHTS["norm_mode"]), 6),
         "normMode": DEFAULT_WEIGHTS["norm_mode"],
         "n": len(ranked_all),
     }
@@ -2100,11 +2100,11 @@ def main(staging_status_path: Path | None = None):
     pm_rank_map = {p["id"]: (p["_rank"], p["_psi"], p["_ab_idx"], p["_hn_idx"], p["_pk_n"], p["_cm_n"], p["_mn_n"], p["_honors_raw"], p["_peak_raw"], p["_cum_raw"], p["_mean_raw"]) for p in ranked_pm}
     pm_po_elev_map = compute_pool_po_elevation(ranked_pm, include_live=True)
     bench_pm = {
-        "ancPk": round(top5_anchor([p["_peak_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancCm": round(top5_anchor([p["_cum_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancMn": round(top5_anchor([p["_mean_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancAb": round(top5_anchor([p["_ab_blend"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
-        "ancHn": round(top5_anchor([p["_honors_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxPeak": round(top5_anchor([p["_peak_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxCum": round(top5_anchor([p["_cum_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxMean": round(top5_anchor([p["_mean_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxAb": round(top5_anchor([p["_ab_blend"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
+        "maxHon": round(top5_anchor([p["_honors_raw"] for p in ranked_pm], DEFAULT_WEIGHTS["norm_mode"]), 6),
         "normMode": DEFAULT_WEIGHTS["norm_mode"],
         "n": len(ranked_pm),
     }
@@ -2276,12 +2276,13 @@ def main(staging_status_path: Path | None = None):
         },
     }
 
-    payload = {
-        "meta": meta_obj,
-        "defaults": DEFAULT_WEIGHTS,
-        "players": export_players,
-    }
-    atomic_write_json(OUT_JSON, payload)
+    if with_monolith:
+        payload = {
+            "meta": meta_obj,
+            "defaults": DEFAULT_WEIGHTS,
+            "players": export_players,
+        }
+        atomic_write_json(OUT_JSON, payload)
 
     # Emit split content-hashed immutable chunks + manifest.json (fast ~350KB gz initial load!)
     OUT_CHUNKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2421,7 +2422,8 @@ def main(staging_status_path: Path | None = None):
 
     write_csv(OUT_CSV_ALL, ranked_all, all_rank_map)
     write_csv(OUT_CSV_PM, ranked_pm, pm_rank_map)
-    print(f"   Saved {OUT_JSON} ({OUT_JSON.stat().st_size:,} B)", flush=True)
+    if with_monolith and OUT_JSON.exists():
+        print(f"   Saved optional monolith {OUT_JSON} ({OUT_JSON.stat().st_size:,} B)", flush=True)
 
     # -----------------------------------------------------------------------
     # 8. Print Dual Calibration Audits (All-Time Top 35 + Post-Merger Top 25 + Stress Tests)
@@ -2491,5 +2493,6 @@ def main(staging_status_path: Path | None = None):
 if __name__ == "__main__":
     _ap = argparse.ArgumentParser(description="Build PSI v1.4 NBA/ABA Player Database")
     _ap.add_argument("--staging-status", type=Path, default=None, help="Optional pending live_status.json staging path")
+    _ap.add_argument("--with-monolith", action="store_true", help="Also write legacy monolithic app/data/psi_database.json")
     _args = _ap.parse_args()
-    main(staging_status_path=_args.staging_status)
+    main(staging_status_path=_args.staging_status, with_monolith=_args.with_monolith)

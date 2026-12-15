@@ -6,13 +6,6 @@
 @font-face {
   font-family: 'Barlow Condensed';
   font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('assets/fonts/barlow-condensed-700.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Barlow Condensed';
-  font-style: normal;
   font-weight: 800;
   font-display: swap;
   src: url('assets/fonts/barlow-condensed-800.woff2') format('woff2');
@@ -220,11 +213,12 @@ html, body {
   color: var(--text-subtle);
   font-family: var(--font-mono);
 }
+.brand-title-short { display: none; }
 .brand-text .brand-meta {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 280px;
+  max-width: 340px;
 }
 
 /* Underline Architectural Navigation Tabs (5 Primary Tabs, Zero Wrap) */
@@ -661,21 +655,41 @@ html, body {
 
 .live-toast {
   position: fixed;
-  top: 64px;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 20px;
+  left: 20px;
   z-index: var(--z-toast);
-  max-width: min(460px, calc(100vw - 24px));
-  background: var(--text);
+  max-width: min(440px, calc(100vw - 40px));
+  background: var(--ink);
   color: #FFFFFF;
   border-left: 4px solid var(--nba-red);
-  padding: 10px 14px;
+  padding: 10px 12px 10px 14px;
   border-radius: var(--radius);
   font-size: 12.5px;
   box-shadow: var(--shadow-lg);
-  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: auto;
 }
 .live-toast[hidden] { display: none; }
+.toast-close-btn {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.toast-close-btn:hover { background: rgba(255, 255, 255, 0.24); }
 
 .input, .select {
   height: 34px;
@@ -1558,7 +1572,7 @@ table.rank-table {
 /* Honors Grid & Context Ring Chips */
 .honors-tiers {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
   gap: 10px;
 }
 .honor-tier-card {
@@ -1590,8 +1604,10 @@ table.rank-table {
   min-width: 0;
 }
 .honor-line > strong {
-  flex-shrink: 0;
+  flex: 0 1 56%;
+  min-width: 0;
   text-align: right;
+  overflow-wrap: break-word;
 }
 .honor-line:last-child { border-bottom: none; }
 
@@ -2893,7 +2909,9 @@ table.rank-table {
   }
   .nav-tabs { display: none; }
   .nba-emblem { width: 26px; height: 30px; font-size: 11px; }
-  .brand h1 { font-size: 15px; }
+  .brand h1 { font-size: 16px; }
+  .brand-title-full { display: none; }
+  .brand-title-short { display: inline; }
   .brand-text .brand-meta { display: none; }
   .status-pill { display: none; }
   .live-trigger-btn {
@@ -2991,8 +3009,8 @@ table.rank-table {
     min-height: 40px;
   }
   .btn-pin-vs {
-    min-height: 36px;
-    min-width: 46px;
+    min-height: 40px;
+    min-width: 48px;
     padding: 0 8px;
     font-size: 11.5px;
   }
@@ -3174,7 +3192,8 @@ table.rank-table {
   }
   .subtab-bar::-webkit-scrollbar { display: none; }
   .slot-row-v2 { grid-template-columns: 32px 1fr 78px auto; gap: 4px; }
-  .slot-ver-select { height: 38px; padding: 0 4px; }
+  .slot-ver-select, #sim-cap-select, #sim-ruleset-select { min-height: 40px; padding: 0 6px; }
+  .h2h-table th, .h2h-table td { padding: 6px 6px; font-size: 12px; }
   .team-card { padding: 11px; }
   .panel-card { padding: 12px; }
   .toolbar { padding: 8px 10px; gap: 6px; }
@@ -3188,9 +3207,10 @@ table.rank-table {
   .rules-formula-strip { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
   .rules-video-bar { flex-direction: column; align-items: flex-start; }
 
-  /* Non-Blocking Top Toast on Mobile */
+  /* Non-Blocking Bottom Toast on Mobile (Clears 56px Bottom Bar & Never Covers Subtabs!) */
   .live-toast {
-    top: 56px;
+    top: auto;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
     left: 10px;
     right: 10px;
     transform: none;
