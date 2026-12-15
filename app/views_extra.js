@@ -182,18 +182,33 @@ export function renderFranchisesView(container, state, cb) {
     const frBench = entries.filter((e) => !usedFr.has(e.id)).slice(0, 3).map((e) => e.id);
     const s8Ids = [...s5Ids, ...frBench];
 
+    const eastFr = franchises.filter((f) => f.conference === 'E');
+    const westFr = franchises.filter((f) => f.conference !== 'E');
+
     container.innerHTML = `
-      <div class="toolbar">
-        <label class="kpi-label" for="sel-franchise">${L('Select NBA Franchise:', '选择 NBA 球队:')}</label>
-        <select id="sel-franchise" class="select" style="min-width:260px">
-          ${franchises
-            .map((f) => `<option value="${f.id}" ${f.id === frInfo.id ? 'selected' : ''}>${f.id} — ${esc(franchiseDisplayName(f))} (${esc(f.lineage)})</option>`)
-            .join('')}
-        </select>
-        <span class="brand-meta">${L(`Evaluated strictly on seasons & honors earned in <strong>${esc(frName)}</strong> uniform (${entries.length} players)`, `仅计入效力 <strong>${esc(frName)}</strong> 期间的赛季与荣誉（共 ${entries.length} 名球员）`)}</span>
-        <div style="margin-left:auto;display:flex;gap:6px">
-          <button id="btn-fr-send-a" class="btn btn-sm btn-primary">${L('Send All-Time 5 → 5v5 Team A', '导入队史一阵 → 5v5 队 A')}</button>
-          <button id="btn-fr-send-b" class="btn btn-sm">${L('Send → 5v5 Team B', '导入 → 5v5 队 B')}</button>
+      <div class="franchise-pill-board">
+        <div class="fr-conf-row">
+          <span class="fr-conf-label is-east">${L('EAST', '东部')}</span>
+          <div class="fr-pill-grid">
+            ${eastFr
+              .map((f) => `<button type="button" class="fr-pill is-east ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${f.id}</button>`)
+              .join('')}
+          </div>
+        </div>
+        <div class="fr-conf-row">
+          <span class="fr-conf-label is-west">${L('WEST', '西部')}</span>
+          <div class="fr-pill-grid">
+            ${westFr
+              .map((f) => `<button type="button" class="fr-pill is-west ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${f.id}</button>`)
+              .join('')}
+          </div>
+        </div>
+        <div class="fr-meta-bar">
+          <span class="brand-meta">${L(`Evaluated strictly on seasons & honors earned in <strong>${esc(frName)}</strong> uniform (${entries.length} players)`, `仅计入效力 <strong>${esc(frName)}</strong> 期间的赛季与荣誉（共 ${entries.length} 名球员）`)}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="btn-fr-send-a" class="btn btn-sm btn-primary" type="button">${L('Send 8-Man Squad → Team A', '导入队史 8 人 → 蓝队 A')}</button>
+            <button id="btn-fr-send-b" class="btn btn-sm" type="button">${L('Send → Team B', '导入 → 红队 B')}</button>
+          </div>
         </div>
       </div>
 
@@ -274,10 +289,12 @@ export function renderFranchisesView(container, state, cb) {
       </div>
     `;
 
-    document.getElementById('sel-franchise').addEventListener('change', (e) => {
-      state.selectedFranchise = e.target.value;
-      renderFranchisesView(container, state, cb);
-    });
+    container.querySelectorAll('.fr-pill').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        state.selectedFranchise = btn.dataset.frid;
+        renderFranchisesView(container, state, cb);
+      })
+    );
     document.getElementById('btn-fr-send-a').addEventListener('click', () => cb.sendToSim('A', L(`All-Time ${frName}`, `${frName}队史 8 人`), s8Ids));
     document.getElementById('btn-fr-send-b').addEventListener('click', () => cb.sendToSim('B', L(`All-Time ${frName}`, `${frName}队史 8 人`), s8Ids));
     container.querySelectorAll('[data-pid]').forEach((el) =>
@@ -288,14 +305,26 @@ export function renderFranchisesView(container, state, cb) {
 
   if (sub === 'drafts') {
     const classes = computeDraftClassRankings(state.ranked);
-    const selYear = state.selectedDraftYear || classes[0]?.year || 1984;
-    const activeClass = classes.find((c) => c.year === selYear) || classes[0];
+    const dq = String(state.draftSearch || '').trim().toLowerCase();
+    const visibleClasses = dq
+      ? classes.filter((c) =>
+          String(c.year).includes(dq) ||
+          c.top5.some((p) => playerDisplayName(p).toLowerCase().includes(dq) || p.n.toLowerCase().includes(dq))
+        )
+      : classes;
+    const selYear = state.selectedDraftYear || visibleClasses[0]?.year || classes[0]?.year || 1984;
+    const activeClass = visibleClasses.find((c) => c.year === selYear) || visibleClasses[0] || classes[0];
     const s5Ids = activeClass.starting5.map((x) => x.player?.id).filter(Boolean);
     const usedDr = new Set(s5Ids);
     const drBench = activeClass.players.filter((p) => !usedDr.has(p.id)).slice(0, 3).map((p) => p.id);
     const s8DrIds = [...s5Ids, ...drBench];
 
     container.innerHTML = `
+      <div class="toolbar" style="margin-bottom:12px">
+        <label class="kpi-label" for="draft-search-input">${L('Jump to Draft Year / Star:', '搜索选秀年份或球星:')}</label>
+        <input id="draft-search-input" class="input" type="search" value="${esc(state.draftSearch || '')}" placeholder="${L('e.g. 1984, 2003, LeBron, Curry…', '例如 1984、2003、詹姆斯、库里…')}" style="flex:1 1 220px;max-width:300px;height:32px" />
+        <span class="brand-meta" style="margin-left:auto">${L(`Showing ${visibleClasses.length} of ${classes.length} draft classes (1947–2026)`, `显示 ${visibleClasses.length} / ${classes.length} 届选秀（1947–2026）`)}</span>
+      </div>
       <div class="compare-grid" style="grid-template-columns:1.15fr 0.85fr;align-items:start">
         <div class="table-wrap">
           <table class="rank-table">
@@ -307,20 +336,21 @@ export function renderFranchisesView(container, state, cb) {
               </tr>
             </thead>
             <tbody>
-              ${classes
-                .slice(0, 40)
-                .map(
-                  (c, idx) => `
+              ${visibleClasses
+                .slice(0, dq ? 80 : 40)
+                .map((c) => {
+                  const overallIdx = classes.indexOf(c) + 1;
+                  return `
                 <tr class="draft-row ${c.year === activeClass.year ? 'selected-row' : ''}" data-dy="${c.year}">
-                  <td class="num"><strong>#${idx + 1}</strong></td>
+                  <td class="num"><strong>#${overallIdx}</strong></td>
                   <td class="num"><strong>${c.year}</strong></td>
                   <td class="r num"><span class="psi-pill">${c.classScore.toFixed(1)}</span></td>
-                  <td style="white-space:normal;max-width:250px;font-size:12.5px">${c.top5.slice(0, 3).map((p) => esc(playerDisplayName(p))).join('、')}</td>
+                  <td style="white-space:normal;max-width:250px;font-size:12.5px">${c.top5.slice(0, 3).map((p) => esc(playerDisplayName(p))).join(isZh() ? '、' : ', ')}</td>
                   <td class="r num">${c.rings}</td>
                   <td class="r num">${c.mvps || '–'}</td>
                   <td style="font-size:12px;color:var(--text-muted)">${c.steal ? `#${c.steal.dp} ${esc(playerDisplayName(c.steal))}` : '–'}</td>
-                </tr>`
-                )
+                </tr>`;
+                })
                 .join('')}
             </tbody>
           </table>
@@ -334,9 +364,9 @@ export function renderFranchisesView(container, state, cb) {
           <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px">
             <strong>${activeClass.count}</strong> ${L('drafted players', '名中选球员')} · <strong>${activeClass.allStars}</strong> ${L('All-Stars', '位全明星')} · <strong>${activeClass.rings}</strong> ${L('Rings', '冠')} · <strong>${activeClass.mvps}</strong> MVP
           </div>
-          <div style="display:flex;gap:6px;margin-bottom:12px">
-            <button id="btn-dr-send-a" class="btn btn-sm btn-primary">${L(`Send ${activeClass.year} Starting 5 → Team A`, `导入 ${activeClass.year} 届五虎 → 队 A`)}</button>
-            <button id="btn-dr-send-b" class="btn btn-sm">${L('Send → Team B', '导入 → 队 B')}</button>
+          <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">
+            <button id="btn-dr-send-a" class="btn btn-sm btn-primary" type="button">${L(`Send ${activeClass.year} 8-Man Squad → Team A`, `导入 ${activeClass.year} 届 8 人 → 蓝队 A`)}</button>
+            <button id="btn-dr-send-b" class="btn btn-sm" type="button">${L('Send → Team B', '导入 → 红队 B')}</button>
           </div>
           <div style="max-height:460px;overflow-y:auto">
             <table class="season-mini-table">
@@ -361,6 +391,20 @@ export function renderFranchisesView(container, state, cb) {
         </div>
       </div>
     `;
+
+    const drInp = document.getElementById('draft-search-input');
+    if (drInp) {
+      drInp.addEventListener('input', (e) => {
+        state.draftSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderFranchisesView(container, state, cb);
+        const nextInp = document.getElementById('draft-search-input');
+        if (nextInp) {
+          nextInp.focus();
+          try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ }
+        }
+      });
+    }
 
     container.querySelectorAll('.draft-row').forEach((tr) =>
       tr.addEventListener('click', () => {
@@ -406,8 +450,8 @@ export function renderFranchisesView(container, state, cb) {
                 </tbody>
               </table>
               <div style="display:flex;gap:6px">
-                <button class="btn btn-sm btn-primary dec-send" data-side="A" data-lbl="${esc(dLabel)}" data-ids="${ids}">${L('Send → Team A', '导入 → 队 A')}</button>
-                <button class="btn btn-sm dec-send" data-side="B" data-lbl="${esc(dLabel)}" data-ids="${ids}">${L('Send → Team B', '导入 → 队 B')}</button>
+                <button type="button" class="btn-hairline dec-send" data-side="A" data-lbl="${esc(dLabel)}" data-ids="${ids}">→ ${L('Sim A (8-Man)', '导入模拟 A')}</button>
+                <button type="button" class="btn-hairline is-b dec-send" data-side="B" data-lbl="${esc(dLabel)}" data-ids="${ids}">→ ${L('Sim B', '导入模拟 B')}</button>
               </div>
             </div>`;
         })

@@ -1,0 +1,17 @@
+{
+  "version": "PSI v1.4",
+  "data_version": 12,
+  "generated_utc": "2026-12-15T08:43:32Z",
+  "alltime_count": 5479,
+  "postmerger_count": 4046,
+  "chunks": {
+    "leaderboard": "chunks/leaderboard.1433d520.json",
+    "seasons_modern": "chunks/seasons_modern.4e4b46b1.json",
+    "seasons_classic": "chunks/seasons_classic.ff692858.json"
+  },
+  "sizes": {
+    "leaderboard": 1827331,
+    "seasons_modern": 3155234,
+    "seasons_classic": 748430
+  }
+}

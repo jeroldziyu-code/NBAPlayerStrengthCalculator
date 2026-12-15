@@ -195,9 +195,10 @@ export const I18N_TEXT = {
     lab_watchlist_title: 'Pinned Watchlist Tracker',
     lab_watchlist_ph: '+ Pin player to watch…',
     court_title: '8-Man Full-Court & Bench Rotation',
-    sim_tab_matchup: '8v8 Matchup & Duo Lab',
+    sim_tab_matchup: '8v8 Matchup',
+    sim_tab_duo: 'Duo Synergy Lab',
     sim_tab_bracket: 'Playoff Bracket',
-    sim_tab_season: 'Year-by-Year 82-Game Season',
+    sim_tab_season: '82-Game Season',
     sim_ruleset_label: 'Era Ruleset:',
     rule_neutral: 'Era-Neutral Standard',
     rule_90s: '1990s Physical Hand-Check',
@@ -205,7 +206,7 @@ export const I18N_TEXT = {
     wi_btn_blank: 'Blank Hypothetical',
   },
   zh: {
-    page_title: 'NBA 球员实力计算器 (PSI v1.4 · 历史全时代、队史与 5v5 模拟)',
+    page_title: 'NBA 球员实力计算器 (PSI v1.4 · 历史全时代、队史与 8 人模拟)',
     app_title: 'NBA 球员实力计算器',
     scope_alltime: '历史全时代 (1947–2027)',
     scope_postmerger: '合并后现代 (1976+)',
@@ -242,7 +243,7 @@ export const I18N_TEXT = {
     loading_text: '正在加载 1947–2027 全历史 NBA/ABA 及实时赛季数据…',
     time_slider_label: '历史时间轴',
     time_live_2027: '实时 2027',
-    search_placeholder: '搜索球员中英文名或球队缩写（如 乔丹、约基奇、Jordan、LAL）…',
+    search_placeholder: '搜索球星名或球队（如 乔丹、LAL）…',
     era_all: '范围内全部时代',
     era_pre76: '合并前退役名宿 (1947–76)',
     era_aba: 'ABA 跨联盟球员',
@@ -346,9 +347,10 @@ export const I18N_TEXT = {
     lab_watchlist_title: '重点球星变动追踪',
     lab_watchlist_ph: '+ 添加关注球星…',
     court_title: '全场 8 人首发与替补站位图',
-    sim_tab_matchup: '8人轮换对决与双核实验',
-    sim_tab_bracket: '季后赛锦标赛',
-    sim_tab_season: '逐年 82 场常规赛+季后赛',
+    sim_tab_matchup: '8v8 对决',
+    sim_tab_duo: '双核化学实验室',
+    sim_tab_bracket: '季后赛对阵图',
+    sim_tab_season: '82场常规赛',
     sim_ruleset_label: '时代规则:',
     rule_neutral: '跨时代均衡规则',
     rule_90s: '90年代对抗与禁区规则',
@@ -732,6 +734,7 @@ export function matchesPlayerQuery(p, qLower) {
   if (p.n.toLowerCase().includes(qLower) || foldSearchText(p.n).includes(qFold)) return true;
   const zh = PLAYER_NAME_ZH[p.n];
   if (zh && zh.toLowerCase().includes(qLower)) return true;
+  if (p.tms && p.tms.some((tm) => String(tm).toLowerCase().includes(qLower))) return true;
   if (p.s && p.s.some((s) => String(s[2]).toLowerCase().includes(qLower))) return true;
   return false;
 }

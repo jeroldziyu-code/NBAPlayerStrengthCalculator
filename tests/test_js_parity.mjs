@@ -16,9 +16,11 @@ import {
   computeDecadeTeams,
   computeFranchiseRankings,
   computePlayoffElevation,
+  computeSeasonAbilityRaw,
   decodeWeightsFromHash,
   encodeWeightsToHash,
   evaluateCustomPlayer,
+  hydratePrecomputedPool,
   recalculatePool,
   sanitizeWeights,
 } from '../app/engine.js';
@@ -30,7 +32,12 @@ import {
   classifySimulatedRing,
   simulateRegularSeason,
 } from '../app/sim5v5.js';
-import { renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '../app/charts.js';
+import {
+  formatCourtShortName,
+  renderCareerTrajectorySVG,
+  renderDualTrajectorySVG,
+  renderRadarSVG,
+} from '../app/charts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = path.resolve(__dirname, '..', 'app', 'data', 'psi_database.json');
@@ -209,4 +216,35 @@ test('Weight sanitization, URL hash codec & SVG XSS escaping', () => {
   assert.ok(!radar.includes('<svg onload='), 'Radar SVG must escape XSS payload');
   assert.ok(!dual.includes('<svg onload='), 'Dual SVG must escape XSS payload');
   assert.ok(!traj.includes('<svg onload='), 'Trajectory SVG must escape XSS payload');
+});
+
+test('Split-bundle fast hydration, Playoff 5-skill sensitivity & Court short names', () => {
+  const manifestPath = path.resolve(__dirname, '..', 'app', 'data', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  const lb = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'app', 'data', manifest.chunks.leaderboard), 'utf-8'));
+
+  const fastAll = hydratePrecomputedPool(lb.players, 'alltime', lb.benchmarks);
+  assert.equal(fastAll.ranked.length, db.players.length);
+  for (let i = 0; i < fastAll.ranked.length; i++) {
+    assert.equal(fastAll.ranked[i].id, db.players[i].id, `Fast hydration mismatch at #${i + 1}`);
+  }
+  const fastPm = hydratePrecomputedPool(lb.players, 'postmerger', lb.benchmarks);
+  assert.equal(fastPm.ranked.length, db.meta.postmerger_count);
+
+  // Moving 5-skill defense weight shifts modern playoff season A-score (not just regular season)
+  const kawhi = byId.get('leonaka01');
+  const baseAb = computeSeasonAbilityRaw(kawhi.s, cloneWeights(db.defaults), true, true, false);
+  const defHeavy = cloneWeights(db.defaults);
+  defHeavy.dim_defense = 0.55;
+  defHeavy.dim_scoring = 0.15;
+  defHeavy.dim_off_impact = 0.12;
+  defHeavy.dim_playmaking = 0.09;
+  defHeavy.dim_rebounding = 0.09;
+  const defAb = computeSeasonAbilityRaw(kawhi.s, defHeavy, true, true, false);
+  const idx2019 = kawhi.s.findIndex((s) => s[0] === 2019);
+  assert.ok(idx2019 >= 0 && Math.abs(defAb.aVals[idx2019] - baseAb.aVals[idx2019]) > 0.01, '5-skill slider should shift 2019 playoff season');
+
+  // Court short names
+  assert.equal(formatCourtShortName({ n: 'Stephen Curry' }, (p) => p.n, 14), 'Stephen Curry');
+  assert.equal(formatCourtShortName({ n: 'Shai Gilgeous-Alexander' }, (p) => p.n, 14), 'S. Gilgeous-A.');
 });

@@ -44,8 +44,8 @@ export const RULES_CHAPTERS = [
     ver: 'v1.2→1.4',
     enTitle: 'Active Prime Paradox & 7-Yr Kernel',
     zhTitle: '现役巅峰悖论与七年指数巅峰核',
-    enSub: 'Replacing hard 15-yr cliffs with +6.0 Bayesian prior, 0.72^k 7-yr prime & 0.92^k longevity.',
-    zhSub: '用 +6.0 贝叶斯先验取代 15 年断崖，以 0.72^k 巅峰核融合 0.92^k 长青累积。',
+    enSub: 'Replacing hard 15-yr cliffs with +6.0 Bayesian prior, 0.72<sup>k</sup> 7-yr prime &amp; 0.92<sup>k</sup> longevity.',
+    zhSub: '用 +6.0 贝叶斯先验取代 15 年断崖，以 0.72<sup>k</sup> 巅峰核融合 0.92<sup>k</sup> 长青累积。',
   },
   {
     id: 'ch4',
@@ -97,7 +97,8 @@ const CORE_PILLARS = [
     jumpSec: 29.63,
     enTitle: '60/40 Balance & Full-Career Truth',
     zhTitle: '60/40 硬平衡与完整生涯真实性',
-    formula: 'PSI = 0.60 · A_idx + 0.40 · H_idx   |   ∀t ∈ {1…N}',
+    formulaEn: 'PSI = 0.60 · A<sub>idx</sub> + 0.40 · H<sub>idx</sub> &nbsp;|&nbsp; ∀t ∈ {1…N}',
+    formulaZh: 'PSI = 0.60 · A<sub>idx</sub> + 0.40 · H<sub>idx</sub> &nbsp;|&nbsp; ∀t ∈ {1…N}',
     enDesc: 'On-court basketball ability (60%) and official NBA.com honors (40%) are normalized independently to 0–100 before blending. Every season enters the math—never cropping peaks or hiding Michael Jordan’s Washington twilight.',
     zhDesc: '纯球场硬实力（60%）与官网荣誉（40%）先各自独立映射至百分制再融合。每一季如实代入方程——绝不截头去尾，哪怕乔丹奇才末期两年也完整计入。',
   },
@@ -108,7 +109,8 @@ const CORE_PILLARS = [
     jumpSec: 70.36,
     enTitle: '5 Orthogonal Skills & Shrunk Playoffs',
     zhTitle: '五维严格正交与季后赛收缩',
-    formula: 'OFF ⊥ DEF (28 / 26 / 21 / 14 / 11%)  ·  1.15× Penalty  ·  58% PO',
+    formulaEn: 'OFF ⊥ DEF (28 / 26 / 21 / 14 / 11%) · 1.15× Penalty · 58% PO',
+    formulaZh: '攻 ⊥ 防正交 (28 / 26 / 21 / 14 / 11%) · 1.15× 短板惩罚 · 58% 季后赛',
     enDesc: 'Separates Offense from Defense so holistic box metrics never double-count defense. Every dimension is unit-variance standardized (σ = 1) with a 1.15× negative-flaw multiplier, while 58%-weighted playoffs use Bayesian shrinkage against tiny hot streaks.',
     zhDesc: '将能力正交拆分为得分、防守、进攻影响、组织、篮板五个单位方差维度，杜绝重复计防；负向短板施加 1.15× 惩罚，58% 权重的季后赛引入贝叶斯收缩平滑小样本爆发。',
   },
@@ -119,9 +121,10 @@ const CORE_PILLARS = [
     jumpSec: 125.00,
     enTitle: 'Bayesian Prior, 7-Yr Prime & Longevity',
     zhTitle: '贝叶斯稳定先验、七年巅峰与长青',
-    formula: 'A_career = 0.40·Prime₇(0.72ᵏ) + 0.38·Cum(0.92ᵏ) + 0.22·Cons_Bayes(+6)',
+    formulaEn: 'A<sub>career</sub> = 0.40·Prime<sub>7</sub>(0.72<sup>k</sup>) + 0.38·Cum(0.92<sup>k</sup>) + 0.22·Cons<sub>Bayes</sub>(+6)',
+    formulaZh: 'A<sub>career</sub> = 0.40·巅峰<sub>7</sub>(0.72<sup>k</sup>) + 0.38·累积(0.92<sup>k</sup>) + 0.22·稳定<sub>贝叶斯</sub>(+6)',
     enDesc: 'Solves the Active Prime Paradox (Jokić & SGA having no aging dip yet) without an artificial 15-year cliff by adding 6 neutral phantom seasons to the denominator, and blends an exponential 7-year peak kernel with slow-decay longevity.',
-    zhDesc: '在分母平滑加入 6 个中性虚拟赛季，彻底消除现役巅峰虚高且无 15 年硬断崖；并将 0.72^k 七年指数巅峰核与 0.92^k 长青累积融合，让短爆发与二十年铁人公平对话。',
+    zhDesc: '在分母平滑加入 6 个中性虚拟赛季，彻底消除现役巅峰虚高且无 15 年硬断崖；并将 0.72<sup>k</sup> 七年指数巅峰核与 0.92<sup>k</sup> 长青累积融合，让短爆发与二十年铁人公平对话。',
   },
   {
     num: '04',
@@ -130,7 +133,8 @@ const CORE_PILLARS = [
     jumpSec: 161.29,
     enTitle: '1947–2027 Era & Award-Pool Calibration',
     zhTitle: '1947–2027 六阶段时代与奖项池校准',
-    formula: 'k_era ∈ [0.68, 1.00] (A ≥ 0 only)  ·  AvailComp = (210.9 / Pool)^0.5',
+    formulaEn: 'k<sub>era</sub> ∈ [0.68, 1.00] (A ≥ 0 only) · AvailComp = (210.9 / Pool)<sup>0.5</sup>',
+    formulaZh: 'k<sub>era</sub> ∈ [0.68, 1.00]（仅正向赛季）· 奖项池校准 = (210.9 / Pool)<sup>0.5</sup>',
     enDesc: 'Integrates Wilt Chamberlain, Bill Russell, and Julius Erving’s ABA years through 6 competition-calibrated phases applied strictly to positive seasons (poor early seasons are never softened), plus objective annual award-pool scaling with zero invented trophies.',
     zhDesc: '通过六阶段竞争校准将张伯伦、拉塞尔与 ABA 时期纳入统一标尺——系数仅作用于正向赛季绝不美化早期低谷；按逐季真实奖项池客观校准，绝不伪造复古奖杯。',
   },
@@ -141,7 +145,8 @@ const CORE_PILLARS = [
     jumpSec: 193.56,
     enTitle: 'Context-Weighted Rings & Dynasty Bonus',
     zhTitle: '总冠军含金量解构与王朝连冠加成',
-    formula: 'rw_i = clamp((0.08 + 0.92(s_i/0.28)^1.15)·M_sup, 0.08, 1.35) · M_dyn',
+    formulaEn: 'rw<sub>i</sub> = clamp((0.08 + 0.92(s<sub>i</sub>/0.28)<sup>1.15</sup>)·M<sub>sup</sub>, 0.08, 1.35) · M<sub>dyn</sub>',
+    formulaZh: 'rw<sub>i</sub> = clamp((0.08 + 0.92(s<sub>i</sub>/0.28)<sup>1.15</sup>)·M<sub>sup</sub>, 0.08, 1.35) · M<sub>dyn</sub>',
     enDesc: 'Decomposes every title roster using uncapped playoff carry share and top-three teammate support—distinguishing 2011 Dirk’s Solo Carry (1.35×) from Big Threes (0.88×) and 2004 Detroit’s Ensemble (0.78×)—plus a capped +15% repeat / +30% 3-peat dynasty multiplier.',
     zhDesc: '结合季后赛贡献占比与前三队友支援系数，自动归类单核（11 诺维茨基 1.35×）、双星、三巨头（0.88×）与全民皆兵（04 活塞 0.78×），并叠加封顶 +15%/+30% 王朝连冠加成。',
   },
@@ -152,7 +157,8 @@ const CORE_PILLARS = [
     jumpSec: 219.60,
     enTitle: 'Outlier-Proof Tanh Tail & Monte Carlo',
     zhTitle: '双曲正切抗极值与 300 次蒙特卡洛',
-    formula: 'S_robust: 90·(v/A_top5)  →  90 + 10·tanh((v−A_top5)/(0.35·A_top5))',
+    formulaEn: 'S<sub>robust</sub>: 90·(v/A<sub>top5</sub>) → 90 + 10·tanh((v − A<sub>top5</sub>) / (0.35·A<sub>top5</sub>))',
+    formulaZh: 'S<sub>robust</sub>: 90·(v/A<sub>top5</sub>) → 90 + 10·tanh((v − A<sub>top5</sub>) / (0.35·A<sub>top5</sub>))',
     enDesc: 'Replaces linear max scaling so no single historical statistical outlier crushes the entire field. Verified by 300 Monte Carlo runs perturbing every parameter by ±20%, producing transparent 90% rank confidence intervals.',
     zhDesc: '以前五均值锚点 + 双曲正切平滑尾取代线性最大值缩放，防止极端数据挤压全历史；并对全部参数施加 ±20% 扰动执行 300 次蒙特卡洛审计，给出透明 90% 置信区间。',
   },
@@ -277,7 +283,7 @@ function renderDynamicCopy(container, onNavigate) {
             </button>
           </div>
           <h4>${L(p.enTitle, p.zhTitle)}</h4>
-          <div class="rules-formula-strip num">${p.formula}</div>
+          <div class="rules-formula-strip num">${L(p.formulaEn, p.formulaZh)}</div>
           <p>${L(p.enDesc, p.zhDesc)}</p>
         </article>
       `;
@@ -366,12 +372,12 @@ export function renderRulesView(container, { onNavigate }) {
               webkit-playsinline="true"
               x5-video-player-type="h5"
               x5-playsinline="true"
-              preload="metadata"
+              preload="none"
               poster="assets/psi_v14_explainer_poster.jpg"
             >
               <source src="assets/psi_v14_explainer_bilingual.mp4" type="video/mp4" />
               <source src="https://cdn.jsdelivr.net/gh/jeroldziyu-code/NBAPlayerStrengthCalculator@main/app/assets/psi_v14_explainer_bilingual.mp4" type="video/mp4" />
-              Your browser does not support HTML5 MP4 video playback.
+              <span id="rules-vid-fallback">${L('Your browser does not support HTML5 MP4 video playback.', '当前浏览器暂不支持 HTML5 MP4 视频播放。')}</span>
             </video>
           </div>
           <div class="rules-video-bar">

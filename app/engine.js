@@ -460,7 +460,11 @@ export function computeSeasonAbilityRaw(
       const poZEff = dimsChanged ? Math.max(-4.5, Math.min(4.8, rsZ * 0.92)) : s[14];
       rawA = (1.0 - poWEff) * rsContrib + poWEff * (s[15] * poZEff);
     } else {
-      rawA = rsW * rsContrib + poW * (s[15] * s[14]);
+      // When custom 5-skill sliders are active, propagate the season's orthogonal skill delta conservatively onto observed playoffs too (zero drift at default weights!)
+      const poZEff = dimsChanged && s[5] > 0
+        ? Math.max(-4.5, Math.min(5.0, s[14] + (rsZ - s[12]) * 0.72))
+        : s[14];
+      rawA = rsW * rsContrib + poW * (s[15] * poZEff);
     }
     // Positive-only era competition discount (never softens poor early-era seasons!)
     const a = rawA >= 0 ? kLg * rawA : rawA;
@@ -514,6 +518,56 @@ export function computeSeasonAbilityRaw(
   }
 
   return { peak3: primeRaw, primeRaw, cum, mean, aVals, usedSeasons };
+}
+
+/**
+ * Fast-boot hydration from split `leaderboard.<hash>.json` precomputed arrays
+ * before lazy `seasons_modern/classic` chunks finish downloading (<3 ms).
+ */
+export function hydratePrecomputedPool(allPlayers, scope = 'alltime', benchmarksByScope = null) {
+  const isPm = scope === 'postmerger';
+  const ranked = [];
+  for (let i = 0; i < allPlayers.length; i++) {
+    const p = allPlayers[i];
+    if (isPm && p.pm !== 1) continue;
+    const pa = p.pa;
+    const pp = p.pp;
+    if (!pa) continue;
+    const src = isPm && pp ? pp : pa;
+    const flags = pa[9] || 0;
+    p._psi = src[0];
+    p._ab = src[1];
+    p._hn = src[2];
+    p._pk = src[3];
+    p._cm = src[4];
+    p._mn = src[5];
+    p._hraw = pa[6];
+    p._poElev = isPm && pp ? pp[6] : pa[7];
+    p._poMpEff = pa[8] || 0;
+    p._poElevQual = (flags & 1) !== 0;
+    p._hasLive = (flags & 2) !== 0;
+    p._hasEstPo = (flags & 4) !== 0;
+    p._pkRaw = 0;
+    p._cmRaw = 0;
+    p._mnRaw = 0;
+    p._rings = (p.h?.champ_count || 0) + (p.h?.aba_champ_count || 0);
+    p._fmvp = p.h?.fmvp || 0;
+    p._mvp = p.h?.mvp || 0;
+    p._sn = p.sn;
+    p._to = p.to;
+    p._rank = isPm ? (p.rpm || 0) : p.r;
+    p._baseRank = p._rank;
+    p._delta = 0;
+    ranked.push(p);
+  }
+  ranked.sort((a, b) => a._rank - b._rank);
+  const n = ranked.length;
+  for (let i = 0; i < n; i++) {
+    ranked[i]._rank = i + 1;
+    ranked[i]._pct = n > 1 ? ((n - 1 - i) / (n - 1)) * 100.0 : 100.0;
+  }
+  const benchmarks = benchmarksByScope ? (benchmarksByScope[scope] || benchmarksByScope.alltime) : null;
+  return { ranked, benchmarks };
 }
 
 /**

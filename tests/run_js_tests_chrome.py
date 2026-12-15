@@ -44,14 +44,14 @@ TEST_HARNESS_HTML = """<!doctype html>
 <script type="module">
 import {
   cloneWeights, computeDecadeTeams, computeFranchiseRankings, computePlayoffElevation,
-  decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
-  recalculatePool, sanitizeWeights
+  computeSeasonAbilityRaw, decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
+  hydratePrecomputedPool, recalculatePool, sanitizeWeights
 } from '/app/engine.js';
 import {
   DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague,
   buildHistoricalYearLeague, classifySimulatedRing, simulateRegularSeason
 } from '/app/sim5v5.js';
-import { renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
+import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
 
 const results = [];
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -184,6 +184,50 @@ async function runTest(name, fn) {
     assert(!renderRadarSVG([{ label: xss, dims: [1,1,1,1,1], stroke: '#000', fill: '#fff' }]).includes('<svg onload='));
     assert(!renderDualTrajectorySVG(xss, [1,2], 'Safe', [1,2]).includes('<svg onload='));
     assert(!renderCareerTrajectorySVG([[2024,0,xss,70,2000,500,20,5,5,60,5,10,2,1,2,1,3,0,null,0]], [2]).includes('<svg onload='));
+  });
+
+  await runTest('Split-bundle fast hydration, Web Worker parity, PO 5-skill delta & Court names', async () => {
+    const manifest = await (await fetch('/app/data/manifest.json')).json();
+    const lb = await (await fetch('/app/data/' + manifest.chunks.leaderboard)).json();
+    const fastAll = hydratePrecomputedPool(lb.players, 'alltime', lb.benchmarks);
+    assert(fastAll.ranked.length === db.players.length, 'Fast hydration count mismatch');
+    for (let i = 0; i < fastAll.ranked.length; i++) {
+      assert(fastAll.ranked[i].id === db.players[i].id, `Fast hydration mismatch at #${i+1}`);
+    }
+
+    const kawhi = byId.get('leonaka01');
+    const baseAb = computeSeasonAbilityRaw(kawhi.s, cloneWeights(db.defaults), true, true, false);
+    const defHeavy = cloneWeights(db.defaults);
+    defHeavy.dim_defense = 0.55; defHeavy.dim_scoring = 0.15; defHeavy.dim_off_impact = 0.12; defHeavy.dim_playmaking = 0.09; defHeavy.dim_rebounding = 0.09;
+    const defAb = computeSeasonAbilityRaw(kawhi.s, defHeavy, true, true, false);
+    const idx19 = kawhi.s.findIndex((s) => s[0] === 2019);
+    assert(idx19 >= 0 && Math.abs(defAb.aVals[idx19] - baseAb.aVals[idx19]) > 0.01, '5-skill slider failed to shift playoff season');
+
+    assert(formatCourtShortName({ n: 'Shai Gilgeous-Alexander' }, (p) => p.n, 14) === 'S. Gilgeous-A.', 'Short name mismatch');
+
+    // Verify ES Module Web Worker initializes & computes 0-mismatch All-Time rankings!
+    const wk = new Worker('/app/workers/compute.worker.js', { type: 'module' });
+    const wkRes = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Worker timeout')), 8000);
+      wk.onerror = (e) => { clearTimeout(timer); reject(new Error(e.message || 'Worker error')); };
+      wk.onmessage = (ev) => {
+        if (ev.data.type === 'init_ok') {
+          wk.postMessage({ type: 'recompute', reqId: 2, weights: db.defaults, scope: 'alltime', includeLive: true, hasLivePlayoffs: hasLivePo, maxYear: null });
+        } else if (ev.data.type === 'recompute_ok') {
+          clearTimeout(timer);
+          resolve(ev.data);
+        } else if (ev.data.type === 'error') {
+          clearTimeout(timer);
+          reject(new Error(ev.data.message));
+        }
+      };
+      wk.postMessage({ type: 'init', reqId: 1, players: db.players, meta: db.meta, lang: 'en' });
+    });
+    wk.terminate();
+    assert(wkRes.rows.length === db.players.length, `Worker returned ${wkRes.rows.length} rows`);
+    for (let i = 0; i < wkRes.rows.length; i++) {
+      assert(wkRes.rows[i][0] === db.players[i].id, `Worker rank mismatch at #${i+1}`);
+    }
   });
 
   window.__TEST_RESULTS__ = results;

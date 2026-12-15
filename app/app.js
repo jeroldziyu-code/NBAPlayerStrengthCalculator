@@ -9,12 +9,22 @@ import {
   deleteFormulaProfile,
   encodeWeightsToHash,
   evaluateCustomPlayer,
+  hydratePrecomputedPool,
   loadSavedProfiles,
-  recalculatePool,
-  runMonteCarloRankIntervals,
   sanitizeWeights,
   saveFormulaProfile,
 } from './engine.js';
+import {
+  computePoolAsync,
+  fetchInitialLeaderboardBundle,
+  hydrateSeasonsChunks,
+  initComputeWorker,
+  runMcAuditAsync,
+  runSimLeagueMCAsync,
+  runSimSeasonAsync,
+  runSimSeriesMCAsync,
+  syncWorkerLang,
+} from './workers/computeClient.js';
 import {
   SIM_PRESETS,
   SLOTS_5V5,
@@ -27,12 +37,9 @@ import {
   evaluateTeam8Man,
   isNaturalForSlot,
   normalizeSlotEntry,
-  runLeagueMonteCarlo,
-  runMonteCarlo5v5,
   simFullPlayoffs,
   simNextPlayoffRound,
   simulatePlayoffSeries,
-  simulateRegularSeason,
 } from './sim5v5.js';
 import {
   renderFranchisesView,
@@ -42,6 +49,7 @@ import {
 import { renderSimulationLabView } from './views_sim.js';
 import { pauseRulesVideo, renderRulesView } from './views_rules.js';
 import {
+  initGlobalSvgTooltips,
   renderCareerTrajectorySVG,
   renderDualTrajectorySVG,
   renderRadarSVG,
@@ -54,6 +62,7 @@ import {
   applyStaticI18n,
   getArchetypeLabel,
   getDimLabels,
+  getLang,
   getPhaseShort,
   isZh,
   matchesPlayerQuery,
@@ -64,6 +73,11 @@ import {
 
 const STATE = {
   db: null,
+  manifest: null,
+  seasonsLoaded: false,
+  seasonsPromise: null,
+  dirtyViews: new Set(),
+  initializedViews: new Set(),
   players: [],
   byId: new Map(),
   ranked: [],
@@ -83,8 +97,11 @@ const STATE = {
   franchiseSubtab: 'franchise',
   selectedFranchise: 'LAL',
   selectedDraftYear: 1984,
+  draftSearch: '',
   sim5v5: {
     subtab: 'matchup',
+    mobilePane: 'teamA',
+    bracketConfTab: 'W',
     ruleset: SIM_PRESETS[0].ruleset || 'neutral',
     activePreset: SIM_PRESETS[0].id,
     cap: SIM_PRESETS[0].cap,
@@ -100,6 +117,7 @@ const STATE = {
     leagueYear: 2017,
     durability: true,
     leagueTeams: [],
+    leagueOriginals: [],
     editingTeamIdx: null,
     seasonResult: null,
     bracket: null,
@@ -149,41 +167,6 @@ const H2H_MATCHUPS = [
   ['Shaq vs. Jokić', '奥尼尔 vs 约基奇', 'onealsh01', 'jokicni01'],
   ['Curry vs. KD', '库里 vs 杜兰特', 'curryst01', 'duranke01'],
   ['Dr. J vs. Hakeem', 'J博士 vs 奥拉朱旺', 'ervinju01', 'olajuha01'],
-];
-
-const WHATIF_HONOR_FIELDS = [
-  ['fmvp', 'Finals MVP', '总决赛 MVP'],
-  ['champ_role', 'Title Role Sum', '冠军含金量分'],
-  ['dynasty_bonus', 'Dynasty Bonus', '王朝连冠加成'],
-  ['finals_app', 'Finals Runs (Non-W)', '总决赛亚军贡献'],
-  ['cfmvp', 'Conf. Finals MVP', '分区决赛 MVP'],
-  ['mvp', 'Season MVP', '常规赛 MVP'],
-  ['mvp_share_rem', 'MVP Shares (Non-W)', 'MVP 未获奖份额'],
-  ['dpoy', 'DPOY', '最佳防守球员'],
-  ['dpoy_share_rem', 'DPOY Shares (Non-W)', 'DPOY 未获奖份额'],
-  ['roy', 'ROY', '最佳新秀'],
-  ['smoy', '6MOY', '最佳第六人'],
-  ['mip', 'MIP', '进步最快'],
-  ['clutch_poy', 'Clutch POY', '年度关键球员'],
-  ['cup_mvp', 'NBA Cup MVP', 'NBA 杯 MVP'],
-  ['all_nba_1', 'All-NBA 1st', '最佳一阵'],
-  ['all_nba_2', 'All-NBA 2nd', '最佳二阵'],
-  ['all_nba_3', 'All-NBA 3rd', '最佳三阵'],
-  ['all_def_1', 'All-Def 1st', '防守一阵'],
-  ['all_def_2', 'All-Def 2nd', '防守二阵'],
-  ['all_star', 'All-Star', '全明星'],
-  ['asg_mvp', 'ASG MVP', '全明星 MVP'],
-  ['scoring_title', 'Scoring Title', '得分王'],
-  ['ast_title', 'Assists Title', '助攻王'],
-  ['reb_title', 'Rebounds Title', '篮板王'],
-  ['stl_title', 'Steals Title', '抢断王'],
-  ['blk_title', 'Blocks Title', '盖帽王'],
-  ['pom_pre01', 'POM (Pre-01)', '月最佳(01前)'],
-  ['pom_post01', 'POM (01+)', '月最佳(01后)'],
-  ['pow_pre01', 'POW (Pre-01)', '周最佳(01前)'],
-  ['pow_post01', 'POW (01+)', '周最佳(01后)'],
-  ['hustle', 'Hustle', '最佳拼搏奖'],
-  ['sportsmanship', 'Sportsmanship', '体育道德奖'],
 ];
 
 function esc(s) {
@@ -486,21 +469,66 @@ async function fetchRankHistory(ver = '') {
   }
 }
 
+async function ensureSeasonsLoaded() {
+  if (STATE.seasonsLoaded) return true;
+  if (STATE.seasonsPromise) return STATE.seasonsPromise;
+  STATE.seasonsPromise = (async () => {
+    if (STATE.manifest) {
+      await hydrateSeasonsChunks(STATE.manifest, STATE.byId);
+    } else {
+      const resp = await fetch(`data/psi_database.json?v=${encodeURIComponent(STATE.dataVersion || Date.now())}`);
+      if (resp.ok) {
+        const fullDb = await resp.json();
+        for (const fp of fullDb.players || []) {
+          const cur = STATE.byId.get(fp.id);
+          if (cur) {
+            cur.s = fp.s || [];
+            cur.cd = fp.cd;
+            cur.pd = fp.pd;
+            if (fp.rm) cur.rm = fp.rm;
+            if (fp.hy) cur.hy = fp.hy;
+            if (fp.he) cur.he = fp.he;
+          }
+        }
+      }
+    }
+    STATE.seasonsLoaded = true;
+    // Boot off-main-thread Web Worker once full seasons are hydrated
+    initComputeWorker(STATE.players, STATE.db?.meta || null, getLang());
+    return true;
+  })();
+  try {
+    return await STATE.seasonsPromise;
+  } catch (err) {
+    STATE.seasonsPromise = null;
+    throw err;
+  }
+}
+
 async function reloadDatabase(ver, fromAuto = false) {
-  const resp = await fetch(`data/psi_database.json?v=${encodeURIComponent(ver || Date.now())}`, { cache: 'no-store' });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const db = await resp.json();
-  STATE.db = db;
-  STATE.players = db.players;
+  const bundle = await fetchInitialLeaderboardBundle(ver || Date.now());
+  STATE.db = bundle.db;
+  STATE.manifest = bundle.manifest;
+  STATE.seasonsLoaded = bundle.seasonsLoaded;
+  STATE.seasonsPromise = null;
+  STATE.players = bundle.db.players;
   STATE.byId = new Map();
   for (const p of STATE.players) STATE.byId.set(p.id, p);
-  STATE.dataVersion = db.meta?.live?.data_version || ver || STATE.dataVersion;
+  STATE.dataVersion = bundle.db.meta?.live?.data_version || ver || STATE.dataVersion;
   await fetchRankHistory(STATE.dataVersion);
-  recomputeAndRender();
+  if (!STATE.seasonsLoaded) {
+    await ensureSeasonsLoaded();
+  } else {
+    initComputeWorker(STATE.players, STATE.db.meta, getLang());
+  }
+  await recomputeAndRender();
   renderLiveStrip();
   if (fromAuto) {
-    const c = db.meta?.live?.completed_games || 0;
-    showToast(`NBA games finalized — rankings auto-updated (${c} games through ${db.meta?.live?.latest_game_date || 'today'}).`);
+    const c = bundle.db.meta?.live?.completed_games || 0;
+    showToast(L(
+      `NBA games finalized — rankings auto-updated (${c} games through ${bundle.db.meta?.live?.latest_game_date || 'today'}).`,
+      `NBA 赛果已完赛 — 全历史榜单已自动更新（截至 ${bundle.db.meta?.live?.latest_game_date || '今日'} 共 ${c} 场）。`
+    ));
   }
 }
 
@@ -603,35 +631,73 @@ function renderPoElevBadge(p) {
   return `<span class="po-elev ${cls}" title="${lbl} (${L('OLS PO residual across', '季后赛残差，累计')} ${Math.round(p._poMpEff)} ${L('PO min', '分钟')})">${v >= 0 ? '+' : ''}${v.toFixed(2)}</span>`;
 }
 
-function recomputeAndRender() {
-  const maxYr = activeMaxYear();
-  const res = recalculatePool(STATE.players, STATE.weights, STATE.scope, STATE.includeLive, hasLivePlayoffs(), {
-    maxYear: maxYr,
-    honorKeys: STATE.db?.meta?.honor_keys || null,
-    honorAvail: STATE.db?.meta?.honor_avail || null,
-    completedSeason: completedSeason(),
-  });
-  STATE.ranked = res.ranked;
-  STATE.benchmarks = res.benchmarks;
-  STATE.mcAudit = null; // Invalidate stale Monte Carlo intervals whenever formula/scope changes
-  // Ensure cmpA/cmpB & compareDock exist in current scope (fallback to top 2 if switching from Wilt/Russell into Post-Merger)
+const ALL_VIEWS = ['leaderboard', 'compare', 'franchises', 'sim5v5', 'weightlab', 'whatif', 'rules'];
+
+function markOtherViewsDirty() {
+  for (const v of ALL_VIEWS) {
+    if (v !== STATE.activeView) STATE.dirtyViews.add(v);
+  }
+}
+
+function applyRankedResultAndPaint(ranked, benchmarks) {
+  STATE.ranked = ranked;
+  STATE.benchmarks = benchmarks;
+  STATE.mcAudit = null;
   const inScope = new Set(STATE.ranked.map((p) => p.id));
   if (!inScope.has(STATE.cmpA)) STATE.cmpA = STATE.ranked[0]?.id;
   if (!inScope.has(STATE.cmpB)) STATE.cmpB = STATE.ranked[1]?.id;
   STATE.compareDock = STATE.compareDock.map((id) => (id && inScope.has(id) ? id : null));
 
+  markOtherViewsDirty();
   updateTopStatus();
   renderLiveStrip();
-  renderLeaderboard();
   renderCompareDock();
-  if (STATE.activeView === 'compare') renderCompare();
-  if (STATE.activeView === 'franchises') renderFranchisesPanel();
-  if (STATE.activeView === 'sim5v5') renderSim5v5Panel();
-  if (STATE.activeView === 'weightlab') { renderLabPreview(); renderMonteCarloPanel(); }
-  if (STATE.activeView === 'whatif') renderWhatIfResult();
+
+  // Render ONLY the currently active view (lazy dirty-flag architecture!)
+  if (STATE.activeView === 'leaderboard') renderLeaderboard();
+  else if (STATE.activeView === 'compare') renderCompare();
+  else if (STATE.activeView === 'franchises') renderFranchisesPanel();
+  else if (STATE.activeView === 'sim5v5') renderSim5v5Panel();
+  else if (STATE.activeView === 'weightlab') { renderLabPreview(); renderMonteCarloPanel(); }
+  else if (STATE.activeView === 'whatif') renderWhatIfResult();
+  STATE.dirtyViews.delete(STATE.activeView);
+
   if (STATE.dossierId && inScope.has(STATE.dossierId)) renderDossier(STATE.dossierId);
   else if (STATE.dossierId) closeDossier();
   if (STATE.cmdOpen) renderCmdResults();
+}
+
+async function recomputeAndRender() {
+  const maxYr = activeMaxYear();
+  // Instant <3ms hydration path before lazy seasons chunks finish downloading (default live weights only)
+  if (!STATE.seasonsLoaded && isDefaultWeights() && STATE.includeLive && !maxYr && STATE.db?.benchmarks) {
+    const fast = hydratePrecomputedPool(STATE.players, STATE.scope, STATE.db.benchmarks);
+    applyRankedResultAndPaint(fast.ranked, fast.benchmarks);
+    return;
+  }
+  await ensureSeasonsLoaded();
+  const res = await computePoolAsync(
+    STATE.players,
+    STATE.byId,
+    STATE.db?.meta || null,
+    STATE.weights,
+    STATE.scope,
+    STATE.includeLive,
+    hasLivePlayoffs(),
+    maxYr
+  );
+  if (res.stale) return;
+  applyRankedResultAndPaint(res.ranked, res.benchmarks);
+}
+
+let rafRecomputePending = false;
+function scheduleRecompute() {
+  if (rafRecomputePending) return;
+  rafRecomputePending = true;
+  requestAnimationFrame(() => {
+    rafRecomputePending = false;
+    recomputeAndRender();
+  });
 }
 
 /* ===========================
@@ -873,7 +939,7 @@ function renderPodium(filtered) {
                 <div class="podium-rank">#${idx + 1}${STATE.sortKey !== '_rank' ? `<span style="font-size:12px;color:var(--text-subtle);margin-left:5px;font-family:var(--font-mono)">(${L('PSI', '总榜')} #${p._rank})</span>` : ''}</div>
                 <div>
                   <div class="podium-psi">${p._psi.toFixed(2)}</div>
-                  <div class="podium-psi-lbl">PSI SCORE</div>
+                  <div class="podium-psi-lbl">${L('PSI SCORE', '综合 PSI')}</div>
                 </div>
               </div>
               <div class="podium-name">
@@ -885,6 +951,10 @@ function renderPodium(filtered) {
               <div class="podium-split-bar" title="${L('Ability', '实力')} ${p._ab.toFixed(1)} (${Math.round(abShare * 100)}%) · ${L('Honors', '荣誉')} ${p._hn.toFixed(1)} (${Math.round(hnShare * 100)}%)">
                 <span class="podium-split-ab" style="width:${abPctW.toFixed(1)}%"></span>
                 <span class="podium-split-hn" style="width:${hnPctW.toFixed(1)}%"></span>
+              </div>
+              <div class="podium-scale-note">
+                <span>${Math.round(abShare * 100)}% ${L('AB', '实力')} · ${Math.round(hnShare * 100)}% ${L('HN', '荣誉')}</span>
+                <span>0–100 ${L('scale', '满分')}</span>
               </div>
               <div class="podium-foot">
                 <span class="num">
@@ -921,7 +991,77 @@ function renderPodium(filtered) {
   return true;
 }
 
+function resetAllLeaderboardFilters() {
+  STATE.search = '';
+  STATE.era = 'all';
+  STATE.pos = 'all';
+  STATE.status = 'all';
+  STATE.minSeasons = 1;
+  STATE.page = 1;
+  const sEl = document.getElementById('f-search'); if (sEl) sEl.value = '';
+  const eEl = document.getElementById('f-era'); if (eEl) eEl.value = 'all';
+  const pEl = document.getElementById('f-pos'); if (pEl) pEl.value = 'all';
+  const stEl = document.getElementById('f-status'); if (stEl) stEl.value = 'all';
+  const msEl = document.getElementById('f-minseasons'); if (msEl) msEl.value = '1';
+  updateFilterBadge();
+  renderLeaderboard();
+}
+
+function renderActiveFilterChips() {
+  const wrap = document.getElementById('active-filter-chips');
+  if (!wrap) return;
+  const chips = [];
+  if (STATE.search.trim()) {
+    chips.push({ key: 'search', label: `${L('Search', '搜索')}: "${STATE.search.trim()}"` });
+  }
+  if (STATE.era !== 'all') {
+    const sel = document.getElementById('f-era');
+    const txt = sel?.options?.[sel.selectedIndex]?.text || STATE.era;
+    chips.push({ key: 'era', label: `${L('Era', '时代')}: ${txt}` });
+  }
+  if (STATE.pos !== 'all') {
+    const sel = document.getElementById('f-pos');
+    const txt = sel?.options?.[sel.selectedIndex]?.text || STATE.pos;
+    chips.push({ key: 'pos', label: `${L('Pos', '位置')}: ${txt}` });
+  }
+  if (STATE.status !== 'all') {
+    const sel = document.getElementById('f-status');
+    const txt = sel?.options?.[sel.selectedIndex]?.text || STATE.status;
+    chips.push({ key: 'status', label: `${L('Status', '状态')}: ${txt}` });
+  }
+  if (STATE.minSeasons > 1) {
+    chips.push({ key: 'minSeasons', label: L(`Min ${STATE.minSeasons}+ Seasons`, `至少 ${STATE.minSeasons} 季`) });
+  }
+
+  if (!chips.length) {
+    wrap.hidden = true;
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.hidden = false;
+  wrap.innerHTML = `
+    ${chips.map((c) => `<button type="button" class="filter-chip" data-fchip="${c.key}">${esc(c.label)} <span>✕</span></button>`).join('')}
+    <button type="button" class="filter-chip-clear" id="btn-clear-filter-chips">${L('Reset All', '清空筛选')}</button>
+  `;
+  wrap.querySelectorAll('.filter-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.fchip;
+      if (k === 'search') { STATE.search = ''; const el = document.getElementById('f-search'); if (el) el.value = ''; }
+      if (k === 'era') { STATE.era = 'all'; const el = document.getElementById('f-era'); if (el) el.value = 'all'; }
+      if (k === 'pos') { STATE.pos = 'all'; const el = document.getElementById('f-pos'); if (el) el.value = 'all'; }
+      if (k === 'status') { STATE.status = 'all'; const el = document.getElementById('f-status'); if (el) el.value = 'all'; }
+      if (k === 'minSeasons') { STATE.minSeasons = 1; const el = document.getElementById('f-minseasons'); if (el) el.value = '1'; }
+      STATE.page = 1;
+      updateFilterBadge();
+      renderLeaderboard();
+    });
+  });
+  const clr = document.getElementById('btn-clear-filter-chips');
+  if (clr) clr.addEventListener('click', resetAllLeaderboardFilters);
+}
+
 function renderLeaderboard() {
+  renderActiveFilterChips();
   const filtered = getFilteredPlayers();
   const podiumShown = renderPodium(filtered);
   const totalPages = Math.max(1, Math.ceil(filtered.length / STATE.pageSize));
@@ -944,6 +1084,21 @@ function renderLeaderboard() {
   const isCustom = !isDefaultWeights();
   const isTimeSliced = Boolean(activeMaxYear());
   const tbody = document.getElementById('lb-tbody');
+  if (!filtered.length) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="15" style="white-space:normal">
+          <div class="empty-state-card">
+            <div class="empty-state-title">${L('No Players Match These Filters', '当前筛选条件下暂无匹配球员')}</div>
+            <div class="empty-state-sub">${L('Try broadening your era, position, status, or search term.', '请放宽时代、位置、状态或搜索词，或一键重置所有筛选条件。')}</div>
+            <button id="btn-empty-reset" class="btn btn-sm btn-primary" type="button">${L('Reset All Filters', '重置所有筛选条件')}</button>
+          </div>
+        </td>
+      </tr>`;
+    const rBtn = document.getElementById('btn-empty-reset');
+    if (rBtn) rBtn.addEventListener('click', resetAllLeaderboardFilters);
+    return;
+  }
   tbody.innerHTML = slice
     .map((p) => {
       let deltaHtml = '';
@@ -1164,7 +1319,7 @@ function renderHonorsLedgerHTML(p) {
   `;
 }
 
-function openDossier(pid) {
+async function openDossier(pid) {
   const wasOpen = Boolean(STATE.dossierId);
   STATE.dossierId = pid;
   if (!wasOpen) pushOverlayHistory('dossier', { pid });
@@ -1175,11 +1330,17 @@ function openDossier(pid) {
       }
     } catch { /* ignore */ }
   }
-  renderDossier(pid);
   const bd = document.getElementById('dossier-backdrop');
   bd.classList.add('open');
   bd.setAttribute('aria-hidden', 'false');
-  renderLeaderboard();
+  if (!STATE.seasonsLoaded) {
+    const el = document.getElementById('dossier-content');
+    if (el) el.innerHTML = `<div style="padding:36px 24px;color:var(--text-muted)">${L('Loading full season-by-season career log…', '正在加载完整逐季档案…')}</div>`;
+    await ensureSeasonsLoaded();
+    if (STATE.dossierId !== pid) return;
+  }
+  renderDossier(pid);
+  if (STATE.activeView === 'leaderboard') renderLeaderboard();
 }
 
 function closeDossier(fromPop = false) {
@@ -1290,16 +1451,26 @@ function renderDossier(pid) {
       <div class="section-block">
         <div class="section-head">
           <h3>${L('Full-Career Season Trajectory (Every Season Included)', '完整生涯逐季实力曲线（纳入每一赛季）')}</h3>
-          <span class="brand-meta">${L('Hover bars for RS / PO / rTS% breakdown', '悬停柱状图查看常规赛 / 季后赛 / 相对真实命中率明细')}</span>
+          <span class="brand-meta">${L('Hover or tap bars for RS / PO / rTS% breakdown', '悬停或点击柱状图查看常规赛 / 季后赛 / 相对真实命中率明细')}</span>
         </div>
         ${trajSvg}
         <div class="legend-row">
-          <span><i class="legend-dot" style="background:#0F8A5F"></i>${L('Live 2026–27 (Provisional)', '2026–27 实时（试运行）')}</span>
-          <span><i class="legend-dot" style="background:#1D428A"></i>${L('Modern NBA Playoff', '现代 NBA 季后赛')}</span>
-          <span><i class="legend-dot" style="background:#526DA1"></i>${L('Pre-1977 Est. PO (65/35)', '1977 前估算季后赛 (65/35)')}</span>
-          <span><i class="legend-dot" style="background:#991B3A"></i>${L('ABA Season', 'ABA 赛季')}</span>
-          <span><i class="legend-dot" style="background:#9AA5B8"></i>${L('Missed Playoffs', '未进季后赛')}</span>
-          <span><i class="legend-dot" style="background:#C8102E"></i>${L('Negative Season', '负贡献赛季')}</span>
+          ${(() => {
+            const hasLiveS = usedSeasons.some((s, i) => aVals[i] >= 0 && (s[17] || 0) > 0);
+            const hasModPo = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && s[1] === 0 && s[5] > 0);
+            const hasPre76 = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && s[1] >= 3 && s[5] > 0);
+            const hasAba = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && (s[1] === 1 || s[1] === 2));
+            const hasMiss = usedSeasons.some((s, i) => aVals[i] >= 0 && !(s[17] > 0) && !(s[1] === 1 || s[1] === 2) && s[5] <= 0);
+            const hasNeg = aVals.some((a) => a < 0);
+            const items = [];
+            if (hasLiveS) items.push(`<span><i class="legend-dot" style="background:#0F8A5F"></i>${L('Live 2026–27 (Provisional)', '2026–27 实时（试运行）')}</span>`);
+            if (hasModPo) items.push(`<span><i class="legend-dot" style="background:#1D428A"></i>${L('Modern NBA Playoff', '现代 NBA 季后赛')}</span>`);
+            if (hasPre76) items.push(`<span><i class="legend-dot" style="background:#526DA1"></i>${L('Pre-1977 Est. PO (65/35)', '1977 前估算季后赛 (65/35)')}</span>`);
+            if (hasAba) items.push(`<span><i class="legend-dot" style="background:#991B3A"></i>${L('ABA Season', 'ABA 赛季')}</span>`);
+            if (hasMiss) items.push(`<span><i class="legend-dot" style="background:#9AA5B8"></i>${L('Missed Playoffs', '未进季后赛')}</span>`);
+            if (hasNeg) items.push(`<span><i class="legend-dot" style="background:#C8102E"></i>${L('Negative Season', '负贡献赛季')}</span>`);
+            return items.join('');
+          })()}
         </div>
       </div>
     `;
@@ -1418,6 +1589,7 @@ function renderDossier(pid) {
           <button id="dos-btn-prev" class="btn btn-sm" type="button" ${hasPrev ? '' : 'disabled'} title="${L('Previous Ranked Player (←)', '上一位排名球员 (←)')}">← ${L('Prev', '上一位')}</button>
           <button id="dos-btn-next" class="btn btn-sm" type="button" ${hasNext ? '' : 'disabled'} title="${L('Next Ranked Player (→)', '下一位排名球员 (→)')}">${L('Next', '下一位')} →</button>
           <button id="dos-btn-pin" class="btn btn-sm btn-pin-vs ${pin.cls}" type="button" title="${L('Pin to Compare Dock', '加入对比栏')}">${pin.label}</button>
+          <button id="dos-btn-sim" class="btn btn-sm" type="button" title="${L('Load this star into Simulation Lab Team A', '将此球星直接载入模拟实验室蓝队')}">→ ${L('Sim Lab', '去模拟')}</button>
           <button id="dos-btn-clone" class="btn btn-sm" type="button">${L('What-If', '假设推演')}</button>
         </div>
       </div>
@@ -1461,6 +1633,18 @@ function renderDossier(pid) {
   document.getElementById('dos-btn-prev').addEventListener('click', () => stepDossierRank(-1));
   document.getElementById('dos-btn-next').addEventListener('click', () => stepDossierRank(1));
   document.getElementById('dos-btn-pin').addEventListener('click', () => pinPlayerToDock(p.id));
+  document.getElementById('dos-btn-sim').addEventListener('click', () => {
+    const slotIdx = Math.max(0, SLOTS_5V5.findIndex((sl) => isNaturalForSlot(p.pos, sl, p)));
+    STATE.sim5v5.subtab = 'matchup';
+    STATE.sim5v5.activePreset = '';
+    STATE.sim5v5.teamA[slotIdx] = { id: p.id, ver: 'prime' };
+    STATE.sim5v5.teamAName = L(`${playerDisplayName(p)}'s Squad`, `${playerDisplayName(p)} 领衔蓝队`);
+    STATE.sim5v5.lastSeries = null;
+    STATE.sim5v5.lastMC = null;
+    closeDossier();
+    switchView('sim5v5');
+    showToast(L(`Placed ${playerDisplayName(p)} (${SLOTS_5V5[slotIdx]}) into Simulation Lab Team A!`, `已将 ${playerDisplayName(p)}（${SLOTS_5V5[slotIdx]}）放入模拟实验室蓝队！`));
+  });
   document.getElementById('dos-btn-clone').addEventListener('click', () => {
     clonePlayerIntoWhatIf(p.id);
     closeDossier();
@@ -1529,12 +1713,26 @@ function buildH2HPresetsUI() {
 }
 
 function renderCompare() {
+  if (!STATE.seasonsLoaded) {
+    const body = document.getElementById('compare-body');
+    if (body) body.innerHTML = `<div class="panel-card" style="padding:28px;text-align:center;color:var(--text-muted)">${L('Loading career arcs & radar data…', '正在加载生涯曲线与雷达数据…')}</div>`;
+    ensureSeasonsLoaded().then(() => { if (STATE.activeView === 'compare') renderCompare(); });
+    return;
+  }
   const pA = STATE.byId.get(STATE.cmpA) || STATE.ranked[0];
   const pB = STATE.byId.get(STATE.cmpB) || STATE.ranked[1];
   const nA = playerDisplayName(pA);
   const nB = playerDisplayName(pB);
   document.getElementById('cmp-input-a').value = nA;
   document.getElementById('cmp-input-b').value = nB;
+  const bA = document.getElementById('cmp-badge-a');
+  const bB = document.getElementById('cmp-badge-b');
+  if (bA) bA.textContent = `#${pA._rank} · ${pA._psi.toFixed(2)} PSI`;
+  if (bB) bB.textContent = `#${pB._rank} · ${pB._psi.toFixed(2)} PSI`;
+  document.querySelectorAll('#h2h-presets .chip').forEach((c) => {
+    const match = (c.dataset.a === pA.id && c.dataset.b === pB.id) || (c.dataset.a === pB.id && c.dataset.b === pA.id);
+    c.classList.toggle('active', match);
+  });
 
   const maxYr = activeMaxYear();
   const { aVals: aValsA } = computeSeasonAbilityRaw(pA.s, STATE.weights, pA.act === 1, STATE.includeLive, hasLivePlayoffs(), maxYr);
@@ -1856,13 +2054,71 @@ function buildWeightLabUI() {
     document.querySelectorAll('#lab-presets .chip').forEach((c) => c.classList.remove('active'));
   };
 
+  // Visual PSI v1.4 default tick marks + double-click single-parameter reset
+  const sliderDefaultSpec = new Map([
+    ['sl-ability-share', () => STATE.defaults.ability_share],
+    ['sl-po-share', () => STATE.defaults.po_share],
+    ['sl-dim0', () => STATE.defaults.dim_scoring],
+    ['sl-dim1', () => STATE.defaults.dim_defense],
+    ['sl-dim2', () => STATE.defaults.dim_playmaking],
+    ['sl-dim3', () => STATE.defaults.dim_off_impact],
+    ['sl-dim4', () => STATE.defaults.dim_rebounding],
+    ['sl-weakness', () => STATE.defaults.weakness_mult],
+    ['sl-peak', () => STATE.defaults.peak_share],
+    ['sl-cum', () => STATE.defaults.cum_share],
+    ['sl-mean', () => STATE.defaults.mean_share],
+    ['sl-pdecay', () => STATE.defaults.prime_decay],
+    ['sl-decay', () => STATE.defaults.cum_decay],
+    ['sl-prior', () => STATE.defaults.bayes_prior],
+    ['sl-aging', () => STATE.defaults.active_aging_tax],
+  ]);
+
+  col.querySelectorAll('.slider-row input[type="range"]').forEach((inp) => {
+    let defVal = null;
+    if (sliderDefaultSpec.has(inp.id)) {
+      defVal = sliderDefaultSpec.get(inp.id)();
+    } else if (inp.dataset.ekey) {
+      defVal = STATE.defaults[inp.dataset.ekey];
+    } else if (inp.dataset.hkey) {
+      defVal = STATE.defaults.honors?.[inp.dataset.hkey] ?? 0;
+    }
+    if (defVal === null || defVal === undefined) return;
+    const mn = parseFloat(inp.min);
+    const mx = parseFloat(inp.max);
+    const pct = mx > mn ? Math.max(0, Math.min(100, ((defVal - mn) / (mx - mn)) * 100)) : 0;
+    const wrap = document.createElement('div');
+    wrap.className = 'slider-track-wrap';
+    const tick = document.createElement('span');
+    tick.className = 'slider-default-tick';
+    tick.style.left = `${pct.toFixed(1)}%`;
+    tick.title = L(`PSI v1.4 Default: ${defVal}`, `PSI v1.4 默认值：${defVal}`);
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(tick);
+    wrap.appendChild(inp);
+
+    const row = wrap.closest('.slider-row');
+    const lbl = row?.querySelector('label');
+    const resetSingle = () => {
+      inp.value = String(defVal);
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      showToast(L(`Reset "${lbl?.textContent?.trim() || 'parameter'}" to PSI v1.4 default.`, `已将「${lbl?.textContent?.trim() || '该参数'}」恢复为 PSI v1.4 默认值。`), 2200);
+    };
+    inp.title = L('Double-click to reset to PSI v1.4 default', '双击恢复 PSI v1.4 默认值');
+    inp.addEventListener('dblclick', resetSingle);
+    if (lbl) {
+      lbl.dataset.resetHint = '1';
+      lbl.title = (lbl.title ? lbl.title + ' · ' : '') + L('Double-click to reset', '双击恢复默认');
+      lbl.addEventListener('dblclick', resetSingle);
+    }
+  });
+
   document.getElementById('sl-ability-share').addEventListener('input', (e) => {
     clearPreset();
     const v = parseFloat(e.target.value);
     STATE.weights.ability_share = v;
     STATE.weights.honors_share = Math.max(0, 1 - v);
     document.getElementById('vl-ability-share').textContent = `${Math.round(v * 100)}/${Math.round((1 - v) * 100)}`;
-    recomputeAndRender();
+    scheduleRecompute();
   });
 
   document.getElementById('sl-po-share').addEventListener('input', (e) => {
@@ -1871,7 +2127,7 @@ function buildWeightLabUI() {
     STATE.weights.po_share = v;
     STATE.weights.rs_share = Math.max(0, 1 - v);
     document.getElementById('vl-po-share').textContent = `${Math.round(v * 100)}/${Math.round((1 - v) * 100)}`;
-    recomputeAndRender();
+    scheduleRecompute();
   });
 
   col.querySelectorAll('#norm-mode-toggle button').forEach((btn) => {
@@ -1879,7 +2135,7 @@ function buildWeightLabUI() {
       clearPreset();
       STATE.weights.norm_mode = btn.dataset.nmode;
       col.querySelectorAll('#norm-mode-toggle button').forEach((b) => b.classList.toggle('active', b === btn));
-      recomputeAndRender();
+      scheduleRecompute();
     });
   });
 
@@ -1894,7 +2150,7 @@ function buildWeightLabUI() {
       STATE.weights[dimKeys[idx]] = nv;
       document.getElementById(`vl-dim${idx}`).textContent = `${Math.round(nv * 100)}%`;
     });
-    recomputeAndRender();
+    scheduleRecompute();
   };
   dimIds.forEach((id) => document.getElementById(id).addEventListener('input', syncDimWeights));
 
@@ -1903,7 +2159,7 @@ function buildWeightLabUI() {
     const v = parseFloat(e.target.value);
     STATE.weights.weakness_mult = v;
     document.getElementById('vl-weakness').textContent = `${v.toFixed(2)}×`;
-    recomputeAndRender();
+    scheduleRecompute();
   });
 
   const syncCareerTriplet = () => {
@@ -1919,7 +2175,7 @@ function buildWeightLabUI() {
     document.getElementById('vl-peak').textContent = `${Math.round(pk * 100)}%`;
     document.getElementById('vl-cum').textContent = `${Math.round(cm * 100)}%`;
     document.getElementById('vl-mean').textContent = `${Math.round(mn * 100)}%`;
-    recomputeAndRender();
+    scheduleRecompute();
   };
   ['sl-peak', 'sl-cum', 'sl-mean'].forEach((id) =>
     document.getElementById(id).addEventListener('input', syncCareerTriplet)
@@ -1930,28 +2186,28 @@ function buildWeightLabUI() {
     const v = parseFloat(e.target.value);
     STATE.weights.prime_decay = v;
     document.getElementById('vl-pdecay').textContent = v.toFixed(2);
-    recomputeAndRender();
+    scheduleRecompute();
   });
   document.getElementById('sl-decay').addEventListener('input', (e) => {
     clearPreset();
     const v = parseFloat(e.target.value);
     STATE.weights.cum_decay = v;
     document.getElementById('vl-decay').textContent = v.toFixed(2);
-    recomputeAndRender();
+    scheduleRecompute();
   });
   document.getElementById('sl-prior').addEventListener('input', (e) => {
     clearPreset();
     const v = parseFloat(e.target.value);
     STATE.weights.bayes_prior = v;
     document.getElementById('vl-prior').textContent = `+${v.toFixed(1)}y`;
-    recomputeAndRender();
+    scheduleRecompute();
   });
   document.getElementById('sl-aging').addEventListener('input', (e) => {
     clearPreset();
     const v = parseFloat(e.target.value);
     STATE.weights.active_aging_tax = v;
     document.getElementById('vl-aging').textContent = `${Math.round(v * 100)}%`;
-    recomputeAndRender();
+    scheduleRecompute();
   });
 
   col.querySelectorAll('.sl-era').forEach((el) => {
@@ -1961,7 +2217,7 @@ function buildWeightLabUI() {
       const v = parseFloat(e.target.value);
       STATE.weights[k] = v;
       document.getElementById(`vl-e-${k}`).textContent = `${v.toFixed(2)}×`;
-      recomputeAndRender();
+      scheduleRecompute();
     });
   });
 
@@ -1973,7 +2229,7 @@ function buildWeightLabUI() {
       STATE.weights.honors[k] = v;
       const dec = parseFloat(el.step) < 0.1 ? 2 : 1;
       document.getElementById(`vl-h-${k}`).textContent = v.toFixed(dec);
-      recomputeAndRender();
+      scheduleRecompute();
     });
   });
 
@@ -2180,21 +2436,71 @@ function clonePlayerIntoWhatIf(pid, transformFn = null, customTitlePair = null) 
   };
   if (transformFn) transformFn(obj);
   STATE.whatIf = obj;
+  STATE.initializedViews.add('whatif');
   renderWhatIfEditor();
   renderWhatIfResult();
+}
+
+const WHATIF_SEASON_ARCHETYPES = {
+  mvp: {
+    en: '+ MVP Peak', zh: '+ MVP 巅峰季',
+    row: (yr, tm) => [yr, 0, tm, 76, 2780, 740, 29.5, 9.0, 7.5, 63.0, 11.0, 15.5, 3.6, 1.0, 3.4, 1.0, 5.5, 0, null, 0],
+  },
+  allnba: {
+    en: '+ All-NBA', zh: '+ 最佳阵主力季',
+    row: (yr, tm) => [yr, 0, tm, 74, 2650, 560, 25.5, 7.0, 5.8, 60.5, 7.0, 11.5, 2.5, 1.0, 2.3, 1.0, 3.0, 0, null, 0],
+  },
+  allstar: {
+    en: '+ All-Star', zh: '+ 全明星季',
+    row: (yr, tm) => [yr, 0, tm, 72, 2480, 360, 21.5, 6.0, 4.5, 58.5, 4.2, 8.2, 1.6, 1.0, 1.4, 0.86, 1.5, 0, null, 0],
+  },
+  twilight: {
+    en: '+ Twilight', zh: '+ 生涯末期季',
+    row: (yr, tm) => [yr, 0, tm, 60, 1650, 0, 13.5, 4.2, 3.0, 53.5, 0.2, 3.2, -0.2, 0.91, 0.0, 0.0, -2.0, 0, null, 0],
+  },
+};
+
+const DECIMAL_HONOR_KEYS = new Set(['champ_role', 'dynasty_bonus', 'finals_app', 'mvp_share_rem', 'dpoy_share_rem', 'all_star']);
+
+function renderWhatIfHonorField(it, wi) {
+  const k = it.key;
+  const isDec = DECIMAL_HONOR_KEYS.has(k);
+  const rawVal = Number(wi.honors[k] || 0);
+  const dispVal = isDec ? Number(rawVal.toFixed(2)) : Math.round(rawVal);
+  const lbl = isZh() && HONOR_ITEM_ZH[k] ? HONOR_ITEM_ZH[k] : it.label;
+  const hint = k === 'champ_role'
+    ? `<span class="wi-field-hint">${L('1.0 ≈ #1 option · 1.35 = solo carry · 0.85 = Big 3', '1.0 ≈ 核心夺冠 · 1.35 单核奇迹 · 0.85 三巨头')}</span>`
+    : k === 'dynasty_bonus'
+      ? `<span class="wi-field-hint">${L('+0.15 repeat · +0.30 3-peat', '两连冠 +0.15 · 三连冠 +0.30')}</span>`
+      : '';
+  return `
+    <label class="honor-input-item">
+      <span>${esc(lbl)}${hint}</span>
+      <input type="number" step="${isDec ? '0.1' : '1'}" min="0" class="wi-h" data-hk="${k}" value="${dispVal}" />
+    </label>`;
 }
 
 function renderWhatIfEditor() {
   const wi = STATE.whatIf;
   const col = document.getElementById('wi-editor-col');
+  const primaryGroups = HONOR_GROUPS.filter((g) => ['tier1', 'tier2', 'tier3'].includes(g.id));
+  const extraGroups = HONOR_GROUPS.filter((g) => !['tier1', 'tier2', 'tier3'].includes(g.id));
+  const primaryItems = primaryGroups.flatMap((g) => g.items);
+  const extraItems = extraGroups.flatMap((g) => g.items);
+
   col.innerHTML = `
     <div class="panel-card" style="margin-bottom:14px">
       <div class="section-head">
         <h3>${L(`Profile & Career Seasons (${wi.seasons.length} Seasons)`, `球星档案与生涯赛季（共 ${wi.seasons.length} 季）`)}</h3>
-        <button id="wi-add-season" class="btn btn-sm btn-primary">${L('+ Add Prime Season', '+ 添加巅峰赛季')}</button>
+        <span class="brand-meta">${L('1-Click Season Archetypes', '一键添加典型赛季模板')}</span>
       </div>
       <div style="margin-bottom:10px">
         <input id="wi-name" class="input" style="width:100%;font-weight:700" value="${esc(wi.name)}" />
+      </div>
+      <div class="wi-arch-bar">
+        ${Object.entries(WHATIF_SEASON_ARCHETYPES)
+          .map(([akey, cfg]) => `<button type="button" class="btn btn-sm ${akey === 'mvp' ? 'btn-primary' : ''} wi-add-arch" data-arch="${akey}">${esc(L(cfg.en, cfg.zh))}</button>`)
+          .join('')}
       </div>
       <div style="overflow-x:auto;max-height:360px;overflow-y:auto">
         <table class="season-mini-table">
@@ -2222,9 +2528,9 @@ function renderWhatIfEditor() {
                 <td><input type="text" class="wi-s" data-i="${i}" data-c="2" value="${esc(s[2])}" style="width:46px" /></td>
                 <td><input type="number" class="wi-s" data-i="${i}" data-c="4" value="${s[4]}" /></td>
                 <td><input type="number" class="wi-s" data-i="${i}" data-c="5" value="${s[5]}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="12" value="${s[12]}" /></td>
-                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="14" value="${s[14]}" /></td>
-                <td><input type="number" step="0.5" class="wi-s" data-i="${i}" data-c="16" value="${s[16] ?? 0}" /></td>
+                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="12" value="${Number(s[12] || 0).toFixed(2)}" /></td>
+                <td><input type="number" step="0.1" class="wi-s" data-i="${i}" data-c="14" value="${Number(s[14] || 0).toFixed(2)}" /></td>
+                <td><input type="number" step="0.5" class="wi-s" data-i="${i}" data-c="16" value="${Number(s[16] ?? 0).toFixed(1)}" /></td>
                 <td><button class="btn btn-sm btn-ghost wi-del" data-i="${i}" title="${L('Remove season', '删除该赛季')}">✕</button></td>
               </tr>`
               )
@@ -2236,18 +2542,18 @@ function renderWhatIfEditor() {
 
     <div class="panel-card">
       <div class="section-head">
-        <h3>${L('Official Career Honors Editor', '生涯官方荣誉编辑器')}</h3>
-        <span class="brand-meta">${L('Edit any trophy count live', '修改任意奖项数量即刻重算')}</span>
+        <h3>${L('Complete Official Career Honors Editor (All 47 Honors)', '完整生涯官方荣誉编辑器（全 47 项）')}</h3>
+        <span class="brand-meta">${L('Tiers 1–3 shown · Tiers 4–6 expandable below', '默认显示第 1–3 档 · 下方可展开第 4–6 档')}</span>
       </div>
       <div class="honors-edit-grid">
-        ${WHATIF_HONOR_FIELDS.map(
-          ([k, enLbl, zhLbl]) => `
-          <label class="honor-input-item">
-            <span>${L(enLbl, zhLbl)}</span>
-            <input type="number" step="${['champ_role', 'dynasty_bonus', 'finals_app', 'mvp_share_rem', 'dpoy_share_rem'].includes(k) ? '0.1' : '1'}" min="0" class="wi-h" data-hk="${k}" value="${wi.honors[k] || 0}" />
-          </label>`
-        ).join('')}
+        ${primaryItems.map((it) => renderWhatIfHonorField(it, wi)).join('')}
       </div>
+      <details class="wi-extra-honors">
+        <summary>${L(`Show Tiers 4–6: Stat Leaders, Monthly/Weekly, Intangibles & Meta (${extraItems.length} more)`, `展开第 4–6 档：单项数据王、月/周最佳与元荣誉（共 ${extraItems.length} 项）`)}</summary>
+        <div class="honors-edit-grid">
+          ${extraItems.map((it) => renderWhatIfHonorField(it, wi)).join('')}
+        </div>
+      </details>
     </div>
   `;
 
@@ -2257,11 +2563,16 @@ function renderWhatIfEditor() {
     renderWhatIfResult();
   });
 
-  document.getElementById('wi-add-season').addEventListener('click', () => {
-    const lastYr = wi.seasons.length ? wi.seasons[wi.seasons.length - 1][0] + 1 : 2028;
-    wi.seasons.push([lastYr, 0, 'PRO', 76, 2750, 620, 27.0, 8.0, 6.0, 61.0, 8.5, 13.0, 3.1, 1.0, 2.8, 1.0, 3.5, 0, null, 0]);
-    renderWhatIfEditor();
-    renderWhatIfResult();
+  col.querySelectorAll('.wi-add-arch').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cfg = WHATIF_SEASON_ARCHETYPES[btn.dataset.arch];
+      if (!cfg) return;
+      const lastYr = wi.seasons.length ? wi.seasons[wi.seasons.length - 1][0] + 1 : 2028;
+      const lastTm = wi.seasons.length ? (wi.seasons[wi.seasons.length - 1][2] || 'PRO') : 'PRO';
+      wi.seasons.push(cfg.row(lastYr, lastTm));
+      renderWhatIfEditor();
+      renderWhatIfResult();
+    });
   });
 
   col.querySelectorAll('.wi-del').forEach((btn) => {
@@ -2318,6 +2629,19 @@ function renderWhatIfResult() {
     }
   );
   const trajSvg = renderCareerTrajectorySVG(res.usedSeasons, res.aVals, 480, 175);
+  const baseP = wi.basePlayer ? STATE.byId.get(wi.basePlayer.id) : null;
+  let deltaBannerHtml = '';
+  if (baseP && baseP._rank) {
+    const rkDelta = baseP._rank - res.estRank;
+    const psiDelta = res.psi - baseP._psi;
+    const cls = rkDelta > 0 || psiDelta > 0.05 ? 'is-up' : (rkDelta < 0 || psiDelta < -0.05 ? 'is-dn' : '');
+    const rkTag = rkDelta > 0 ? `▲${rkDelta}` : (rkDelta < 0 ? `▼${Math.abs(rkDelta)}` : L('No Rank Change', '排名不变'));
+    deltaBannerHtml = `
+      <div class="wi-delta-banner ${cls}">
+        <span class="num">${L('Real', '真实')} #${baseP._rank} → ${L('Projected', '推演')} #${res.estRank} (${rkTag})</span>
+        <span class="num">${psiDelta >= 0 ? '+' : ''}${psiDelta.toFixed(2)} PSI</span>
+      </div>`;
+  }
 
   document.getElementById('wi-result-col').innerHTML = `
     <div class="panel-card" style="margin-bottom:14px">
@@ -2325,6 +2649,7 @@ function renderWhatIfResult() {
         <h3>${esc(wi.name || L('Custom Player', '自定义球员'))}</h3>
         <span class="psi-pill num">${L('Projected', '预计排名')} #${res.estRank}</span>
       </div>
+      ${deltaBannerHtml}
       <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
         <div class="kpi-box" style="background:var(--accent-soft);border-color:#BFDBFE">
           <div class="kpi-label" style="color:var(--accent)">${L('Total PSI', '综合 PSI')}</div>
@@ -2489,6 +2814,11 @@ function rebuildActiveLeague() {
   } else {
     sim.leagueTeams = buildCrossEraLeague(sim.leagueSource, STATE.players, STATE.ranked, STATE.byId, STATE.db?.meta);
   }
+  // Keep authentic deep snapshot so "Reset Team" can restore any edited roster cleanly
+  sim.leagueOriginals = sim.leagueTeams.map((t) => ({
+    ...t,
+    roster: t.roster.map((x) => (x ? { ...normalizeSlotEntry(x) } : null)),
+  }));
   sim.editingTeamIdx = null;
   sim.seasonResult = null;
   sim.leagueMC = null;
@@ -2607,7 +2937,7 @@ function renderSim5v5Panel() {
       });
       setTimeout(() => { s.flashTarget = null; }, 600);
     },
-    runSeriesMC: () => {
+    runSeriesMC: async () => {
       const s = STATE.sim5v5;
       const evA = evaluateTeam8Man(s.teamA, STATE.byId, { cap: s.cap, ruleset: s.ruleset, mode: 'playoffs' });
       const evB = evaluateTeam8Man(s.teamB, STATE.byId, { cap: s.cap, ruleset: s.ruleset, mode: 'playoffs' });
@@ -2616,7 +2946,7 @@ function renderSim5v5Panel() {
         return;
       }
       const odds = computeMatchupOdds(evA, evB, s.ruleset);
-      s.lastMC = runMonteCarlo5v5(odds, 1000);
+      s.lastMC = await runSimSeriesMCAsync(odds, 1000);
       s.flashTarget = 'mc';
       renderSim5v5Panel();
       requestAnimationFrame(() => {
@@ -2644,6 +2974,8 @@ function renderSim5v5Panel() {
       const slotB = findSlot(pB, slotA);
       base[slotA] = { id: anchorId, ver: anchorVer };
       base[slotB] = { id: partnerId, ver: 'prime' };
+      STATE.sim5v5.subtab = 'matchup';
+      STATE.sim5v5.mobilePane = 'court';
       STATE.sim5v5.activePreset = '';
       STATE.sim5v5.teamAName = `${playerDisplayName(pA)} + ${playerDisplayName(pB)}`;
       STATE.sim5v5.teamA = base;
@@ -2672,8 +3004,28 @@ function renderSim5v5Panel() {
       renderSim5v5Panel();
     },
     openTeamEditor: (idx) => {
+      const opening = idx !== null && STATE.sim5v5.editingTeamIdx !== idx;
       STATE.sim5v5.editingTeamIdx = STATE.sim5v5.editingTeamIdx === idx ? null : idx;
       renderSim5v5Panel();
+      if (opening) {
+        requestAnimationFrame(() => {
+          document.getElementById('lg-roster-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+    },
+    resetLeagueTeam: (tidx) => {
+      const orig = STATE.sim5v5.leagueOriginals?.[tidx];
+      if (!orig) return;
+      STATE.sim5v5.leagueTeams[tidx] = {
+        ...orig,
+        roster: orig.roster.map((x) => (x ? { ...normalizeSlotEntry(x) } : null)),
+        custom: false,
+      };
+      STATE.sim5v5.seasonResult = null;
+      STATE.sim5v5.leagueMC = null;
+      STATE.sim5v5.bracket = createPlayoffBracket(STATE.sim5v5.leagueTeams, STATE.byId, { ruleset: STATE.sim5v5.ruleset });
+      renderSim5v5Panel();
+      showToast(L(`Restored "${orig.name}" to its authentic original 8-man roster.`, `已将「${orig.name}」恢复为原始 8 人阵容。`));
     },
     renameLeagueTeam: (tidx, nm) => {
       const tm = STATE.sim5v5.leagueTeams[tidx];
@@ -2726,9 +3078,11 @@ function renderSim5v5Panel() {
       renderSim5v5Panel();
       showToast(L(`Injected "${s.teamAName}" into the league — ready to simulate 82 games or Playoffs!`, `已将「${s.teamAName}」投入本联赛 — 现可直接模拟 82 场常规赛或季后赛！`));
     },
-    runRegularSeason: () => {
+    runRegularSeason: async () => {
       const s = STATE.sim5v5;
-      s.seasonResult = simulateRegularSeason(s.leagueTeams, STATE.byId, { ruleset: s.ruleset, durability: s.durability });
+      const btn = document.getElementById('btn-rs-sim');
+      if (btn) { btn.disabled = true; btn.textContent = L('Simulating 82G…', '正在模拟 82 场…'); }
+      s.seasonResult = await runSimSeasonAsync(s.leagueTeams, STATE.byId, { ruleset: s.ruleset, durability: s.durability }, getLang());
       s.bracket = createPlayoffBracket(s.leagueTeams, STATE.byId, { ruleset: s.ruleset }, s.seasonResult);
       renderSim5v5Panel();
       const top = s.seasonResult?.overall?.[0];
@@ -2759,9 +3113,13 @@ function renderSim5v5Panel() {
       s.bracket = createPlayoffBracket(s.leagueTeams, STATE.byId, { ruleset: s.ruleset }, s.seasonResult);
       renderSim5v5Panel();
     },
-    runLeagueMC: () => {
+    runLeagueMC: async () => {
       const s = STATE.sim5v5;
-      s.leagueMC = runLeagueMonteCarlo(s.leagueTeams, STATE.byId, { ruleset: s.ruleset, durability: s.durability }, 100);
+      const b1 = document.getElementById('btn-br-mc');
+      const b2 = document.getElementById('btn-rs-mc');
+      if (b1) { b1.disabled = true; b1.textContent = L('Running 100×…', '模拟 100 季中…'); }
+      if (b2) { b2.disabled = true; b2.textContent = L('Running 100×…', '模拟 100 季中…'); }
+      s.leagueMC = await runSimLeagueMCAsync(s.leagueTeams, STATE.byId, { ruleset: s.ruleset, durability: s.durability }, 100, getLang());
       renderSim5v5Panel();
       const fav = s.leagueMC[0];
       if (fav) showToast(L(`100-Season Monte Carlo complete — Favorite: ${fav.team.name} (${fav.titlePct.toFixed(0)}% title odds, ~${fav.avgWins.toFixed(1)}W).`, `100 季蒙特卡洛模拟完成 — 夺冠头号热门：${fav.team.name}（夺冠率 ${fav.titlePct.toFixed(0)}%，均胜 ${fav.avgWins.toFixed(1)} 场）。`));
@@ -2834,7 +3192,32 @@ function syncSubbarsUI() {
   }
 }
 
-function switchView(viewId, fromPop = false) {
+async function ensureViewInitialized(viewId) {
+  if (viewId === 'compare' || viewId === 'franchises' || viewId === 'sim5v5' || viewId === 'weightlab' || viewId === 'whatif') {
+    if (!STATE.seasonsLoaded) {
+      await ensureSeasonsLoaded();
+    }
+  }
+  if (viewId === 'weightlab' && !STATE.initializedViews.has('weightlab')) {
+    STATE.initializedViews.add('weightlab');
+    buildWeightLabUI();
+    renderSavedProfilesBar();
+  }
+  if (viewId === 'whatif' && !STATE.initializedViews.has('whatif')) {
+    STATE.initializedViews.add('whatif');
+    if (!STATE.whatIf.seasons.length) {
+      clonePlayerIntoWhatIf('jordami01', (o) => {
+        o.seasons = o.seasons.filter((s) => s[0] <= 1998);
+      }, ['Michael Jordan (Bulls Only — No Wizards)', '迈克尔·乔丹（仅公牛时期，去除奇才两年）']);
+    }
+  }
+  if (viewId === 'sim5v5' && !STATE.initializedViews.has('sim5v5')) {
+    STATE.initializedViews.add('sim5v5');
+    if (!STATE.sim5v5.leagueTeams.length && STATE.players.length) rebuildActiveLeague();
+  }
+}
+
+async function switchView(viewId, fromPop = false) {
   clearToast();
   if (STATE.activeView === 'rules' && viewId !== 'rules') {
     pauseRulesVideo();
@@ -2853,12 +3236,17 @@ function switchView(viewId, fromPop = false) {
       window.history.pushState({ view: viewId }, '');
     } catch { /* ignore */ }
   }
+  await ensureViewInitialized(viewId);
+  if (STATE.activeView !== viewId) return; // User switched again while seasons hydrated
+
+  if (viewId === 'leaderboard' && STATE.dirtyViews.has('leaderboard')) renderLeaderboard();
   if (viewId === 'compare') renderCompare();
   if (viewId === 'franchises') renderFranchisesPanel();
   if (viewId === 'sim5v5') renderSim5v5Panel();
-  if (viewId === 'weightlab') { renderSavedProfilesBar(); syncLabTabUI(); syncLabPreviewTabUI(); renderLabPreview(); }
+  if (viewId === 'weightlab') { renderSavedProfilesBar(); syncLabTabUI(); syncLabPreviewTabUI(); renderLabPreview(); renderMonteCarloPanel(); }
   if (viewId === 'whatif') renderWhatIfResult();
   if (viewId === 'rules') renderRulesPanel();
+  STATE.dirtyViews.delete(viewId);
 }
 
 function setScope(scope) {
@@ -2871,12 +3259,22 @@ function setScope(scope) {
 /* ===========================
    BOOTSTRAP
    =========================== */
+let appEventsWired = false;
+
 async function init() {
+  const loadingEl = document.getElementById('loading-banner');
+  const errBox = document.getElementById('loading-error');
+  const errMsg = document.getElementById('loading-error-msg');
+  if (errBox) errBox.hidden = true;
+  if (loadingEl) loadingEl.style.display = '';
+
   try {
-    const resp = await fetch('data/psi_database.json');
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const db = await resp.json();
+    const bundle = await fetchInitialLeaderboardBundle();
+    const db = bundle.db;
     STATE.db = db;
+    STATE.manifest = bundle.manifest;
+    STATE.seasonsLoaded = bundle.seasonsLoaded;
+    STATE.seasonsPromise = null;
     STATE.players = db.players;
     STATE.defaults = cloneWeights(db.defaults);
     const hashWeights = decodeWeightsFromHash(window.location.hash, db.defaults);
@@ -2884,10 +3282,14 @@ async function init() {
     if (hashWeights) STATE.activePreset = '';
     STATE.dataVersion = db.meta?.live?.data_version || 0;
     STATE.timeYear = db.meta?.live?.season || 2027;
+    STATE.byId = new Map();
     for (const p of STATE.players) STATE.byId.set(p.id, p);
-    await fetchRankHistory(STATE.dataVersion);
 
-    document.getElementById('loading-banner').style.display = 'none';
+    if (loadingEl) loadingEl.style.display = 'none';
+    initGlobalSvgTooltips();
+
+    if (!appEventsWired) {
+      appEventsWired = true;
 
     document.getElementById('btn-live-hub').addEventListener('click', () => {
       if (STATE.liveHubOpen) closeLiveHub();
@@ -3019,19 +3421,25 @@ async function init() {
     );
     const onSwitchLang = (targetLang) => {
       setLang(targetLang);
+      syncWorkerLang(targetLang);
       applyStaticI18n();
       if (STATE.whatIf?.titlePair) {
         STATE.whatIf.name = L(STATE.whatIf.titlePair[0], STATE.whatIf.titlePair[1]);
       }
       buildH2HPresetsUI();
-      buildWeightLabUI();
-      renderSavedProfilesBar();
-      renderWhatIfEditor();
+      if (STATE.initializedViews.has('weightlab')) {
+        buildWeightLabUI();
+        renderSavedProfilesBar();
+      }
+      if (STATE.initializedViews.has('whatif')) {
+        renderWhatIfEditor();
+      }
+      markOtherViewsDirty();
       updateTopStatus();
       applyDensityUI();
       renderLiveStrip();
-      renderLeaderboard();
       renderCompareDock();
+      if (STATE.activeView === 'leaderboard') renderLeaderboard();
       if (STATE.cmdOpen) renderCmdResults();
       if (STATE.activeView === 'compare') renderCompare();
       if (STATE.activeView === 'franchises') renderFranchisesPanel();
@@ -3040,6 +3448,7 @@ async function init() {
       if (STATE.activeView === 'whatif') renderWhatIfResult();
       if (STATE.activeView === 'rules') renderRulesPanel();
       if (STATE.dossierId) renderDossier(STATE.dossierId);
+      STATE.dirtyViews.delete(STATE.activeView);
     };
     document.querySelectorAll('.lang-btn').forEach((btn) =>
       btn.addEventListener('click', () => onSwitchLang(btn.dataset.lang))
@@ -3239,6 +3648,13 @@ async function init() {
     buildH2HPresetsUI();
     setupAutocomplete(document.getElementById('cmp-input-a'), document.getElementById('cmp-list-a'), (pid) => { STATE.cmpA = pid; renderCompare(); });
     setupAutocomplete(document.getElementById('cmp-input-b'), document.getElementById('cmp-list-b'), (pid) => { STATE.cmpB = pid; renderCompare(); });
+    const cmpSwapBtn = document.getElementById('btn-cmp-swap');
+    if (cmpSwapBtn) {
+      cmpSwapBtn.addEventListener('click', () => {
+        [STATE.cmpA, STATE.cmpB] = [STATE.cmpB, STATE.cmpA];
+        renderCompare();
+      });
+    }
 
     document.getElementById('btn-reset-weights').addEventListener('click', () => {
       STATE.activePreset = 'default';
@@ -3248,37 +3664,36 @@ async function init() {
       recomputeAndRender();
     });
 
-    document.getElementById('btn-run-mc-audit').addEventListener('click', () => {
+    document.getElementById('btn-run-mc-audit').addEventListener('click', async () => {
       const btn = document.getElementById('btn-run-mc-audit');
       btn.disabled = true;
-      btn.textContent = 'Running 300…';
-      setTimeout(() => {
-        const t0 = performance.now();
-        STATE.mcAudit = runMonteCarloRankIntervals(
-          STATE.ranked,
-          STATE.weights,
-          STATE.includeLive,
-          hasLivePlayoffs(),
-          {
-            runs: 300,
-            jitter: 0.20,
-            maxYear: activeMaxYear(),
-            honorKeys: STATE.db?.meta?.honor_keys || null,
-            honorAvail: STATE.db?.meta?.honor_avail || null,
-            completedSeason: completedSeason(),
-          }
-        );
-        const ms = Math.round(performance.now() - t0);
-        btn.disabled = false;
-        btn.textContent = L('Re-Run 300-Trial Audit', '重新运行 300 次审计');
-        renderMonteCarloPanel();
-        renderLeaderboard();
-        const leader = STATE.mcAudit.goatOdds[0];
-        showToast(L(
-          `Monte Carlo Audit (300 trials · ±20% weights) finished in ${ms}ms — #1 Odds: ${leader ? `${leader.name} (${leader.pct.toFixed(0)}%)` : 'ready'}.`,
-          `蒙特卡洛审计（300 轮 · ±20% 权重）耗时 ${ms}ms 完成 — 历史第一概率：${leader ? `${playerDisplayName(leader.name)} (${leader.pct.toFixed(0)}%)` : '已就绪'}。`
-        ));
-      }, 15);
+      btn.textContent = L('Running 300…', '正在运行 300 轮…');
+      await ensureSeasonsLoaded();
+      const t0 = performance.now();
+      STATE.mcAudit = await runMcAuditAsync(
+        STATE.ranked,
+        STATE.byId,
+        STATE.db?.meta || null,
+        STATE.weights,
+        STATE.includeLive,
+        hasLivePlayoffs(),
+        {
+          runs: 300,
+          jitter: 0.20,
+          maxYear: activeMaxYear(),
+        }
+      );
+      const ms = Math.round(performance.now() - t0);
+      btn.disabled = false;
+      btn.textContent = L('Re-Run 300-Trial Audit', '重新运行 300 次审计');
+      renderMonteCarloPanel();
+      STATE.dirtyViews.add('leaderboard');
+      if (STATE.activeView === 'leaderboard') renderLeaderboard();
+      const leader = STATE.mcAudit.goatOdds[0];
+      showToast(L(
+        `Monte Carlo Audit (300 trials · ±20% weights) finished in ${ms}ms — #1 Odds: ${leader ? `${leader.name} (${leader.pct.toFixed(0)}%)` : 'ready'}.`,
+        `蒙特卡洛审计（300 轮 · ±20% 权重）耗时 ${ms}ms 完成 — 历史第一概率：${leader ? `${playerDisplayName(leader.name)} (${leader.pct.toFixed(0)}%)` : '已就绪'}。`
+      ));
     });
 
     setupAutocomplete(document.getElementById('wi-clone-input'), document.getElementById('wi-clone-list'), (pid) => {
@@ -3336,23 +3751,36 @@ async function init() {
       renderWhatIfResult();
     });
 
+    } // end if (!appEventsWired)
+
     applyStaticI18n();
     applyDensityUI();
     updateFilterBadge();
-    recomputeAndRender();
-    rebuildActiveLeague();
-    buildWeightLabUI();
-    renderSavedProfilesBar();
-    clonePlayerIntoWhatIf('jordami01', (o) => {
-      o.seasons = o.seasons.filter((s) => s[0] <= 1998);
-    }, ['Michael Jordan (Bulls Only — No Wizards)', '迈克尔·乔丹（仅公牛时期，去除奇才两年）']);
-    switchView('leaderboard', true);
+    await recomputeAndRender();
+    await switchView('leaderboard', true);
     try { window.history.replaceState({ view: 'leaderboard' }, ''); } catch { /* ignore */ }
-    if (hashWeights) showToast('Loaded custom formula weights from shared URL!');
+    if (hashWeights) showToast(L('Loaded custom formula weights from shared URL!', '已从分享链接载入自定义公式权重！'));
+
+    // Non-blocking background hydration: fetch rank history, seasons chunks & boot Web Worker cleanly after First Paint
+    fetchRankHistory(STATE.dataVersion).then(() => renderLiveStrip());
+    if (!STATE.seasonsLoaded) {
+      ensureSeasonsLoaded().catch(() => {});
+    } else {
+      initComputeWorker(STATE.players, STATE.db.meta, getLang());
+    }
     await pollLiveStatus();
     setInterval(pollLiveStatus, 60000);
   } catch (err) {
-    document.getElementById('loading-banner').textContent = `Error loading dataset: ${err.message}`;
+    if (errBox && errMsg) {
+      errMsg.textContent = L(`Unable to load NBA PSI dataset (${err.message}). Check network and retry.`, `无法加载 NBA PSI 数据集（${err.message}），请检查网络后重试。`);
+      errBox.hidden = false;
+      const retryBtn = document.getElementById('btn-retry-load');
+      if (retryBtn) {
+        retryBtn.onclick = () => init();
+      }
+    } else if (loadingEl) {
+      loadingEl.textContent = `Error loading dataset: ${err.message}`;
+    }
     console.error(err);
   }
 }

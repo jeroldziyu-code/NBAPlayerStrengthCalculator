@@ -84,8 +84,30 @@
   <main class="container">
     <div id="live-toast" class="live-toast" role="status" aria-live="polite" hidden></div>
 
-    <div id="loading-banner" class="loading-banner" data-i18n="loading_text">
-      Loading full All-Time &amp; Live 2026–27 NBA/ABA dataset…
+    <div id="loading-banner" class="loading-skeleton-shell" aria-busy="true">
+      <div class="skel-head-bar">
+        <span class="skel-live-pill"></span>
+        <span class="brand-meta" data-i18n="loading_text">Loading All-Time &amp; Live 2026–27 NBA/ABA dataset…</span>
+      </div>
+      <div class="skel-podium-grid">
+        <div class="skel-card skel-shimmer"></div>
+        <div class="skel-card skel-shimmer"></div>
+        <div class="skel-card skel-shimmer"></div>
+      </div>
+      <div class="skel-table-card">
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+      </div>
+      <div id="loading-error" class="loading-error-box" hidden>
+        <span id="loading-error-msg"></span>
+        <button id="btn-retry-load" class="btn btn-sm btn-primary" type="button">Retry</button>
+      </div>
     </div>
 
     <!-- CONTEXTUAL SUB-BAR: RANKINGS GROUP (LEADERBOARD · FRANCHISES · DRAFTS · ALL-DECADE + ERA SCOPE) -->
@@ -198,6 +220,9 @@
         </div>
       </div>
 
+      <!-- ACTIVE FILTER CHIPS STRIP -->
+      <div id="active-filter-chips" class="active-filter-chips" hidden></div>
+
       <!-- BORDERLESS PILLAR QUICK-RANK TABS + COUNT -->
       <div class="pillar-bar" id="pillar-quick-tabs" role="group" aria-label="Quick Pillar Rankings">
         <div class="pillar-tabs-group">
@@ -249,18 +274,27 @@
       </div>
     </section>
 
-    <!-- VIEW 2: HEAD-TO-HEAD COMPARATOR (NBA BLUE VS CRIMSON) -->
+    <!-- VIEW 2: HEAD-TO-HEAD COMPARATOR (BROADCAST TALE-OF-THE-TAPE) -->
     <section id="view-compare" class="view-panel">
       <div class="preset-chips" id="h2h-presets"></div>
-      <div class="compare-controls">
-        <div class="autocomplete-wrap">
-          <label class="kpi-label" for="cmp-input-a" style="color:var(--nba-blue)" data-i18n="cmp_player_a">Player A (Blue)</label>
+      <div class="compare-controls tape-header">
+        <div class="tape-side is-a autocomplete-wrap">
+          <div class="tape-side-top">
+            <label class="kpi-label" for="cmp-input-a" style="color:var(--nba-blue)" data-i18n="cmp_player_a">Player A (Blue)</label>
+            <span id="cmp-badge-a" class="tape-badge num"></span>
+          </div>
           <input id="cmp-input-a" class="input" style="width:100%;margin-top:4px" data-i18n-placeholder="cmp_placeholder_a" placeholder="Search Player A…" />
           <div id="cmp-list-a" class="autocomplete-list"></div>
         </div>
-        <div class="display-num" style="text-align:center;font-size:22px;font-weight:800;color:var(--text-subtle);padding-bottom:6px">VS</div>
-        <div class="autocomplete-wrap">
-          <label class="kpi-label" for="cmp-input-b" style="color:var(--nba-red)" data-i18n="cmp_player_b">Player B (Red)</label>
+        <div class="tape-mid">
+          <button id="btn-cmp-swap" class="tape-swap-btn" type="button" title="Swap Player A &amp; Player B" aria-label="Swap players">⇄</button>
+          <span class="display-num tape-vs-lbl">VS</span>
+        </div>
+        <div class="tape-side is-b autocomplete-wrap">
+          <div class="tape-side-top">
+            <label class="kpi-label" for="cmp-input-b" style="color:var(--nba-red)" data-i18n="cmp_player_b">Player B (Red)</label>
+            <span id="cmp-badge-b" class="tape-badge num"></span>
+          </div>
           <input id="cmp-input-b" class="input" style="width:100%;margin-top:4px" data-i18n-placeholder="cmp_placeholder_b" placeholder="Search Player B…" />
           <div id="cmp-list-b" class="autocomplete-list"></div>
         </div>
@@ -278,13 +312,14 @@
       <div id="franchises-body"></div>
     </section>
 
-    <!-- VIEW 4: SIMULATION LAB (8v8 MATCHUP & DUO LAB · PLAYOFF BRACKET · YEAR-BY-YEAR 82-GAME SEASON) -->
+    <!-- VIEW 4: SIMULATION LAB (8v8 MATCHUP · DUO SYNERGY LAB · PLAYOFF BRACKET · 82-GAME SEASON) -->
     <section id="view-sim5v5" class="view-panel">
       <div class="sim-header-bar">
         <div class="subtab-bar" id="sim-subtabs" style="margin-bottom:0">
-          <button class="chip active" data-simtab="matchup" data-i18n="sim_tab_matchup">8v8 Matchup &amp; Duo Lab</button>
+          <button class="chip active" data-simtab="matchup" data-i18n="sim_tab_matchup">8v8 Matchup</button>
+          <button class="chip" data-simtab="duo" data-i18n="sim_tab_duo">Duo Synergy Lab</button>
           <button class="chip" data-simtab="bracket" data-i18n="sim_tab_bracket">Playoff Bracket</button>
-          <button class="chip" data-simtab="season" data-i18n="sim_tab_season">Year-by-Year 82-Game Season</button>
+          <button class="chip" data-simtab="season" data-i18n="sim_tab_season">82-Game Season</button>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <label class="kpi-label" for="sim-ruleset-select" data-i18n="sim_ruleset_label">Era Ruleset:</label>
@@ -300,18 +335,16 @@
 
     <!-- VIEW 5: SEGMENTED FORMULA WEIGHT LAB (VIEWPORT-LOCKED 4-TAB INSPECTOR) -->
     <section id="view-weightlab" class="view-panel">
-      <div class="panel-card" style="margin-bottom:12px;padding:11px 14px">
-        <div class="profiles-bar">
-          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex:1 1 280px">
-            <input id="prof-name-input" class="input" style="max-width:210px;height:30px" data-i18n-placeholder="prof_placeholder" placeholder="Name current formula…" />
-            <button id="btn-prof-save" class="btn btn-sm btn-primary" data-i18n="btn_prof_save">Save Profile</button>
-            <button id="btn-prof-share" class="btn btn-sm" data-i18n="btn_prof_share">Copy Share Link</button>
-            <button id="btn-prof-export" class="btn btn-sm" data-i18n="btn_prof_export">Export JSON</button>
-            <button id="btn-prof-import" class="btn btn-sm" data-i18n="btn_prof_import">Import JSON</button>
-            <input id="prof-import-file" type="file" accept=".json" hidden />
-          </div>
+      <div class="lab-profiles-strip">
+        <div class="lab-profiles-actions">
+          <input id="prof-name-input" class="input" style="max-width:200px;height:30px" data-i18n-placeholder="prof_placeholder" placeholder="Name current formula…" />
+          <button id="btn-prof-save" class="btn btn-sm btn-primary" data-i18n="btn_prof_save">Save Profile</button>
+          <button id="btn-prof-share" class="btn btn-sm" data-i18n="btn_prof_share">Copy Share Link</button>
+          <button id="btn-prof-export" class="btn btn-sm" data-i18n="btn_prof_export">Export JSON</button>
+          <button id="btn-prof-import" class="btn btn-sm" data-i18n="btn_prof_import">Import JSON</button>
+          <input id="prof-import-file" type="file" accept=".json" hidden />
         </div>
-        <div id="saved-profiles-list" class="preset-chips" style="margin-top:8px;margin-bottom:0"></div>
+        <div id="saved-profiles-list" class="preset-chips" style="margin:6px 0 0"></div>
       </div>
 
       <div class="preset-chips" id="lab-presets"></div>
@@ -446,6 +479,9 @@
       <div id="dossier-content" style="display:flex;flex-direction:column;height:100%"></div>
     </aside>
   </div>
+
+  <!-- CUSTOM FLOATING HOVER/TAP SVG CHART TOOLTIP -->
+  <div id="svg-chart-tooltip" class="svg-chart-tooltip" role="tooltip" hidden></div>
 
   <script type="module" src="app.js"></script>
 </body>

@@ -149,5 +149,54 @@ class TestLauncherSecurity(unittest.TestCase):
         self.assertIsNone(lc._parse_single_range("bytes=500-400", 1000))
 
 
+class TestPhase3BundlesAndAssets(unittest.TestCase):
+    def test_split_manifest_chunks_and_hashes(self):
+        import gzip
+        import hashlib
+
+        manifest_path = ROOT / "app" / "data" / "manifest.json"
+        self.assertTrue(manifest_path.exists(), "app/data/manifest.json missing")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        chunks = manifest.get("chunks", {})
+        for key in ("leaderboard", "seasons_modern", "seasons_classic"):
+            rel = chunks.get(key)
+            self.assertTrue(rel, f"Manifest missing chunk {key}")
+            fpath = ROOT / "app" / "data" / rel
+            self.assertTrue(fpath.exists(), f"Chunk file missing: {fpath}")
+            raw = fpath.read_bytes()
+            h8 = hashlib.sha256(raw).hexdigest()[:8]
+            self.assertIn(f".{h8}.json", fpath.name, f"Content hash mismatch for {fpath.name}")
+
+        lb_bytes = (ROOT / "app" / "data" / chunks["leaderboard"]).read_bytes()
+        lb_gz = len(gzip.compress(lb_bytes))
+        self.assertLess(lb_gz, 450_000, f"Initial leaderboard chunk gz too large: {lb_gz:,} B")
+
+        lb_data = json.loads(lb_bytes.decode("utf-8"))
+        sm_data = json.loads((ROOT / "app" / "data" / chunks["seasons_modern"]).read_text(encoding="utf-8"))
+        sc_data = json.loads((ROOT / "app" / "data" / chunks["seasons_classic"]).read_text(encoding="utf-8"))
+        mono = json.loads((ROOT / "app" / "data" / "psi_database.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(len(lb_data["players"]), len(mono["players"]))
+        self.assertEqual(len(sm_data) + len(sc_data), len(mono["players"]))
+        self.assertNotIn("s", lb_data["players"][0], "Leaderboard chunk must not embed raw seasons")
+        self.assertIn("pa", lb_data["players"][0], "Leaderboard chunk must embed precomputed pa array")
+        self.assertIn("tms", lb_data["players"][0], "Leaderboard chunk must embed career teams tms")
+
+    def test_self_hosted_woff2_fonts_valid(self):
+        fonts_dir = ROOT / "app" / "assets" / "fonts"
+        expected = [
+            "barlow-condensed-700.woff2",
+            "barlow-condensed-800.woff2",
+            "jetbrains-mono-500.woff2",
+            "jetbrains-mono-700.woff2",
+        ]
+        for fname in expected:
+            fp = fonts_dir / fname
+            self.assertTrue(fp.exists(), f"Missing self-hosted font {fname}")
+            raw = fp.read_bytes()
+            self.assertEqual(raw[:4], b"wOF2", f"Invalid WOFF2 magic bytes in {fname}")
+            self.assertGreater(len(raw), 10_000)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -166,7 +166,10 @@ function renderInlineRosterEditor(team, teamIdx, state) {
           <span class="tag ${team.conf === 'E' ? 'tag-act' : 'tag-live'}">${team.conf === 'E' ? L('EAST', '东部') : L('WEST', '西部')}</span>
           <span class="brand-meta num">${L('PO Power', '季后赛战力')}: <strong>${ev.powerRating.toFixed(1)}</strong> · ${L('NetRtg', '净效率')}: <strong>${ev.netRtg >= 0 ? '+' : ''}${ev.netRtg.toFixed(1)}</strong> · ${L('Bench', '替补')}: <strong>${ev.benchRating.toFixed(0)}</strong></span>
         </div>
-        <button id="btn-lg-edit-close" class="btn btn-sm btn-primary">${L('Done Editing', '完成编辑')}</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${team.custom ? `<button id="btn-lg-edit-reset" class="btn btn-sm" type="button" title="${L('Restore this team\'s authentic original 8-man roster', '恢复该队原始 8 人阵容')}">${L('Reset Team', '恢复原阵')}</button>` : ''}
+          <button id="btn-lg-edit-close" class="btn btn-sm btn-primary" type="button">${L('Done Editing', '完成编辑')}</button>
+        </div>
       </div>
       <div class="compare-grid" style="margin-bottom:8px">
         <div>
@@ -309,14 +312,14 @@ function renderMatchupMode(container, state, cb) {
         </div>
         ${(evalA.overCap || evalB.overCap) ? `<div style="font-size:12px;color:var(--nba-red);font-weight:700;margin-bottom:6px">${L(`Warning: One or both 8-man rosters exceed the ${sim.cap} PSI Salary Cap.`, `提示：当前有一方或双方 8 人总 PSI 超过 ${sim.cap} 工资帽。`)}</div>` : ''}
         <div class="prob-bar-wrap">
-          <div class="prob-bar-a" style="width:${Math.max(14, Math.min(86, pA)).toFixed(1)}%">${esc(nameA.slice(0, 22))} · ${pA.toFixed(1)}%</div>
-          <div class="prob-bar-b" style="width:${Math.max(14, Math.min(86, pB)).toFixed(1)}%">${pB.toFixed(1)}% · ${esc(nameB.slice(0, 22))}</div>
+          <div class="prob-bar-a" style="width:${Math.max(14, Math.min(86, pA)).toFixed(1)}%" title="${esc(nameA)} · ${pA.toFixed(1)}%">${esc(nameA)} · ${pA.toFixed(1)}%</div>
+          <div class="prob-bar-b" style="width:${Math.max(14, Math.min(86, pB)).toFixed(1)}%" title="${esc(nameB)} · ${pB.toFixed(1)}%">${pB.toFixed(1)}% · ${esc(nameB)}</div>
         </div>
         <div class="compare-grid" style="margin-bottom:0;align-items:center">
           <div>
             <table class="h2h-table">
               <thead>
-                <tr><th>${L('8-Man Rotation Metric', '8 人轮换核心指标')}</th><th class="r" style="color:var(--nba-blue)">${esc(nameA.slice(0, 18))}</th><th class="r" style="color:var(--nba-red)">${esc(nameB.slice(0, 18))}</th></tr>
+                <tr><th>${L('8-Man Rotation Metric', '8 人轮换核心指标')}</th><th class="r h2h-col-ellipsis" style="color:var(--nba-blue)" title="${esc(nameA)}">${esc(nameA)}</th><th class="r h2h-col-ellipsis" style="color:var(--nba-red)" title="${esc(nameB)}">${esc(nameB)}</th></tr>
               </thead>
               <tbody>
                 ${cmpRow(L('Playoff Power Rating (84/16)', '季后赛综合战力 (84/16)'), evalA.powerRating.toFixed(1), evalB.powerRating.toFixed(1), evalA.powerRating, evalB.powerRating)}
@@ -430,68 +433,7 @@ function renderMatchupMode(container, state, cb) {
     `;
   }
 
-  // Duo Partner Synergy Scanner ("What if Player A teams up with Player B?")
-  const duoScan = scanDuoPartners(sim.duoAnchorId || 'jokicni01', sim.duoAnchorVer || 'prime', state.ranked, state.byId, ruleset);
-  const anchorP = duoScan?.anchor?.player;
-  const duoHtml = duoScan
-    ? `
-      <div class="panel-card">
-        <div class="section-head">
-          <div>
-            <h3>${L('Duo Partner Synergy Scanner ("What If A Teams Up With B?")', '双核化学反应扫描仪（"如果 A 与 B 联手会怎样？"）')}</h3>
-            <span class="brand-meta">${L('Scans the Top 110 legends under the active Era Ruleset for spacing, defensive cover & usage fit', '在当前时代规则下扫描历史前 110 球星，测算空间牵制、防守互补与球权兼容度')}</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <div class="autocomplete-wrap" style="width:195px">
-              <input id="duo-anchor-input" class="input" style="width:100%;height:28px;font-size:12px" value="${esc(anchorP ? playerDisplayName(anchorP) : '')}" placeholder="${L('Pick anchor star…', '选择核心球星…')}" />
-              <div id="duo-anchor-list" class="autocomplete-list"></div>
-            </div>
-            <select id="duo-anchor-ver" class="slot-ver-select">
-              ${renderVersionOptions(anchorP, sim.duoAnchorVer || 'prime')}
-            </select>
-          </div>
-        </div>
-        <div class="duo-grid">
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px">
-            <div class="kpi-label" style="color:var(--green);margin-bottom:6px">${L(`Top 6 Dream Co-Stars for ${playerDisplayName(anchorP)}`, `${playerDisplayName(anchorP)} 的 6 位最佳梦之搭档`)}</div>
-            ${duoScan.best
-              .map(
-                (r) => `
-              <div class="duo-item">
-                <div>
-                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
-                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Clean all-around complement', '全面均衡互补')}</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px">
-                  <span class="chem-pill pos num">+${r.syn.toFixed(1)} · ~${r.projWins}W</span>
-                  <button class="btn btn-sm btn-duo-pair" data-pid="${esc(r.partner.id)}" title="${L('Pair both in Team A', '将这对双核放入蓝队')}">${L('Pair', '组队')}</button>
-                </div>
-              </div>`
-              )
-              .join('')}
-          </div>
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px">
-            <div class="kpi-label" style="color:var(--nba-red);margin-bottom:6px">${L('5 Most Redundant / Clashing Superstar Fits', '5 位球权或位置最易冲突的超巨')}</div>
-            ${duoScan.awkward
-              .map(
-                (r) => `
-              <div class="duo-item">
-                <div>
-                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
-                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Overlapping skill role', '功能定位高度重叠')}</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px">
-                  <span class="chem-pill neg num">${r.syn >= 0 ? '+' : ''}${r.syn.toFixed(1)} · ~${r.projWins}W</span>
-                  <button class="btn btn-sm btn-duo-pair" data-pid="${esc(r.partner.id)}">${L('Test', '测试')}</button>
-                </div>
-              </div>`
-              )
-              .join('')}
-          </div>
-        </div>
-      </div>`
-    : '';
-
+  const mPane = sim.mobilePane || 'teamA';
   const oddsRibbonHtml = bothComplete
     ? (() => {
         const pA = odds.seriesWinProbA * 100;
@@ -499,7 +441,7 @@ function renderMatchupMode(container, state, cb) {
         return `
           <div id="sim-odds-ribbon" class="sim-odds-ribbon" role="region" aria-label="${L('Live Matchup Odds', '实时系列赛胜率')}">
             <div class="sim-odds-side is-a">
-              <span class="sim-odds-name">${esc(nameA)}</span>
+              <span class="sim-odds-name" title="${esc(nameA)}">${esc(nameA)}</span>
               <strong class="num">${pA.toFixed(1)}%</strong>
             </div>
             <div class="sim-odds-meter" aria-hidden="true">
@@ -508,7 +450,7 @@ function renderMatchupMode(container, state, cb) {
             </div>
             <div class="sim-odds-side is-b">
               <strong class="num">${pB.toFixed(1)}%</strong>
-              <span class="sim-odds-name">${esc(nameB)}</span>
+              <span class="sim-odds-name" title="${esc(nameB)}">${esc(nameB)}</span>
             </div>
             <div class="sim-odds-cta">
               <button id="btn-ribbon-series" class="btn btn-sm btn-primary" type="button">${L('Sim 7-Game', '模拟7场')}</button>
@@ -534,38 +476,51 @@ function renderMatchupMode(container, state, cb) {
         </select>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">
-        <button id="btn-sim-autodraft" class="btn btn-sm">${L('Auto-Draft Both (8-Man)', '双队自动选 8 人')}</button>
-        <button id="btn-sim-swap" class="btn btn-sm">${L('Swap Sides', '互换主客队')}</button>
-        <button id="btn-sim-series" class="btn btn-sm btn-primary">${L('Simulate 7-Game Series', '模拟 7 场系列赛')}</button>
-        <button id="btn-sim-mc" class="btn btn-sm btn-red">${L('1,000-Series Monte Carlo', '1,000 轮蒙特卡洛')}</button>
+        <button id="btn-sim-autodraft" class="btn btn-sm" type="button">${L('Auto-Draft Both (8-Man)', '双队自动选 8 人')}</button>
+        <button id="btn-sim-swap" class="btn btn-sm" type="button">${L('Swap Sides', '互换主客队')}</button>
+        <button id="btn-sim-series" class="btn btn-sm btn-primary" type="button">${L('Simulate 7-Game Series', '模拟 7 场系列赛')}</button>
+        <button id="btn-sim-mc" class="btn btn-sm btn-red" type="button">${L('1,000-Series Monte Carlo', '1,000 轮蒙特卡洛')}</button>
       </div>
     </div>
 
     ${oddsRibbonHtml}
 
-    <div class="sim-rosters-grid">
-      ${renderTeamCard('A', nameA, sim.teamA, evalA)}
-      ${renderTeamCard('B', nameB, sim.teamB, evalB)}
+    <div class="sim-mobile-switcher" id="sim-mobile-switcher" role="tablist">
+      <button type="button" class="sim-msw-btn ${mPane === 'teamA' ? 'active' : ''}" data-mpane="teamA">${L('Team A (Blue)', '蓝队阵容')}</button>
+      <button type="button" class="sim-msw-btn ${mPane === 'teamB' ? 'active' : ''}" data-mpane="teamB">${L('Team B (Red)', '红队阵容')}</button>
+      <button type="button" class="sim-msw-btn ${mPane === 'court' ? 'active' : ''}" data-mpane="court">${L('Court & Odds', '球场与结果')}</button>
     </div>
-    ${courtCardHtml}
-    ${analyticsHtml}
-    ${simResultHtml}
-    ${duoHtml}
+
+    <div class="sim-rosters-grid">
+      <div class="sim-mobile-pane" data-mpane-hidden="${mPane !== 'teamA'}">${renderTeamCard('A', nameA, sim.teamA, evalA)}</div>
+      <div class="sim-mobile-pane" data-mpane-hidden="${mPane !== 'teamB'}">${renderTeamCard('B', nameB, sim.teamB, evalB)}</div>
+    </div>
+    <div class="sim-mobile-pane" data-mpane-hidden="${mPane !== 'court'}">
+      ${courtCardHtml}
+      ${analyticsHtml}
+      ${simResultHtml}
+    </div>
   `;
 
   // Wire Mode 1 events
+  container.querySelectorAll('#sim-mobile-switcher .sim-msw-btn').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      sim.mobilePane = btn.dataset.mpane;
+      renderMatchupMode(container, state, cb);
+    })
+  );
   container.querySelectorAll('#sim-presets .chip').forEach((btn) =>
     btn.addEventListener('click', () => cb.loadPreset(btn.dataset.sp))
   );
   document.getElementById('sim-cap-select').addEventListener('change', (e) => cb.setCap(Number(e.target.value)));
   document.getElementById('btn-sim-autodraft').addEventListener('click', () => cb.autoDraftBoth());
   document.getElementById('btn-sim-swap').addEventListener('click', () => cb.swapSides());
-  document.getElementById('btn-sim-series').addEventListener('click', () => cb.runSeries());
-  document.getElementById('btn-sim-mc').addEventListener('click', () => cb.runSeriesMC());
+  document.getElementById('btn-sim-series').addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeries(); });
+  document.getElementById('btn-sim-mc').addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeriesMC(); });
   const rSer = document.getElementById('btn-ribbon-series');
-  if (rSer) rSer.addEventListener('click', () => cb.runSeries());
+  if (rSer) rSer.addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeries(); });
   const rMc = document.getElementById('btn-ribbon-mc');
-  if (rMc) rMc.addEventListener('click', () => cb.runSeriesMC());
+  if (rMc) rMc.addEventListener('click', () => { sim.mobilePane = 'court'; cb.runSeriesMC(); });
 
   container.querySelectorAll('.sim-team-name').forEach((inp) =>
     inp.addEventListener('change', () => cb.renameSide(inp.dataset.side, inp.value))
@@ -579,8 +534,94 @@ function renderMatchupMode(container, state, cb) {
     (side, idx, pid) => cb.setSlot(side, idx, pid),
     (side, idx, ver) => cb.setSlotVer(side, idx, ver)
   );
+}
 
-  // Wire Duo Scanner
+/* ===================================================
+   MODE 1B: DEDICATED DUO SYNERGY LAB SUB-TAB
+   =================================================== */
+function renderDuoMode(container, state, cb) {
+  const sim = state.sim5v5;
+  const ruleset = sim.ruleset || 'neutral';
+  const duoScan = scanDuoPartners(sim.duoAnchorId || 'jokicni01', sim.duoAnchorVer || 'prime', state.ranked, state.byId, ruleset);
+  const anchorP = duoScan?.anchor?.player;
+  const quickAnchors = [
+    ['jokicni01', 'Nikola Jokić', '约基奇'],
+    ['jordami01', 'Michael Jordan', '乔丹'],
+    ['jamesle01', 'LeBron James', '詹姆斯'],
+    ['curryst01', 'Stephen Curry', '库里'],
+    ['onealsh01', "Shaquille O'Neal", '奥尼尔'],
+    ['wembavi01', 'Wembanyama', '文班亚马'],
+  ];
+
+  container.innerHTML = `
+    <div class="preset-chips" id="duo-quick-anchors">
+      ${quickAnchors.map(([id, en, zh]) => `<button type="button" class="chip ${(sim.duoAnchorId || 'jokicni01') === id ? 'active' : ''}" data-aid="${id}">${esc(L(en, zh))}</button>`).join('')}
+    </div>
+    ${
+      duoScan
+        ? `
+      <div class="panel-card">
+        <div class="section-head">
+          <div>
+            <h3>${L('Duo Partner Synergy Scanner ("What If A Teams Up With B?")', '双核化学反应扫描仪（"如果 A 与 B 联手会怎样？"）')}</h3>
+            <span class="brand-meta">${L('Scans the Top 110 legends under the active Era Ruleset for spacing, defensive cover & usage fit', '在当前时代规则下扫描历史前 110 球星，测算空间牵制、防守互补与球权兼容度')}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <div class="autocomplete-wrap" style="width:205px">
+              <input id="duo-anchor-input" class="input" style="width:100%;height:30px;font-size:12.5px" value="${esc(anchorP ? playerDisplayName(anchorP) : '')}" placeholder="${L('Pick anchor star…', '选择核心球星…')}" />
+              <div id="duo-anchor-list" class="autocomplete-list"></div>
+            </div>
+            <select id="duo-anchor-ver" class="slot-ver-select">
+              ${renderVersionOptions(anchorP, sim.duoAnchorVer || 'prime')}
+            </select>
+          </div>
+        </div>
+        <div class="duo-grid">
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px">
+            <div class="kpi-label" style="color:var(--green);margin-bottom:6px">${L(`Top 6 Dream Co-Stars for ${playerDisplayName(anchorP)}`, `${playerDisplayName(anchorP)} 的 6 位最佳梦之搭档`)}</div>
+            ${duoScan.best
+              .map(
+                (r) => `
+              <div class="duo-item">
+                <div>
+                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
+                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Clean all-around complement', '全面均衡互补')}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span class="chem-pill pos num">+${r.syn.toFixed(1)} · ~${r.projWins}W</span>
+                  <button type="button" class="btn btn-sm btn-primary btn-duo-pair" data-pid="${esc(r.partner.id)}" title="${L('Pair both in Team A & open Matchup', '将这对双核放入蓝队并立即模拟')}">${L('Pair → Matchup', '组队对决')}</button>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px">
+            <div class="kpi-label" style="color:var(--nba-red);margin-bottom:6px">${L('5 Most Redundant / Clashing Superstar Fits', '5 位球权或位置最易冲突的超巨')}</div>
+            ${duoScan.awkward
+              .map(
+                (r) => `
+              <div class="duo-item">
+                <div>
+                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
+                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Overlapping skill role', '功能定位高度重叠')}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span class="chem-pill neg num">${r.syn >= 0 ? '+' : ''}${r.syn.toFixed(1)} · ~${r.projWins}W</span>
+                  <button type="button" class="btn btn-sm btn-duo-pair" data-pid="${esc(r.partner.id)}">${L('Test', '测试')}</button>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>`
+        : ''
+    }
+  `;
+
+  container.querySelectorAll('#duo-quick-anchors .chip').forEach((btn) =>
+    btn.addEventListener('click', () => cb.setDuoAnchor(btn.dataset.aid, 'prime'))
+  );
   const duoInp = document.getElementById('duo-anchor-input');
   const duoList = document.getElementById('duo-anchor-list');
   if (duoInp && duoList) {
@@ -652,58 +693,88 @@ function renderBracketMode(container, state, cb) {
       </div>`
     : '';
 
-  const bracketGridHtml = br
-    ? `
+  const renderSeriesCard = (ser) => {
+    const a = ser.teamA;
+    const b = ser.teamB;
+    const res = ser.result;
+    const winA = res && res.winnerSide === 'A';
+    const winB = res && res.winnerSide === 'B';
+    const confCls = ser.conf === 'W' ? 'conf-w' : ser.conf === 'F' ? 'conf-f' : '';
+    const footTxt = res
+      ? `${L('MVP', '最佳')}: ${esc(playerDisplayName(res.mvp.player))} (${res.mvp.ppg}p)`
+      : a && b
+        ? L('Ready', '待开打')
+        : L('TBD', '待定');
+    return `
+      <div class="bracket-match ${confCls}">
+        <div class="bracket-team ${winA ? 'winner' : ''}">
+          <span title="${a ? esc(a.team.name) : 'TBD'}">${a ? `<span class="num" style="opacity:0.65">#${a.seed}</span> ${esc(a.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
+          <strong class="num">${res ? res.wA : '–'}</strong>
+        </div>
+        <div class="bracket-team ${winB ? 'winner' : ''}">
+          <span title="${b ? esc(b.team.name) : 'TBD'}">${b ? `<span class="num" style="opacity:0.65">#${b.seed}</span> ${esc(b.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
+          <strong class="num">${res ? res.wB : '–'}</strong>
+        </div>
+        <div class="bracket-match-foot">
+          <span>${footTxt}</span>
+          ${res ? `<span class="num">${res.games.length}G</span>` : ''}
+        </div>
+      </div>`;
+  };
+
+  let bracketGridHtml = '';
+  if (br) {
+    const confTab = sim.bracketConfTab || 'W';
+    const byKey = Object.fromEntries(br.rounds.map((r) => [r.key, r]));
+    const mirrorCols = [];
+    if (br.is16 && byKey.r1) {
+      mirrorCols.push({ conf: 'W', cls: 'is-west-col', title: L('West 1st Round', '西部首轮'), series: byKey.r1.series.filter((s) => s.conf === 'W') });
+    }
+    if (byKey.r2) {
+      mirrorCols.push({ conf: 'W', cls: 'is-west-col', title: L('West Semis', '西部半决赛'), series: byKey.r2.series.filter((s) => s.conf === 'W') });
+    }
+    if (byKey.cf) {
+      mirrorCols.push({ conf: 'W', cls: 'is-west-col', title: L('West Finals', '西部决赛'), series: byKey.cf.series.filter((s) => s.conf === 'W') });
+    }
+    if (byKey.finals) {
+      mirrorCols.push({ conf: 'F', cls: 'is-finals-col', title: L('🏆 NBA Finals', '🏆 NBA 总决赛'), series: byKey.finals.series });
+    }
+    if (byKey.cf) {
+      mirrorCols.push({ conf: 'E', cls: 'is-east-col', title: L('East Finals', '东部决赛'), series: byKey.cf.series.filter((s) => s.conf === 'E') });
+    }
+    if (byKey.r2) {
+      mirrorCols.push({ conf: 'E', cls: 'is-east-col', title: L('East Semis', '东部半决赛'), series: byKey.r2.series.filter((s) => s.conf === 'E') });
+    }
+    if (br.is16 && byKey.r1) {
+      mirrorCols.push({ conf: 'E', cls: 'is-east-col', title: L('East 1st Round', '东部首轮'), series: byKey.r1.series.filter((s) => s.conf === 'E') });
+    }
+
+    bracketGridHtml = `
       <div class="panel-card" style="margin-bottom:14px">
         <div class="section-head">
-          <h3>${br.is16 ? L('16-Team Best-of-7 NBA Playoff Bracket', '16 队七场四胜制 NBA 季后赛对阵图') : L('8-Team Best-of-7 Playoff Bracket', '8 队七场四胜制季后赛对阵图')}</h3>
+          <h3>${br.is16 ? L('Mirrored 16-Team NBA Playoff Bracket (West → Finals ← East)', 'NBA 镜像对称 16 强季后赛对阵图（西区 → 总决赛 ← 东区）') : L('Mirrored 8-Team NBA Playoff Bracket', '镜像对称 8 强季后赛对阵图')}</h3>
           <span class="brand-meta">${L('Tightened 84/16 Playoff Rotation · Playoff Elevation Active', '季后赛 84/16 缩减轮换 · 已激活季后赛跃升加成')}</span>
         </div>
-        <div class="bracket-board">
-          ${br.rounds
-            .map((rd, rIdx) => {
-              const isFin = rd.key === 'finals';
-              return `
-                <div class="bracket-col ${isFin ? 'is-finals' : ''}">
-                  <div class="bracket-col-title">${L(rd.labelEn, rd.labelZh)}</div>
-                  <div class="bracket-series-list">
-                    ${rd.series
-                      .map((ser) => {
-                        const a = ser.teamA;
-                        const b = ser.teamB;
-                        const res = ser.result;
-                        const winA = res && res.winnerSide === 'A';
-                        const winB = res && res.winnerSide === 'B';
-                        const confCls = ser.conf === 'W' ? 'conf-w' : ser.conf === 'F' ? 'conf-f' : '';
-                        const footTxt = res
-                          ? `${L('MVP', '最佳')}: ${esc(playerDisplayName(res.mvp.player))} (${res.mvp.ppg}p)`
-                          : a && b
-                            ? L('Ready to simulate', '待开打')
-                            : L('TBD', '待定');
-                        return `
-                          <div class="bracket-match ${confCls}">
-                            <div class="bracket-team ${winA ? 'winner' : ''}">
-                              <span>${a ? `<span class="num" style="opacity:0.65">#${a.seed}</span> ${esc(a.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
-                              <strong class="num">${res ? res.wA : '–'}</strong>
-                            </div>
-                            <div class="bracket-team ${winB ? 'winner' : ''}">
-                              <span>${b ? `<span class="num" style="opacity:0.65">#${b.seed}</span> ${esc(b.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
-                              <strong class="num">${res ? res.wB : '–'}</strong>
-                            </div>
-                            <div class="bracket-match-foot">
-                              <span>${footTxt}</span>
-                              ${res ? `<span class="num">${res.games.length}G</span>` : ''}
-                            </div>
-                          </div>`;
-                      })
-                      .join('')}
-                  </div>
-                </div>`;
-            })
+        <div class="bracket-conf-tabs" id="bracket-conf-tabs" role="tablist">
+          <button type="button" class="chip chip-sm ${confTab === 'W' ? 'active' : ''}" data-bconf="W">${L('West Bracket', '西部半区')}</button>
+          <button type="button" class="chip chip-sm ${confTab === 'E' ? 'active' : ''}" data-bconf="E">${L('East Bracket', '东部半区')}</button>
+          <button type="button" class="chip chip-sm ${confTab === 'F' ? 'active' : ''}" data-bconf="F">${L('NBA Finals', '总决赛')}</button>
+        </div>
+        <div class="bracket-mirror-board ${br.is16 ? '' : 'is-8'}">
+          ${mirrorCols
+            .map(
+              (col) => `
+              <div class="bracket-mirror-col ${col.cls}" data-conf-hidden="${col.conf !== confTab}">
+                <div class="bracket-col-title">${col.title}</div>
+                <div class="bracket-mirror-series">
+                  ${col.series.map(renderSeriesCard).join('')}
+                </div>
+              </div>`
+            )
             .join('')}
         </div>
-      </div>`
-    : '';
+      </div>`;
+  }
 
   const teamCardsHtml = `
     <div class="panel-card">
@@ -748,6 +819,12 @@ function renderBracketMode(container, state, cb) {
   `;
 
   wireLeagueSharedControls(container, state, cb);
+  container.querySelectorAll('#bracket-conf-tabs .chip').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      sim.bracketConfTab = btn.dataset.bconf;
+      renderBracketMode(container, state, cb);
+    })
+  );
   document.getElementById('btn-br-round').addEventListener('click', () => cb.simBracketRound());
   document.getElementById('btn-br-full').addEventListener('click', () => cb.simBracketFull());
   document.getElementById('btn-br-reset').addEventListener('click', () => cb.resetBracket());
@@ -949,6 +1026,10 @@ function wireLeagueSharedControls(container, state, cb) {
 
   const editPanel = document.getElementById('lg-roster-editor');
   if (editPanel) {
+    const resetBtn = document.getElementById('btn-lg-edit-reset');
+    if (resetBtn && cb.resetLeagueTeam) {
+      resetBtn.addEventListener('click', () => cb.resetLeagueTeam(state.sim5v5.editingTeamIdx));
+    }
     document.getElementById('btn-lg-edit-close').addEventListener('click', () => cb.openTeamEditor(null));
     document.getElementById('lg-edit-name').addEventListener('change', (e) => cb.renameLeagueTeam(state.sim5v5.editingTeamIdx, e.target.value));
     wireSlotInputs(
@@ -971,7 +1052,8 @@ export function renderSimulationLabView(container, state, cb) {
   const rsSel = document.getElementById('sim-ruleset-select');
   if (rsSel) rsSel.value = state.sim5v5.ruleset || 'neutral';
 
-  if (tab === 'bracket') renderBracketMode(container, state, cb);
+  if (tab === 'duo') renderDuoMode(container, state, cb);
+  else if (tab === 'bracket') renderBracketMode(container, state, cb);
   else if (tab === 'season') renderSeasonMode(container, state, cb);
   else renderMatchupMode(container, state, cb);
 }
