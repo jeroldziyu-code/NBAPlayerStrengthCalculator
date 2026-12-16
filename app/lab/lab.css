@@ -762,6 +762,66 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 
+/* Collapsible "Why Is It Calculated This Way?" Editorial Formula Panel */
+.draft-how-panel {
+  margin-bottom: 18px;
+}
+.draft-how-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.draft-how-block {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 14px 16px;
+}
+.draft-how-wide {
+  grid-column: 1 / -1;
+}
+.draft-formula-box {
+  margin: 8px 0 10px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: var(--ink);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+}
+.draft-formula-box strong {
+  color: #FCD34D;
+}
+.draft-how-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #1F2937;
+}
+.draft-how-list li {
+  margin-bottom: 6px;
+}
+.draft-how-list li:last-child {
+  margin-bottom: 0;
+}
+.draft-how-prose {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.draft-grade-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 /* Broadcast Slot-Machine Wheel Stage */
 .draft-wheel-stage {
   margin-bottom: 18px;
@@ -1344,7 +1404,8 @@ a:hover { text-decoration: underline; }
   .ed-title { font-size: 28px; }
   .kpi-strip { grid-template-columns: 1fr 1fr; }
   .kpi-cell { border-bottom: 1px solid var(--surface-alt); }
-  .grid-2, .grid-3, .blind-grid, .trade-grid, .draft-boards-grid { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .blind-grid, .trade-grid, .draft-boards-grid, .draft-how-grid { grid-template-columns: 1fr; }
+  .draft-how-block { padding: 12px; }
   .draft-drum-bezel { min-width: 0; padding: 14px 14px; gap: 12px; }
   .draft-drum-code { font-size: 42px; }
   .draft-drum-year { font-size: 34px; }

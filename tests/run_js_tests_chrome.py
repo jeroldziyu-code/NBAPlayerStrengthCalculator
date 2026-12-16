@@ -75,7 +75,7 @@ import {
   evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
   pickSmartAiDraftMove, pickValidTeamYearSpin, simulateDraftPkSeries
 } from '/app/lab/fitEngine.js';
-import { decodeChallengePayload, encodeChallengePayload } from '/app/lab/views_draft.js';
+import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/lab/views_draft.js';
 import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
@@ -515,6 +515,22 @@ async function runTest(name, fn) {
       matchup: mDef, seriesResult: sim1, spinRule: 'franchise', fitWeight: 0.28,
     });
     assert(pkPng.startsWith('data:image/png;base64,') && pkPng.length > 20000, `Draft PK PNG invalid len=${pkPng.length}`);
+
+    // 7. Verify collapsible "Why Is It Calculated This Way?" panel toggles cleanly in EN & ZH
+    const dHost = document.createElement('div');
+    document.body.appendChild(dHost);
+    const dState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: createInitialDraftState() };
+    const dCb = { rerender: () => renderDraftArena(dHost, dState, dCb), showToast: () => {} };
+    renderDraftArena(dHost, dState, dCb);
+    assert(dHost.querySelector('#btn-draft-how') && !dHost.querySelector('#draft-how-panel'), 'How panel should start collapsed');
+    dHost.querySelector('#btn-draft-how').click();
+    assert(Boolean(dHost.querySelector('#draft-how-panel')) && dHost.textContent.includes('97 Kobe'), 'How panel failed to open in EN');
+    setLang('zh');
+    renderDraftArena(dHost, dState, dCb);
+    assert(dHost.textContent.includes('为什么是这么算的') && dHost.textContent.includes('七维阵容适配度'), 'How panel ZH translation missing');
+    setLang('en');
+    stopDraftTimers();
+    dHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

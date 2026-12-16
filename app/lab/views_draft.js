@@ -102,6 +102,7 @@ export function createInitialDraftState() {
     aiLog: [],                 // recent AI GM draft actions
     seriesResult: null,
     challengeInfo: null,       // { fromName, lockedSide: 'A', seed }
+    showHowItWorks: false,
     // Live Online Room state
     roomCode: '',
     roomSide: '',              // 'A' | 'B' | 'spectator'
@@ -659,6 +660,9 @@ export function renderDraftArena(container, state, cb) {
         </div>
 
         <div class="draft-ctrl-group" style="margin-left:auto">
+          <button type="button" class="lab-btn lab-btn-sm ${d.showHowItWorks ? 'lab-btn-primary' : ''}" id="btn-draft-how" aria-expanded="${d.showHowItWorks ? 'true' : 'false'}">
+            ? ${L('Why This Formula?', '为什么是这么算的？')}
+          </button>
           <button type="button" class="lab-btn lab-btn-sm" id="btn-draft-reset">${L('New Draft', '重新开局')}</button>
         </div>
       </div>
@@ -686,6 +690,131 @@ export function renderDraftArena(container, state, cb) {
       ` : ''}
     </div>
   `;
+
+  // --- 1b. Collapsible "Why Is It Calculated This Way?" Editorial Formula Panel ---
+  const howPanelHtml = d.showHowItWorks ? `
+    <div class="sheet sheet-blue draft-how-panel" id="draft-how-panel">
+      <div class="sheet-head">
+        <div>
+          <div class="ed-kicker" style="margin-bottom:2px">${L('OPEN TRANSPARENT METHODOLOGY · ZERO BLACK BOX', '完全公开透明算法 · 拒绝黑箱评分')}</div>
+          <h3>${L('Why Is It Calculated This Way? (Scoring & 7-Axis Fit Guide)', '为什么是这么算的？（评分逻辑与七维适配度全解）')}</h3>
+        </div>
+        <button type="button" class="lab-btn lab-btn-sm lab-btn-ghost" id="btn-draft-how-close">✕ ${L('Hide', '收起')}</button>
+      </div>
+
+      <div class="draft-how-grid">
+        <div class="draft-how-block">
+          <div class="kpi-k">${L('1. MASTER 5V5 MATCH POWER FORMULA', '1. 5v5 终局总战力与胜率公式')}</div>
+          <div class="draft-formula-box num">
+            Power = <strong>${talPct}%</strong> × RawTalent + <strong>${fitPct}%</strong> × FitIndex + 2.8 × PO_Elev + CounterEdge
+          </div>
+          <ul class="draft-how-list">
+            <li><strong>${L(`Raw Talent (${talPct}% current):`, `个人硬实力（当前占比 ${talPct}%）：`)}</strong> ${L('Blends 46% single-season PK Score, 22% career PSI value, and 32% era-adjusted 5-skill profile (Scoring, Defense, Playmaking, Offense, Rebounding).', '由 46% 单季实战 PK 分、22% 生涯 PSI 含金量、以及 32% 时代修正五维能力（得分/防守/组织/进攻影响/篮板）加权构成。')}</li>
+            <li><strong>${L(`7-Axis Lineup Fit (${fitPct}% current):`, `七维阵容适配度（当前占比 ${fitPct}%）：`)}</strong> ${L('Tunable via the slider above (10%–45%). At 28% default, cohesive S/A+ team builds can legitimately upset clunky star-stacking rosters.', '可通过上方滑块实时调节（10%–45%）。默认 28% 下，搭配合理的 S/A+ 级化学反应阵容可以真实击败胡乱堆砌球星的阵容。')}</li>
+            <li><strong>${L('Best-of-7 Win Odds:', '七战四胜精确胜率：')}</strong> ${L('Power gap converts to single-game win odds via logistic curve, then solved exactly via Best-of-7 dynamic programming.', '双方总战力差经 Logistic 函数转为单场胜率，再通过动态规划精确求解七场四胜制系列赛晋级概率。')}</li>
+          </ul>
+        </div>
+
+        <div class="draft-how-block">
+          <div class="kpi-k">${L('2. WHY EXACT SEASON MATTERS (E.G. \'97 KOBE VS. \'08 KOBE)', '2. 为什么精准年份如此重要（以 97 科比 vs 08 科比为例）')}</div>
+          <div class="draft-formula-box num">
+            PK Score = clamp(36 + 14.5 × (0.58 × RS_Z + 0.42 × PO_Z), 12, 100)
+          </div>
+          <p class="draft-how-prose">
+            ${L(
+              'Single-season picks evaluate strictly what that player actually produced in that exact year—not their lifetime fame:',
+              '选择具体年份时，引擎严格依据球员在<strong>该赛季的真实常规赛与季后赛表现</strong>打分，而非历史名气：'
+            )}
+          </p>
+          <table class="ed-table" style="font-size:12px">
+            <thead>
+              <tr>
+                <th>${L('Version', '版本')}</th>
+                <th>${L('Real Season Context', '当季真实定位')}</th>
+                <th class="r">${L('Slashline', '场均数据')}</th>
+                <th class="r">${L('PK', '战力')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>'97 Kobe</strong></td><td>${L('18-yr bench rookie (15.5m)', '18岁替补新秀（15.5分钟）')}</td><td class="r num">7.6 / 1.9 / 1.3</td><td class="r num" style="color:var(--red);font-weight:800">36.0</td></tr>
+              <tr><td><strong>'01 Kobe</strong></td><td>${L('Champion co-star (elite PO)', '冠军核心（季后赛暴走）')}</td><td class="r num">28.5 / 5.9 / 5.0</td><td class="r num" style="color:var(--blue);font-weight:800">70.1</td></tr>
+              <tr><td><strong>'08 Kobe</strong></td><td>${L('MVP + Finals peak', '常规赛 MVP + 总决赛巅峰')}</td><td class="r num">28.3 / 6.3 / 5.4</td><td class="r num" style="color:var(--green);font-weight:800">74.1</td></tr>
+            </tbody>
+          </table>
+          <p class="draft-how-prose" style="margin-top:8px;margin-bottom:0">
+            ${L(
+              'Tip: In Franchise Wheel mode, switch the season dropdown to Peak/Prime or a championship year. In Team × Year mode, knowing who peaked in that exact year is the real GM skill!',
+              '小技巧：在「队史全明星转盘」中，可用下拉框切换至「生涯巅峰」或夺冠年份；在「球队 × 年份」硬核模式里，辨别当季真正处于巅峰的球星（而非只看名气）正是考验篮球懂球度的核心乐趣！'
+            )}
+          </p>
+        </div>
+
+        <div class="draft-how-block draft-how-wide">
+          <div class="kpi-k" style="margin-bottom:6px">${L('3. THE 7-AXIS LINEUP FIT BREAKDOWN (0–100 SCALE)', '3. 七维阵容适配度拆解与权重（0–100 分）')}</div>
+          <div class="table-scroll">
+            <table class="ed-table" style="font-size:12.5px">
+              <thead>
+                <tr>
+                  <th>${L('Fit Axis', '适配维度')}</th>
+                  <th class="c">${L('Weight', '权重')}</th>
+                  <th>${L('What Gets Rewarded vs. Penalized', '加分与惩罚机制')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>${L('1. Usage & Off-Ball Scaling', '1. 球权分配与无球兼容')}</strong></td>
+                  <td class="c num"><span class="pill pill-blue">26%</span></td>
+                  <td>${L('Applies quadratic "Only One Basketball" tax when stacking 2+ ball-dominant low-efficiency ISO stars; rewards 1 Playmaking Engine + 2+ high-efficiency Off-Ball Scalers.', '堆砌多名低效重持球单打手（如艾弗森+威少）触发二次方「球不够分」惩罚；奖励「1 持球引擎 × 2+ 无球终结/射手」丝滑兼容。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('2. Floor Spacing Geometry', '2. 外线空间与禁区牵制')}</strong></td>
+                  <td class="c num"><span class="pill pill-blue">22%</span></td>
+                  <td>${L('Uses era + relative TS% and big-man touch to separate true Stretch Bigs (Jokić, Dirk) from interior paint bigs (Shaq, Ben Wallace). Rewards 4-Out/5-Out gravity; taxes 2+ non-shooters clogging the paint.', '结合时代三分权重与相对真实命中率 rTS%，精准区分空间型内线（约基奇/诺维茨基）与纯禁区巨兽（奥尼尔/大本）。奖励 4-Out/5-Out 空间牵制，重罚多名无投射点堵塞禁区。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('3. Defensive Architecture', '3. 防守架构与弱点兜底')}</strong></td>
+                  <td class="c num"><span class="pill pill-blue">22%</span></td>
+                  <td>${L('Checks Rim Anchor (PF/C) + Point-of-Attack Stopper (PG–SF) + switchable wings. An elite Rim Anchor cuts a perimeter weak link\'s defensive leak penalty by 50%.', '综合评估禁区护框核心 + 外线领防铁闸 + 换防锋线群。拥有顶级护框大闸可替外线防守短板「兜底」，将短板惩罚减半。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('4. Playmaking Hub & P&R', '4. 组织策应与挡拆互补')}</strong></td>
+                  <td class="c num"><span class="pill pill-blue">16%</span></td>
+                  <td>${L('Rewards primary floor generals, Point-Wing / Point-Center hubs (LeBron, Bird, Jokić), and Playmaker × Interior Finisher P&R combos; heavily penalizes rosters with no half-court creator.', '奖励阵地战核心组织大脑、锋线/中锋策应轴心（詹姆斯/伯德/约基奇）及顶级挡拆组合；缺少组织核心将遭大幅扣分。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('5. Positional Fit & Glass', '5. 位置契合与篮板保护')}</strong></td>
+                  <td class="c num"><span class="pill pill-blue">14%</span></td>
+                  <td>${L('Every locked PG–C slot must fit naturally (out-of-position slots lose −10 each) alongside sufficient frontcourt defensive rebounding.', '五个锁定位置（PG–C）需符合真实场上定位（强行错位每位置扣 10 分），同时确保后场篮板下限。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('6. Real-Life Teammate Bonus', '6. 现实同队默契加成')}</strong></td>
+                  <td class="c num"><span class="pill pill-gold">+0~8.5</span></td>
+                  <td>${L('Automatically scans real NBA/ABA season records to reward historical teammates who played together on the same team & year (+3.6 per pair, up to +8.5, e.g. \'96 CHI Jordan + Pippen).', '自动扫描真实历史赛季记录，凡在真实 NBA/ABA 同队同季并肩作战过的队友触发默契加成（每对 +3.6，封顶 +8.5，如 96 公牛乔丹+皮蓬）。')}</td>
+                </tr>
+                <tr>
+                  <td><strong>${L('7. Opponent Tactical Counters', '7. 对手针对性战术克制')}</strong></td>
+                  <td class="c num"><span class="pill pill-red">${L('H2H Swing', '对战修正')}</span></td>
+                  <td>${L('Evaluates head-to-head matchups after both teams lock 5/5: Positional Weak-Link Switch-Hunting, 5-Out vs. Slow Drop, Twin-Towers vs. Small-Ball, Switch-All vs. Iso-Heavy, and Rebounding Dominance.', '双方锁满五人后触发实时针对克制：同位置错位点名、5-Out 拉爆沉退双塔、双塔强吃五小篮板、无限换防锁死单打流与二次进攻压制。')}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="draft-grade-scale">
+            <span class="kpi-k">${L('FIT GRADE SCALE:', '适配评级梯度：')}</span>
+            <span class="pill" style="background:#FBF5E6;color:#8A6114">S (92+)</span>
+            <span class="pill" style="background:#EBF8F2;color:#0A6B49">A+ (85+)</span>
+            <span class="pill" style="background:#EDF2FA;color:#1D428A">A (78+)</span>
+            <span class="pill" style="background:#EDF2FA;color:#1D428A">B+ (70+)</span>
+            <span class="pill" style="background:#EFECE5;color:#475368">B (62+)</span>
+            <span class="pill" style="background:#FBF5E6;color:#B6862C">C (52+)</span>
+            <span class="pill" style="background:#FDF0F2;color:#C8102E">D (&lt;52)</span>
+            <span class="sheet-sub" style="margin-left:auto">${L('Smart AI GM optimizes Talent + Fit together on every pick.', 'AI 总经理每轮均以「硬实力 + 适配度」综合最优决策选人。')}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  ` : '';
 
   // --- 2. Wheel & Candidate Picker Stage (while draft is ongoing) ---
   let wheelStageHtml = '';
@@ -894,6 +1023,7 @@ export function renderDraftArena(container, state, cb) {
             </button>
             <button type="button" class="lab-btn lab-btn-primary" id="btn-share-pk-poster">${L('Share PK Poster', '生成 PK 海报')}</button>
             <button type="button" class="lab-btn" id="btn-copy-chal-link">${L('Copy WeChat Challenge Link', '复制微信挑战链接')}</button>
+            <button type="button" class="lab-btn" id="btn-verdict-how">? ${L('Why This Score?', '评分规则')}</button>
             <button type="button" class="lab-btn" id="btn-pk-rematch">${L('Rematch', '再来一局')}</button>
           </div>
         </div>
@@ -992,6 +1122,7 @@ export function renderDraftArena(container, state, cb) {
   // --- Assemble Full Arena HTML ---
   container.innerHTML = `
     ${controlsHtml}
+    ${howPanelHtml}
     ${verdictHtml}
     ${wheelStageHtml}
     <div class="draft-boards-grid">
@@ -1087,6 +1218,20 @@ export function renderDraftArena(container, state, cb) {
     if (d.opponentMode === 'online' && d.roomCode && d.roomToken) {
       apiRoomPost({ action: 'update_meta', code: d.roomCode, token: d.roomToken, fitWeight: d.fitWeight }).catch(() => {});
     }
+  });
+
+  document.getElementById('btn-draft-how')?.addEventListener('click', () => {
+    d.showHowItWorks = !d.showHowItWorks;
+    cb.rerender();
+  });
+  document.getElementById('btn-draft-how-close')?.addEventListener('click', () => {
+    d.showHowItWorks = false;
+    cb.rerender();
+  });
+  document.getElementById('btn-verdict-how')?.addEventListener('click', () => {
+    d.showHowItWorks = true;
+    cb.rerender();
+    setTimeout(() => document.getElementById('draft-how-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
   });
 
   document.getElementById('btn-draft-reset')?.addEventListener('click', async () => {
