@@ -74,6 +74,7 @@ jobs:
               f"| Chunk: `leaderboard` | `{sizes.get('leaderboard', 0):,}` B (`{manifest['chunks'].get('leaderboard', '')}`) |",
               f"| Chunk: `seasons_modern` | `{sizes.get('seasons_modern', 0):,}` B |",
               f"| Chunk: `seasons_classic` | `{sizes.get('seasons_classic', 0):,}` B |",
+              f"| Chunk: `headshots` | `{sizes.get('headshots', 0):,}` B |",
               "",
           ]
           with open(summary_path, "a", encoding="utf-8") as f:

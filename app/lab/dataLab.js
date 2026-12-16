@@ -4,6 +4,7 @@
  */
 
 import { cloneWeights, computeOfficialSeasonA, hydratePrecomputedPool, recalculatePool } from '../engine.js';
+import { registerHeadshotMatrix } from '../headshots.js';
 
 async function fetchJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -31,11 +32,13 @@ export async function loadIntelligenceDataset(preloadedPulse = null) {
   ]);
 
   const chunks = manifest.chunks || {};
-  const [lbDb, smChunk, scChunk] = await Promise.all([
+  const [lbDb, smChunk, scChunk, hsMatrix] = await Promise.all([
     fetchImmutableJson(`../data/${chunks.leaderboard}`),
     fetchImmutableJson(`../data/${chunks.seasons_modern}`),
     fetchImmutableJson(`../data/${chunks.seasons_classic}`),
+    chunks.headshots ? fetchImmutableJson(`../data/${chunks.headshots}`).catch(() => null) : Promise.resolve(null),
   ]);
+  if (hsMatrix) registerHeadshotMatrix(hsMatrix);
 
   const byId = new Map();
   const players = lbDb.players.map((p) => {

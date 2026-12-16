@@ -1,6 +1,7 @@
 /* Split-Bundle Data Loader & ES Module Web Worker Client (with seamless main-thread fallback) */
 
 import { recalculatePool, runMonteCarloRankIntervals } from '../engine.js';
+import { registerHeadshotMatrix } from '../headshots.js';
 import {
   runLeagueMonteCarlo,
   runMonteCarlo5v5,
@@ -266,9 +267,17 @@ export async function fetchInitialLeaderboardBundle(cacheBust = '') {
       const manifest = await mResp.json();
       const lbPath = manifest?.chunks?.leaderboard;
       if (!lbPath) throw new Error('manifest.json missing leaderboard chunk path');
-      const lbResp = await fetch(`data/${lbPath}`);
+      const hsPath = manifest?.chunks?.headshots;
+      const [lbResp, hsResp] = await Promise.all([
+        fetch(`data/${lbPath}`),
+        hsPath ? fetch(`data/${hsPath}`).catch(() => null) : Promise.resolve(null),
+      ]);
       if (!lbResp.ok) throw new Error(`leaderboard chunk HTTP ${lbResp.status}`);
-      const db = await lbResp.json();
+      const [db, hsMatrix] = await Promise.all([
+        lbResp.json(),
+        hsResp && hsResp.ok ? hsResp.json().catch(() => null) : Promise.resolve(null),
+      ]);
+      if (hsMatrix) registerHeadshotMatrix(hsMatrix);
       return {
         db,
         manifest,

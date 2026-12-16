@@ -10,6 +10,8 @@ RAW = ROOT / "data" / "raw"
 SUMITRO = RAW / "sumitro"
 ALIASES_CONFIG = ROOT / "data" / "config" / "player_aliases.json"
 HEADSHOTS_CONFIG = ROOT / "data" / "config" / "nba_headshots_verified.json"
+SEASONAL_HEADSHOTS_CONFIG = ROOT / "data" / "config" / "nba_headshots_seasonal_verified.json"
+LOCAL_PORTRAITS_DIR = ROOT / "app" / "assets" / "portraits"
 
 MAX_COMPLETED_SEASON = 2026
 
@@ -34,6 +36,38 @@ def load_verified_headshots() -> dict[str, int]:
         cfg = json.loads(HEADSHOTS_CONFIG.read_text(encoding="utf-8"))
         return {str(k): int(v) for k, v in cfg.get("verified_nba_ids", {}).items() if v}
     return {}
+
+
+def load_seasonal_headshots() -> dict[str, dict]:
+    """Load empirically HEAD-verified 2015-16..2026-27 cdn.nba.com per-team/per-season portrait map."""
+    if SEASONAL_HEADSHOTS_CONFIG.exists():
+        cfg = json.loads(SEASONAL_HEADSHOTS_CONFIG.read_text(encoding="utf-8"))
+        raw = cfg.get("players", {})
+        if isinstance(raw, dict):
+            return raw
+    return {}
+
+
+def scan_local_team_portraits() -> dict[str, list[str]]:
+    """Scan self-hosted app/assets/portraits/{pid}/{TEAM}.webp archive for pre-2016 team portraits."""
+    out: dict[str, list[str]] = {}
+    if not LOCAL_PORTRAITS_DIR.exists():
+        return out
+    for pid_dir in sorted(LOCAL_PORTRAITS_DIR.iterdir()):
+        if not pid_dir.is_dir():
+            continue
+        tms: list[str] = []
+        for f in sorted(pid_dir.glob("*.webp")):
+            try:
+                if f.stat().st_size >= 300:
+                    tm = f.stem.strip().upper()
+                    if 2 <= len(tm) <= 4 and tm.isalpha():
+                        tms.append(tm)
+            except OSError:
+                pass
+        if tms:
+            out[pid_dir.name] = tms
+    return out
 
 
 NAME_ALIASES, NON_PLAYER_HONORS = load_alias_config()

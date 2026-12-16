@@ -57,7 +57,8 @@ import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
 import { computeMoversDiffs } from '/app/views_extra.js';
 import { renderRulesView } from '/app/views_rules.js';
 import {
-  _resetHeadshotCachesForTest, getHeadshotCandidates, renderAvatarHtml, resolveNbaTeamId
+  _resetHeadshotCachesForTest, getHeadshotCandidates, getHeadshotMatrixStats,
+  loadCanvasHeadshot, registerHeadshotMatrix, renderAvatarHtml, resolveNbaTeamId
 } from '/app/headshots.js';
 import { renderScoutView } from '/app/lab/views_scout.js';
 import { decodeRouteHash, encodeRouteHash } from '/app/router.js';
@@ -105,6 +106,10 @@ async function runTest(name, fn) {
   const lbChunk = await (await fetch('/app/data/' + manifest.chunks.leaderboard)).json();
   const smChunk = await (await fetch('/app/data/' + manifest.chunks.seasons_modern)).json();
   const scChunk = await (await fetch('/app/data/' + manifest.chunks.seasons_classic)).json();
+  const hsChunk = manifest.chunks.headshots
+    ? await (await fetch('/app/data/' + manifest.chunks.headshots)).json()
+    : null;
+  if (hsChunk) registerHeadshotMatrix(hsChunk);
   const db = {
     meta: lbChunk.meta,
     defaults: lbChunk.defaults,
@@ -636,6 +641,8 @@ async function runTest(name, fn) {
   await runTest('v2.3.1 Headshots: 5-team KD jersey matching, All-Decade, Time-Travel, pre-2016 bridge, BBRef & Blind anti-spoiler', async () => {
     _resetHeadshotCachesForTest();
     const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    // Re-register real headshots matrix after cache reset
+    if (hsChunk) registerHeadshotMatrix(hsChunk);
     const lbj = byId.get('jamesle01');
     const kd = byId.get('duranke01');
     const harden = byId.get('hardeja01');
@@ -668,13 +675,13 @@ async function runTest(name, fn) {
     assert(kdPhx[0].includes('/1610612756/'), `Expected PHX KD in PHX jersey, got ${kdPhx[0]}`);
     assert(kdHou[0].includes('/1610612745/'), `Expected HOU KD in HOU jersey, got ${kdHou[0]}`);
 
-    // 4. All-Decade Context (2010s KD -> OKC/GSW never HOU; 2010s LeBron -> CLE never LAL; 2010s Harden -> HOU; 2020s Luka -> DAL)
+    // 4. All-Decade Context (2010s KD -> OKC/GSW never HOU; 2010s LeBron -> MIA peak jersey!; 2010s Harden -> HOU; 2020s Luka -> DAL)
     const kd10s = getHeadshotCandidates(kd, { decade: [2010, 2019] });
     const lbj10s = getHeadshotCandidates(lbj, { decade: [2010, 2019] });
     const har10s = getHeadshotCandidates(harden, { decade: [2010, 2019] });
     const luka20s = getHeadshotCandidates(luka, { decade: [2020, 2029] });
     assert(kd10s[0].includes('/1610612760/') || kd10s[0].includes('/1610612744/'), `2010s KD should wear OKC or GSW, got ${kd10s[0]}`);
-    assert(lbj10s[0].includes('/1610612739/'), `2010s LeBron should wear CLE, got ${lbj10s[0]}`);
+    assert(lbj10s[0].includes('/assets/portraits/jamesle01/MIA.webp') || lbj10s[0].includes('/1610612739/'), `2010s LeBron should wear MIA or CLE, got ${lbj10s[0]}`);
     assert(har10s[0].includes('/1610612745/'), `2010s Harden should wear HOU, got ${har10s[0]}`);
     assert(luka20s[0].includes('/1610612742/'), `2020s Luka should wear DAL, got ${luka20s[0]}`);
 
@@ -723,6 +730,65 @@ async function runTest(name, fn) {
     renderScoutView(bHost, bState, { rerender: () => {}, shareScoutPoster: () => {}, shareBlindPoster: () => {} });
     assert(bHost.querySelectorAll('.psi-avatar-img').length === 2, `Expected 2 revealed Blind Resume portraits after vote, got ${bHost.querySelectorAll('.psi-avatar-img').length}`);
     bHost.remove();
+  });
+
+  await runTest('v2.4 Exhaustive Pre-2016 Multi-Team Legends (Shaq/KG/LeBron), Role Players (Barnes/Fisher/Cui) & CORS Canvas', async () => {
+    const stats = getHeadshotMatrixStats();
+    assert(stats.loaded && stats.players >= 1600 && stats.seasonalTuples >= 6500, `Unexpected headshot matrix stats: ${JSON.stringify(stats)}`);
+
+    // 1. Shaquille O'Neal across ALL 5 archived/live franchises (MIA, PHX, CLE, BOS WebP + LAL live NBA CDN)
+    const shaq = byId.get('onealsh01');
+    assert(getHeadshotCandidates(shaq, { ver: 2005, tm: 'MIA' })[0].endsWith('/assets/portraits/onealsh01/MIA.webp'), '2005 MIA Shaq failed');
+    assert(getHeadshotCandidates(shaq, { ver: 2009, tm: 'PHX' })[0].endsWith('/assets/portraits/onealsh01/PHX.webp'), '2009 PHX Shaq failed');
+    assert(getHeadshotCandidates(shaq, { ver: 2010, tm: 'CLE' })[0].endsWith('/assets/portraits/onealsh01/CLE.webp'), '2010 CLE Shaq failed');
+    assert(getHeadshotCandidates(shaq, { ver: 2011, tm: 'BOS' })[0].endsWith('/assets/portraits/onealsh01/BOS.webp'), '2011 BOS Shaq failed');
+    assert(getHeadshotCandidates(shaq, { ver: 2000, tm: 'LAL' })[0] === 'https://cdn.nba.com/headshots/nba/latest/260x190/406.png', '2000 LAL Shaq should stay crisp 260x190 LAL');
+    // Shaq Time-Travel morphing across 4 different teams!
+    assert(getHeadshotCandidates(shaq, { maxYear: 2005 })[0].endsWith('/onealsh01/MIA.webp'), 'Time-Travel 2005 Shaq should wear MIA');
+    assert(getHeadshotCandidates(shaq, { maxYear: 2009 })[0].endsWith('/onealsh01/PHX.webp'), 'Time-Travel 2009 Shaq should wear PHX');
+    assert(getHeadshotCandidates(shaq, { maxYear: 2010 })[0].endsWith('/onealsh01/CLE.webp'), 'Time-Travel 2010 Shaq should wear CLE');
+    assert(getHeadshotCandidates(shaq, { maxYear: 2011 })[0].endsWith('/onealsh01/BOS.webp'), 'Time-Travel 2011 Shaq should wear BOS');
+
+    // 2. Kevin Garnett (MIN / BOS / BKN) & LeBron (MIA / CLE / LAL / PHI)
+    const kg = byId.get('garneke01');
+    assert(getHeadshotCandidates(kg, { ver: 2008, tm: 'BOS' })[0].endsWith('/garneke01/BOS.webp'), '2008 BOS KG failed');
+    assert(getHeadshotCandidates(kg, { ver: 2014, tm: 'BKN' })[0].endsWith('/garneke01/BKN.webp'), '2014 BKN KG failed');
+    assert(getHeadshotCandidates(kg, { ver: 2004, tm: 'MIN' })[0].includes('/1610612750/2015/708.png') || getHeadshotCandidates(kg, { ver: 2004, tm: 'MIN' })[0].includes('/1610612750/2015/260x190/708.png'), '2004 MIN KG failed');
+    const lbj = byId.get('jamesle01');
+    assert(getHeadshotCandidates(lbj, { ver: 2013, tm: 'MIA' })[0].endsWith('/jamesle01/MIA.webp'), '2013 MIA LeBron failed');
+    assert(getHeadshotCandidates(lbj, { maxYear: 2014 })[0].endsWith('/jamesle01/MIA.webp'), 'Time-Travel 2014 LeBron should wear MIA');
+
+    // 3. Journeyman & Obscure Role Players (Matt Barnes 7 teams, Derek Fisher 4 teams, Robert Horry, Smush Parker, DeShawn Stevenson, Cui Yongxi)
+    const barnes = byId.get('barnema02');
+    assert(getHeadshotCandidates(barnes, { ver: 2009, tm: 'PHX' })[0].endsWith('/barnema02/PHX.webp'), '2009 PHX Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2010, tm: 'ORL' })[0].endsWith('/barnema02/ORL.webp'), '2010 ORL Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2011, tm: 'LAL' })[0].endsWith('/barnema02/LAL.webp'), '2011 LAL Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2014, tm: 'LAC' })[0].endsWith('/barnema02/LAC.webp'), '2014 LAC Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2016, tm: 'MEM' })[0].includes('/1610612763/2015/260x190/2440.png'), '2016 MEM Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2017, tm: 'SAC' })[0].includes('/1610612758/2016/260x190/2440.png'), '2017 SAC Matt Barnes failed');
+    assert(getHeadshotCandidates(barnes, { ver: 2017, tm: 'GSW' })[0].includes('/1610612744/2016/260x190/2440.png'), '2017 GSW Matt Barnes failed');
+    const fisher = byId.get('fishede01');
+    assert(getHeadshotCandidates(fisher, { ver: 2005, tm: 'GSW' })[0].endsWith('/fishede01/GSW.webp'), '2005 GSW Derek Fisher failed');
+    assert(getHeadshotCandidates(fisher, { ver: 2011, tm: 'LAL' })[0].endsWith('/fishede01/LAL.webp'), '2011 LAL Derek Fisher failed');
+    assert(getHeadshotCandidates(fisher, { ver: 2013, tm: 'DAL' })[0].endsWith('/fishede01/DAL.webp'), '2013 DAL Derek Fisher failed');
+    assert(getHeadshotCandidates(fisher, { ver: 2014, tm: 'OKC' })[0].endsWith('/fishede01/OKC.webp'), '2014 OKC Derek Fisher failed');
+    const horry = byId.get('horryro01');
+    assert(getHeadshotCandidates(horry, { ver: 2003, tm: 'LAL' })[0].endsWith('/horryro01/LAL.webp'), '2003 LAL Robert Horry failed');
+    assert(getHeadshotCandidates(horry, { ver: 2005, tm: 'SAS' })[0].endsWith('/horryro01/SAS.webp'), '2005 SAS Robert Horry failed');
+    const stevenson = byId.get('stevede01');
+    assert(getHeadshotCandidates(stevenson, { ver: 2007, tm: 'WAS' })[0].endsWith('/stevede01/WAS.webp'), '2007 WAS DeShawn Stevenson failed');
+    const cui = byId.get('cuiyo01');
+    assert(getHeadshotCandidates(cui, { ver: 2025, tm: 'BKN' })[0].includes('/1610612751/2024/260x190/1642385.png'), '2025 BKN Cui Yongxi failed');
+    assert(stats.localPortraits >= 1850, `Expected >= 1850 local portraits in matrix, got ${stats.localPortraits}`);
+
+    // 4. Same-origin self-hosted WebP draws onto HTML5 Canvas with ZERO CORS tainting!
+    const shaqBosImg = await loadCanvasHeadshot(shaq, { ver: 2011, tm: 'BOS' });
+    assert(shaqBosImg && shaqBosImg.naturalWidth > 100, 'Same-origin Shaq BOS WebP failed to load for Canvas');
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    c.getContext('2d').drawImage(shaqBosImg, 0, 0, 64, 64);
+    const dataUrl = c.toDataURL('image/png');
+    assert(dataUrl.startsWith('data:image/png;base64,') && dataUrl.length > 500, 'Canvas tainted on self-hosted WebP!');
   });
 
   window.__TEST_RESULTS__ = results;

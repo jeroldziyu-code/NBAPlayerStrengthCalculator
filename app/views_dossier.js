@@ -329,7 +329,7 @@ export function renderDossierView(el, pid, state, cb) {
                     <tr ${isLiveRow ? 'style="background:#ECFDF5"' : ''}>
                       <td class="num">${s[0]}</td>
                       <td class="num" style="color:${lgColor};font-weight:700">${lg}</td>
-                      <td class="num">${esc(s[2])}</td>
+                      <td class="num"><span style="display:inline-flex;align-items:center;gap:5px">${renderAvatarHtml(p, { size: 'xs', ver: s[0], tm: s[2] })}<span>${esc(s[2])}</span></span></td>
                       <td class="r num">${s[3]}</td>
                       <td class="r num">${s[4]}</td>
                       <td class="r num" style="color:${s[5] === 0 ? 'var(--text-subtle)' : 'inherit'}">${s[5] || (isLiveRow ? L('Live', '实时') : '–')}</td>

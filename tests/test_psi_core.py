@@ -656,6 +656,52 @@ class TestV23RealPlayerHeadshots(unittest.TestCase):
                 self.assertIn(host, txt, f"{rel} missing {host} in CSP img-src")
         self.assertIn("./headshots.js", (ROOT / "app" / "sw.js").read_text(encoding="utf-8"))
 
+    def test_v24_exhaustive_seasonal_and_pre2016_headshot_matrix(self):
+        seas_cfg_path = ROOT / "data" / "config" / "nba_headshots_seasonal_verified.json"
+        self.assertTrue(seas_cfg_path.exists(), "Missing nba_headshots_seasonal_verified.json")
+        scfg = json.loads(seas_cfg_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(scfg.get("players_verified", 0), 1500)
+        self.assertGreaterEqual(scfg.get("tuples_verified", 0), 6500)
+        self.assertIn("16OKC", scfg["players"]["duranke01"]["s"])
+        self.assertIn("25BKN", scfg["players"]["cuiyo01"]["s"])
+
+        mf = json.loads((ROOT / "app" / "data" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIn("headshots", mf["chunks"], "manifest.json missing headshots matrix chunk")
+        hm = json.loads((ROOT / "app" / "data" / mf["chunks"]["headshots"]).read_text(encoding="utf-8"))
+        pmap = hm.get("p", {})
+        self.assertGreaterEqual(len(pmap), 1600)
+
+        # Retired multi-team legend (Shaquille O'Neal): BOS/CLE/MIA/PHX self-hosted WebPs + LAL live NBA CDN!
+        shaq_h = pmap.get("onealsh01", {}).get("h", [])
+        for tm in ("BOS", "CLE", "MIA", "PHX"):
+            self.assertIn(tm, shaq_h, f"Shaq missing verified self-hosted {tm}.webp portrait")
+            p_file = ROOT / "app" / "assets" / "portraits" / "onealsh01" / f"{tm}.webp"
+            self.assertTrue(p_file.exists() and p_file.stat().st_size > 500, f"Invalid {p_file}")
+
+        # Pre-2016 multi-team legends & journeyman / obscure tail role players (down to rank #5,474!)
+        self.assertIn("MIA", pmap.get("jamesle01", {}).get("h", []))
+        self.assertIn("BOS", pmap.get("garneke01", {}).get("h", []))
+        self.assertIn("BKN", pmap.get("garneke01", {}).get("h", []))
+        for tm in ("LAC", "LAL", "ORL", "PHX"):
+            self.assertIn(tm, pmap.get("barnema02", {}).get("h", []), f"Matt Barnes missing {tm}")
+        for tm in ("DAL", "GSW", "LAL", "OKC"):
+            self.assertIn(tm, pmap.get("fishede01", {}).get("h", []), f"Derek Fisher missing {tm}")
+        for tm in ("LAL", "SAS"):
+            self.assertIn(tm, pmap.get("horryro01", {}).get("h", []), f"Robert Horry missing {tm}")
+        self.assertIn("MIA", pmap.get("allenra02", {}).get("h", []))
+        self.assertIn("BOS", pmap.get("allenra02", {}).get("h", []))
+        self.assertIn("LAL", pmap.get("nashst01", {}).get("h", []))
+        self.assertIn("PHX", pmap.get("nashst01", {}).get("h", []))
+        self.assertIn("LAL", pmap.get("parkesm01", {}).get("h", []))
+        self.assertIn("GSW", pmap.get("blakest01", {}).get("h", []))
+        self.assertIn("WAS", pmap.get("stevede01", {}).get("h", []))
+        total_local_h = sum(len(v.get("h", [])) for v in pmap.values())
+        self.assertGreaterEqual(total_local_h, 1850, f"Expected >= 1850 self-hosted portraits, got {total_local_h}")
+
+        # Service Worker caches /assets/portraits/ immutably
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("/assets/portraits/", sw_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

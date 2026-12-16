@@ -408,7 +408,7 @@ export function renderFranchisesView(container, state, cb) {
                     (p) => `
                   <tr style="cursor:pointer" data-pid="${esc(p.id)}">
                     <td class="num">#${p.dp}</td>
-                    <td><span class="player-row-flex" style="display:inline-flex">${renderAvatarHtml(p, { size: 'xs' })}<strong>${esc(playerDisplayName(p))}</strong> <span class="tag tag-pos">${esc(p.pos)}</span></span></td>
+                    <td><span class="player-row-flex" style="display:inline-flex">${renderAvatarHtml(p, { size: 'xs', ver: activeClass.year + 1 })}<strong>${esc(playerDisplayName(p))}</strong> <span class="tag tag-pos">${esc(p.pos)}</span></span></td>
                     <td class="r num">#${p._rank}</td>
                     <td class="r num"><strong>${p._psi.toFixed(2)}</strong></td>
                     <td class="r num">${p._rings || '–'}</td>

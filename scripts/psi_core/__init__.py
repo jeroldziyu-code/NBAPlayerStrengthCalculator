@@ -10,7 +10,9 @@ from .config import (
     SEASON_GAMES,
     TEAM_ALIAS,
     load_alias_config,
+    load_seasonal_headshots,
     load_verified_headshots,
+    scan_local_team_portraits,
 )
 from .exporter import (
     write_audit_report,
@@ -74,6 +76,7 @@ __all__ = [
     "is_multi_team",
     "ival",
     "load_alias_config",
+    "load_seasonal_headshots",
     "load_verified_headshots",
     "norm_name",
     "pos_group",
@@ -81,6 +84,7 @@ __all__ = [
     "read_csv_rows",
     "robust_scale_value",
     "robust_weighted_mean_std",
+    "scan_local_team_portraits",
     "top5_anchor",
     "weighted_mean_std",
     "weighted_median",

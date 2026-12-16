@@ -368,7 +368,7 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   const hnShare = state.weights?.honors_share ?? 0.4;
 
   // Optional CORS-safe Passport Portrait (86×104) on left of header
-  const portraitImg = await loadCanvasHeadshot(p);
+  const portraitImg = await loadCanvasHeadshot(p, { maxYear: tm.timeYear || null });
   const hasPortrait = drawCanvasPortrait(ctx, portraitImg, 68, 174, 86, 104, {
     radius: 8,
     borderColor: p._rank === 1 ? C.red : C.blue,
@@ -585,7 +585,11 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   const cardH = 178;
 
   // Preload CORS-safe H2H portraits in parallel
-  const [imgA, imgB] = await Promise.all([loadCanvasHeadshot(pA), loadCanvasHeadshot(pB)]);
+  const h2hMaxYr = getEffectiveTimelineMeta(state).timeYear || null;
+  const [imgA, imgB] = await Promise.all([
+    loadCanvasHeadshot(pA, { maxYear: h2hMaxYr }),
+    loadCanvasHeadshot(pB, { maxYear: h2hMaxYr }),
+  ]);
 
   // Blue Player A Box
   ctx.fillStyle = C.surface;
@@ -904,12 +908,16 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
     : `${L('Projected Game Spread', '预计单场分差')}: ${odds && Number.isFinite(odds.margin) ? (odds.margin >= 0 ? `${nameA} +${odds.margin.toFixed(1)}` : `${nameB} +${Math.abs(odds.margin).toFixed(1)}`) : '—'}`;
   drawClippedText(ctx, subBarTxt, 92, barY + 102, W - 184, 'left');
 
-  // Preload all 16 roster portraits in parallel (CORS-safe, graceful null on miss)
-  const simRosterIds = [...(simPayload.teamA || []), ...(simPayload.teamB || [])]
-    .map((e) => normalizeSlotEntry(e)?.id)
-    .filter(Boolean);
+  // Preload all 16 roster portraits in parallel (CORS-safe, with exact version/year jersey context!)
+  const simRosterNorms = [...(simPayload.teamA || []), ...(simPayload.teamB || [])]
+    .map((e) => normalizeSlotEntry(e))
+    .filter((e) => e?.id);
+  const simByKey = new Map();
+  for (const e of simRosterNorms) {
+    if (!simByKey.has(e.id)) simByKey.set(e.id, e);
+  }
   const simImgEntries = await Promise.all(
-    [...new Set(simRosterIds)].map(async (id) => [id, await loadCanvasHeadshot(id, { byId: state.byId })])
+    [...simByKey.entries()].map(async ([id, e]) => [id, await loadCanvasHeadshot(id, { ver: e.ver, byId: state.byId })])
   );
   const simImgMap = new Map(simImgEntries);
 
@@ -1004,7 +1012,7 @@ export async function generateBracketChampShareCardDataUrl(bracket, state) {
   const fmvp = bracket.finalsMvp;
 
   // Gold Championship Hero Card (with Finals MVP Passport Portrait)
-  const fmvpImg = fmvp?.player ? await loadCanvasHeadshot(fmvp.player) : null;
+  const fmvpImg = fmvp?.player ? await loadCanvasHeadshot(fmvp.player, { ver: fmvp.ver ?? null }) : null;
   const heroY = 172;
   const heroH = 216;
   ctx.fillStyle = C.goldSoft;

@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v23-1';
+const CACHE_VERSION = 'psi-v14-v24-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -101,8 +101,12 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname.endsWith('.mp4')) return;
 
-  // 1. Immutable content-hashed data chunks & self-hosted WOFF2 fonts -> Cache-First
-  if (url.pathname.includes('/data/chunks/') || url.pathname.includes('/assets/fonts/')) {
+  // 1. Immutable content-hashed data chunks, self-hosted WOFF2 fonts & archived WebP portraits -> Cache-First
+  if (
+    url.pathname.includes('/data/chunks/') ||
+    url.pathname.includes('/assets/fonts/') ||
+    url.pathname.includes('/assets/portraits/')
+  ) {
     event.respondWith(
       caches.open(CHUNK_CACHE).then((cache) =>
         cache.match(req).then((cached) => {

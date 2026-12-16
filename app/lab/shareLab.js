@@ -629,12 +629,13 @@ export async function generateDraftPkPosterDataUrl({
   ctx.fillStyle = C.blue; fillRR(ctx, barX, barY, wA - 3, 18, 5);
   ctx.fillStyle = C.red; fillRR(ctx, barX + wA + 3, barY, barW - wA - 3, 18, 5);
 
-  // Preload all 10 Draft PK starter portraits in parallel
-  const allDraftPlayers = [...(evalA?.starters || []), ...(evalB?.starters || [])]
-    .map((x) => x?.player)
-    .filter(Boolean);
+  // Preload all 10 Draft PK starter portraits in parallel (with exact drafted team & year context!)
+  const allDraftSlots = [...(evalA?.starters || []), ...(evalB?.starters || [])].filter((x) => x?.player);
   const draftImgEntries = await Promise.all(
-    allDraftPlayers.map(async (pl) => [pl.id, await loadCanvasHeadshot(pl)])
+    allDraftSlots.map(async (st) => [
+      st.player.id,
+      await loadCanvasHeadshot(st.player, { ver: st.ver ?? null, tm: st.tm || null }),
+    ])
   );
   const draftImgMap = new Map(draftImgEntries);
 

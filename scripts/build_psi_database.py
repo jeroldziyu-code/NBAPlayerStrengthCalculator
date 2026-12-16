@@ -54,12 +54,14 @@ from psi_core import (
     honors_phase_mult,
     is_multi_team,
     ival,
+    load_seasonal_headshots,
     load_verified_headshots,
     norm_name,
     pos_group,
     read_csv_rows,
     robust_scale_value,
     robust_weighted_mean_std,
+    scan_local_team_portraits,
     top5_anchor,
     weighted_mean_std,
     weighted_median,
@@ -1733,6 +1735,8 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     OUT_CSV_ALL.parent.mkdir(parents=True, exist_ok=True)
 
     verified_headshots = load_verified_headshots()
+    seasonal_headshots = load_seasonal_headshots()
+    local_team_portraits = scan_local_team_portraits()
     live_billmill_nids: dict[str, int] = {}
     try:
         import duckdb  # optional for live rookie PERSON_ID auto-resolution
@@ -1753,6 +1757,7 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     lb_players = []
     seasons_modern: dict[str, dict] = {}
     seasons_classic: dict[str, dict] = {}
+    headshots_matrix_players: dict[str, dict] = {}
 
     for p in ranked_all:
         r_all, psi_all, ab_all, hn_all, pk_all, cm_all, mn_all, hraw_all, pkraw_all, cmraw_all, mnraw_all = all_rank_map[p["id"]]
@@ -1887,6 +1892,32 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
         else:
             seasons_classic[p["id"]] = s_entry
 
+        # Compact verified multi-era headshot matrix entry (2016-2027 CDN + self-hosted pre-2016 WebP)
+        hs_entry: dict = {}
+        s_rec = seasonal_headshots.get(p["id"])
+        s_codes = list(s_rec.get("s", [])) if isinstance(s_rec, dict) else []
+        s_nid = int(s_rec["nid"]) if isinstance(s_rec, dict) and s_rec.get("nid") else 0
+        if nid_val:
+            for cs in compact_seasons:
+                sy = int(cs[0])
+                if sy >= 2027:
+                    for raw_t in str(cs[2] or "").split("/"):
+                        rt = raw_t.strip().upper()
+                        if rt and not is_multi_team(rt):
+                            ct = TEAM_ALIAS.get(rt, rt)
+                            code = f"{str(sy)[-2:]}{ct}"
+                            if code not in s_codes:
+                                s_codes.append(code)
+        if s_codes:
+            hs_entry["s"] = s_codes
+        if s_nid and s_nid != (int(nid_val) if nid_val else 0):
+            hs_entry["n"] = s_nid
+        h_tms = local_team_portraits.get(p["id"])
+        if h_tms:
+            hs_entry["h"] = h_tms
+        if hs_entry:
+            headshots_matrix_players[p["id"]] = hs_entry
+
     meta_obj = {
         "version": "PSI v1.4",
         "completed_through": "2025-26",
@@ -1934,6 +1965,10 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
         "benchmarks": {"alltime": bench_all, "postmerger": bench_pm},
         "players": lb_players,
     }
+    headshots_payload = {
+        "v": 2,
+        "p": headshots_matrix_players,
+    }
     manifest_payload = write_split_chunks_and_manifest(
         OUT_CHUNKS_DIR,
         OUT_MANIFEST,
@@ -1941,6 +1976,7 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
             "leaderboard": lb_payload,
             "seasons_modern": seasons_modern,
             "seasons_classic": seasons_classic,
+            "headshots": headshots_payload,
         },
         data_version=live_meta.get("data_version", 0),
         alltime_count=len(export_players),
@@ -1950,7 +1986,8 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     print(
         f"   Split chunks ready: leaderboard={chunk_sizes['leaderboard']:,} B | "
         f"seasons_modern={chunk_sizes['seasons_modern']:,} B | "
-        f"seasons_classic={chunk_sizes['seasons_classic']:,} B -> {OUT_MANIFEST}",
+        f"seasons_classic={chunk_sizes['seasons_classic']:,} B | "
+        f"headshots={chunk_sizes['headshots']:,} B -> {OUT_MANIFEST}",
         flush=True,
     )
 
