@@ -1036,7 +1036,7 @@ function renderCmdResults() {
         <div class="cmd-item ${i === STATE.cmdIndex ? 'active' : ''}" data-pid="${esc(p.id)}" data-idx="${i}">
           <div style="display:flex;align-items:center;gap:10px;min-width:0">
             <span class="display-num" style="font-size:18px;font-weight:800;color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'};min-width:34px">#${p._rank}</span>
-            ${renderAvatarHtml(p, { size: 'sm' })}
+            ${renderAvatarHtml(p, { size: 'sm', ...activeAvatarContext() })}
             <div style="min-width:0">
               <div style="font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
                 ${esc(disp)}${isZh() && disp !== p.n ? ` <span style="font-size:11.5px;font-weight:500;color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
@@ -1111,6 +1111,18 @@ function getFilteredPlayers() {
   return list;
 }
 
+function activeAvatarContext() {
+  const maxYr = activeMaxYear();
+  if (maxYr) return { maxYear: maxYr };
+  const eraRanges = {
+    '2000s': [2000, 2009],
+    '2010s': [2010, 2019],
+    '2020s': [2020, 2029],
+  };
+  if (eraRanges[STATE.era]) return { decade: eraRanges[STATE.era] };
+  return {};
+}
+
 function renderPodium(filtered) {
   const el = document.getElementById('lb-podium');
   if (!el) return false;
@@ -1123,6 +1135,7 @@ function renderPodium(filtered) {
   const top3 = filtered.slice(0, 3);
   const abShare = STATE.weights.ability_share;
   const hnShare = STATE.weights.honors_share;
+  const avCtx = activeAvatarContext();
   el.innerHTML = `
     <div class="podium-grid">
       ${top3
@@ -1142,7 +1155,7 @@ function renderPodium(filtered) {
                 </div>
               </div>
               <div class="podium-id-row">
-                ${renderAvatarHtml(p, { size: 'md', accent: idx === 0 ? 'gold' : 'blue', priority: true })}
+                ${renderAvatarHtml(p, { size: 'md', accent: idx === 0 ? 'gold' : 'blue', priority: true, ...avCtx })}
                 <div class="podium-id-body">
                   <div class="podium-name">
                     <span>${esc(playerDisplayName(p))}</span>
@@ -1287,6 +1300,7 @@ function renderLeaderboard() {
 
   const isCustom = !isDefaultWeights();
   const isTimeSliced = Boolean(activeMaxYear());
+  const avCtx = activeAvatarContext();
   const tbody = document.getElementById('lb-tbody');
   if (!filtered.length) {
     tbody.innerHTML = `
@@ -1345,7 +1359,7 @@ function renderLeaderboard() {
           </td>
           <td>
             <div class="player-row-flex">
-              ${renderAvatarHtml(p, { size: 'sm', priority: p._rank <= 15 })}
+              ${renderAvatarHtml(p, { size: 'sm', priority: p._rank <= 15, ...avCtx })}
               <div class="player-cell">
                 <div class="player-name-row">
                   <span>${esc(playerDisplayName(p))}</span>
@@ -1647,7 +1661,7 @@ function renderCompare() {
   document.getElementById('compare-body').innerHTML = `
     <div class="cmp-hero-strip">
       <div class="cmp-hero-card">
-        ${renderAvatarHtml(pA, { size: 'lg', accent: 'blue', priority: true })}
+        ${renderAvatarHtml(pA, { size: 'lg', accent: 'blue', priority: true, maxYear: maxYr })}
         <div style="min-width:0;flex:1">
           <div class="num" style="font-size:12px;font-weight:800;color:var(--nba-blue)">#${pA._rank} · ${pA._psi.toFixed(2)} PSI</div>
           <div style="font-family:var(--font-display);font-size:24px;font-weight:800;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(nA)}</div>
@@ -1656,7 +1670,7 @@ function renderCompare() {
       </div>
       <div class="cmp-hero-vs">VS</div>
       <div class="cmp-hero-card is-b">
-        ${renderAvatarHtml(pB, { size: 'lg', accent: 'red', priority: true })}
+        ${renderAvatarHtml(pB, { size: 'lg', accent: 'red', priority: true, maxYear: maxYr })}
         <div style="min-width:0;flex:1">
           <div class="num" style="font-size:12px;font-weight:800;color:var(--nba-red)">#${pB._rank} · ${pB._psi.toFixed(2)} PSI</div>
           <div style="font-family:var(--font-display);font-size:24px;font-weight:800;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(nB)}</div>
@@ -3203,7 +3217,15 @@ async function init() {
     });
 
     document.getElementById('f-search').addEventListener('input', (e) => { STATE.search = e.target.value; STATE.page = 1; renderLeaderboard(); });
-    document.getElementById('f-era').addEventListener('change', (e) => { STATE.era = e.target.value; STATE.page = 1; updateFilterBadge(); renderLeaderboard(); });
+    document.getElementById('f-era').addEventListener('change', (e) => {
+      STATE.era = e.target.value;
+      STATE.page = 1;
+      updateFilterBadge();
+      renderLeaderboard();
+      if (!STATE.seasonsLoaded && ['2000s', '2010s', '2020s'].includes(STATE.era)) {
+        ensureSeasonsLoaded().then(() => { if (STATE.activeView === 'leaderboard') renderLeaderboard(); }).catch(() => {});
+      }
+    });
     document.getElementById('f-pos').addEventListener('change', (e) => { STATE.pos = e.target.value; STATE.page = 1; updateFilterBadge(); renderLeaderboard(); });
     document.getElementById('f-status').addEventListener('change', (e) => { STATE.status = e.target.value; STATE.page = 1; updateFilterBadge(); renderLeaderboard(); });
     document.getElementById('f-minseasons').addEventListener('change', (e) => { STATE.minSeasons = Number(e.target.value); STATE.page = 1; updateFilterBadge(); renderLeaderboard(); });

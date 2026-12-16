@@ -149,7 +149,7 @@ function renderInlineRosterEditor(team, teamIdx, state) {
     return `
       <div class="slot-row-v2">
         <span class="slot-badge ${isBench ? 'is-bench' : ''}">${slot}</span>
-        <span class="sim-slot-av-wrap">${p ? renderAvatarHtml(p, { size: 'sm', ver: entry?.ver }) : ''}</span>
+        <span class="sim-slot-av-wrap">${p ? renderAvatarHtml(p, { size: 'sm', ver: entry?.ver, tm: team.tm || null }) : ''}</span>
         <div class="autocomplete-wrap">
           <input class="input sim-slot-input" data-scope="edit" data-idx="${idx}" value="${esc(p ? playerDisplayName(p) : '')}" placeholder="${L(`Search ${slot}…`, `搜索 ${slot}…`)}" style="width:100%;height:28px;font-size:12px" />
           <div class="autocomplete-list sim-slot-list" data-scope="edit" data-idx="${idx}"></div>

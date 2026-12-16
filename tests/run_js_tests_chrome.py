@@ -632,30 +632,69 @@ async function runTest(name, fn) {
     assert(decodeRouteHash('#rules')?.view === 'rules', 'Alias #rules failed');
   });
 
-  // Test 14: v2.3 Real Player Headshots (Era-Specific Cascade, Silhouette Bypass, CSP-Safe, Blind Anti-Spoiler)
-  await runTest('v2.3 Headshots: 2016-2026 era cascade, BBRef silhouette bypass, zero-inline-JS CSP & Blind Resume anti-spoiler', async () => {
+  // Test 14: v2.3.1 Real Player Headshots (Team/Era/Decade/Time-Travel Jersey Matching + Silhouette Bypass + Anti-Spoiler)
+  await runTest('v2.3.1 Headshots: 5-team KD jersey matching, All-Decade, Time-Travel, pre-2016 bridge, BBRef & Blind anti-spoiler', async () => {
     _resetHeadshotCachesForTest();
     const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
     const lbj = byId.get('jamesle01');
+    const kd = byId.get('duranke01');
+    const harden = byId.get('hardeja01');
+    const luka = byId.get('doncilu01');
+    const kg = byId.get('garneke01');
     const mj = byId.get('jordami01');
     const ewing = byId.get('ewingpa01');
 
-    // 1. 2016 CLE LeBron -> ak-static 2015 season CLE portrait first, then cdn.nba.com, then BBRef
+    // 1. 2016 CLE LeBron -> cdn.nba.com 2015 CLE first, then latest, then BBRef
     const lbj16 = getHeadshotCandidates(lbj, { ver: 2016, tm: 'CLE' });
-    assert(lbj16[0] === 'https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/1610612739/2015/260x190/2544.png', `Wrong 2016 CLE URL: ${lbj16[0]}`);
-    assert(lbj16[1] === 'https://cdn.nba.com/headshots/nba/latest/260x190/2544.png', `Wrong Tier 2 URL: ${lbj16[1]}`);
-    assert(lbj16[2] === 'https://www.basketball-reference.com/req/202106291/images/headshots/jamesle01.jpg', `Wrong Tier 3 URL: ${lbj16[2]}`);
+    assert(lbj16[0] === 'https://cdn.nba.com/headshots/nba/1610612739/2015/260x190/2544.png', `Wrong 2016 CLE URL: ${lbj16[0]}`);
+    assert(lbj16.includes('https://cdn.nba.com/headshots/nba/latest/260x190/2544.png'), `Missing Tier 2 URL`);
+    assert(lbj16[lbj16.length - 1] === 'https://www.basketball-reference.com/req/202106291/images/headshots/jamesle01.jpg', `Wrong Tier 3 URL`);
 
     // 2. 2020 LeBron auto-resolves LAL (1610612747) from hydrated player.s when tm omitted
     const lbj20 = getHeadshotCandidates(lbj, { ver: 2020 });
-    assert(lbj20[0] === 'https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/1610612747/2019/260x190/2544.png', `Auto-resolved 2020 LAL URL failed: ${lbj20[0]}`);
+    assert(lbj20[0] === 'https://cdn.nba.com/headshots/nba/1610612747/2019/260x190/2544.png', `Auto-resolved 2020 LAL URL failed: ${lbj20[0]}`);
 
-    // 3. Pre-2016 MJ skips ak-static, starts with verified cdn.nba.com/latest
+    // 3. Kevin Durant across ALL 5 franchises (OKC even for 2014 MVP & 'prime', GSW, BKN, PHX, HOU!)
+    const kdOkc14 = getHeadshotCandidates(kd, { ver: 2014, tm: 'OKC' });
+    const kdOkcPrime = getHeadshotCandidates(kd, { ver: 'prime', tm: 'OKC' });
+    const kdGsw = getHeadshotCandidates(kd, { ver: 'prime', tm: 'GSW' });
+    const kdBkn = getHeadshotCandidates(kd, { ver: 'prime', tm: 'BKN' });
+    const kdPhx = getHeadshotCandidates(kd, { ver: 'prime', tm: 'PHX' });
+    const kdHou = getHeadshotCandidates(kd, { ver: 'prime', tm: 'HOU' });
+    assert(kdOkc14[0] === 'https://cdn.nba.com/headshots/nba/1610612760/2015/260x190/201142.png', `Expected 2014 OKC KD bridged to OKC 2015 jersey, got ${kdOkc14[0]}`);
+    assert(kdOkcPrime[0] === 'https://cdn.nba.com/headshots/nba/1610612760/2015/260x190/201142.png', `Expected OKC Prime KD in OKC jersey, got ${kdOkcPrime[0]}`);
+    assert(kdGsw[0].includes('/1610612744/'), `Expected GSW KD in GSW jersey, got ${kdGsw[0]}`);
+    assert(kdBkn[0].includes('/1610612751/'), `Expected BKN KD in BKN jersey, got ${kdBkn[0]}`);
+    assert(kdPhx[0].includes('/1610612756/'), `Expected PHX KD in PHX jersey, got ${kdPhx[0]}`);
+    assert(kdHou[0].includes('/1610612745/'), `Expected HOU KD in HOU jersey, got ${kdHou[0]}`);
+
+    // 4. All-Decade Context (2010s KD -> OKC/GSW never HOU; 2010s LeBron -> CLE never LAL; 2010s Harden -> HOU; 2020s Luka -> DAL)
+    const kd10s = getHeadshotCandidates(kd, { decade: [2010, 2019] });
+    const lbj10s = getHeadshotCandidates(lbj, { decade: [2010, 2019] });
+    const har10s = getHeadshotCandidates(harden, { decade: [2010, 2019] });
+    const luka20s = getHeadshotCandidates(luka, { decade: [2020, 2029] });
+    assert(kd10s[0].includes('/1610612760/') || kd10s[0].includes('/1610612744/'), `2010s KD should wear OKC or GSW, got ${kd10s[0]}`);
+    assert(lbj10s[0].includes('/1610612739/'), `2010s LeBron should wear CLE, got ${lbj10s[0]}`);
+    assert(har10s[0].includes('/1610612745/'), `2010s Harden should wear HOU, got ${har10s[0]}`);
+    assert(luka20s[0].includes('/1610612742/'), `2020s Luka should wear DAL, got ${luka20s[0]}`);
+
+    // 5. Time-Travel cutoff morphs KD across eras (2016 OKC -> 2018 GSW -> 2022 BKN -> 2024 PHX)
+    assert(getHeadshotCandidates(kd, { maxYear: 2016 })[0].includes('/1610612760/2015/'), 'Time-Travel 2016 KD should wear OKC');
+    assert(getHeadshotCandidates(kd, { maxYear: 2018 })[0].includes('/1610612744/2017/'), 'Time-Travel 2018 KD should wear GSW');
+    assert(getHeadshotCandidates(kd, { maxYear: 2022 })[0].includes('/1610612751/2021/'), 'Time-Travel 2022 KD should wear BKN');
+    assert(getHeadshotCandidates(kd, { maxYear: 2024 })[0].includes('/1610612756/2023/'), 'Time-Travel 2024 KD should wear PHX');
+
+    // 6. Sim Lab exact pre-2016 season auto-bridges to same team's closest archive jersey (2014 KD -> OKC, 2010 LeBron -> CLE, 2004 KG -> MIN)
+    assert(getHeadshotCandidates(kd, { ver: 2014 })[0].includes('/1610612760/2015/'), 'Sim Lab 2014 KD should auto-bridge to OKC jersey');
+    assert(getHeadshotCandidates(lbj, { ver: 2010 })[0].includes('/1610612739/2015/'), 'Sim Lab 2010 LeBron should auto-bridge to CLE jersey');
+    assert(getHeadshotCandidates(kg, { ver: 2004 })[0].includes('/1610612750/2015/'), 'Sim Lab 2004 KG should auto-bridge to MIN jersey');
+
+    // 7. Pre-2016 MJ skips seasonal archive, starts with verified cdn.nba.com/latest
     const mj96 = getHeadshotCandidates(mj, { ver: 1996, tm: 'CHI' });
     assert(mj96[0] === 'https://cdn.nba.com/headshots/nba/latest/260x190/893.png', `Expected MJ cdn.nba.com primary, got ${mj96[0]}`);
     assert(mj96.length === 2 && mj96[1].includes('jordami01.jpg'), 'Expected MJ BBRef secondary fallback');
 
-    // 4. Patrick Ewing (excluded NBA silhouette) routes directly to BBRef passport JPG with is-bref class
+    // 8. Patrick Ewing (excluded NBA silhouette) routes directly to BBRef passport JPG with is-bref class
     const ewUrls = getHeadshotCandidates(ewing);
     assert(ewUrls.length === 1 && ewUrls[0].endsWith('/ewingpa01.jpg'), `Expected Ewing direct BBRef, got ${ewUrls}`);
     const ewHtml = renderAvatarHtml(ewing, { size: 'md' });
@@ -663,12 +702,12 @@ async function runTest(name, fn) {
     assert(!ewHtml.includes('onerror='), 'CSP violation: inline onerror attribute detected!');
     assert(ewHtml.includes('referrerpolicy="no-referrer"'), 'Missing referrerpolicy="no-referrer"');
 
-    // 5. Synthetic live_* rookie ID uses nid only (never emits bogus BBRef live_*.jpg)
+    // 9. Synthetic live_* rookie ID uses nid only + slash-trade resolution
     const synUrls = getHeadshotCandidates({ id: 'live_zackaustin', nid: 1643113 });
     assert(synUrls.length === 1 && synUrls[0].endsWith('/1643113.png'), `Unexpected synthetic rookie URLs: ${synUrls}`);
     assert(resolveNbaTeamId('MIA/DET') === 1610612765, 'Slash-traded team failed closing-team NBA ID resolution');
 
-    // 6. Blind Resume Anti-Spoiler Guard: ZERO portraits or player IDs in DOM before voting; BOTH portraits after vote!
+    // 10. Blind Resume Anti-Spoiler Guard: ZERO portraits or player IDs in DOM before voting; BOTH portraits after vote!
     const bHost = document.createElement('div');
     document.body.appendChild(bHost);
     const bState = {

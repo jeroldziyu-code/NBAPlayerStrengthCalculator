@@ -1,8 +1,20 @@
-/* Shared Real NBA/ABA Player Headshot Engine (v2.3)
+/* Shared Real NBA/ABA Player Headshot Engine (v2.3.1 — Team & Era Jersey Matching)
  *
  * Cascading Multi-Tier Passport/ID Portrait Resolver (1947–2027):
- *   Tier 1 (Era-Specific 2016–2026 seasons, e.g. 2016 CLE LeBron vs 2020 LAL LeBron):
- *     https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/{teamId}/{seasonStartYear}/260x190/{nid}.png
+ *   Tier 1 (Team & Era-Accurate Official NBA Media-Day Portraits, 2015–16 through 2026–27):
+ *     https://cdn.nba.com/headshots/nba/{teamId}/{seasonStartYear}/260x190/{nid}.png
+ *     - Explicit Team Context (`tm`, e.g. Spin-Draft OKC, Franchises Mt. Rushmore, Trade Machine):
+ *       Matches the exact requested season if within 2016–2027, AND automatically bridges
+ *       pre-2016 or 'prime' selections (e.g. 2014 MVP OKC KD, 2010 CLE LeBron, 2004 MIN KG)
+ *       to that player's closest verified 2016–2027 season wearing THAT exact franchise jersey!
+ *     - Decade Context (`decade: [lo, hi]`, e.g. All-Decade 2010s / 2020s, Era Filter):
+ *       Matches the player's jersey from their peak season inside that decade (never leaking
+ *       2026–27 Rockets KD or Lakers LeBron into the 2010s All-Decade Team!).
+ *     - Time-Travel Context (`maxYear`, e.g. As of 2016 / 2019 / 2022 / 2024):
+ *       Matches the player's jersey as of that historical cutoff year.
+ *     - Exact-Year Context (`ver`, e.g. Sim Lab 8v8, Single Seasons, Multi-Compare):
+ *       Resolves the player's team in that season and bridges pre-2016 years to the same team's
+ *       closest 2016–2027 archive portrait whenever available.
  *   Tier 2 (Build-time verified real Official NBA Media-Day PNG, guaranteed non-silhouette):
  *     https://cdn.nba.com/headshots/nba/latest/260x190/{nid}.png
  *   Tier 3 (Universal 1947–2027 Historical Passport JPG incl. ABA & pre-merger legends, CORS ACAO: *):
@@ -12,7 +24,7 @@
  *
  * Security / CSP Compliance:
  *   Uses ZERO inline `onerror="..."` attributes (strictly compatible with `script-src 'self'`).
- *   Instead registers a single capture-phase `document.addEventListener('error', ..., true)` listener.
+ *   Registers a single capture-phase `document.addEventListener('error', ..., true)` listener.
  */
 
 const NBA_TEAM_ID = {
@@ -46,21 +58,33 @@ const NBA_TEAM_ID = {
   WAS: 1610612764,
   DET: 1610612765,
   CHA: 1610612766,
-  // Historical / BBRef code aliases
-  BRK: 1610612751,
-  NJN: 1610612751,
-  CHO: 1610612766,
-  CHH: 1610612766,
-  PHO: 1610612756,
-  NOH: 1610612740,
-  NOK: 1610612740,
-  SEA: 1610612760,
-  VAN: 1610612763,
-  WSB: 1610612764,
-  SDC: 1610612746,
-  KCK: 1610612758,
-  NOJ: 1610612762,
 };
+
+const FRANCHISE_CANON = {
+  BRK: 'BKN', NJN: 'BKN', NYN: 'BKN', NYA: 'BKN', NJA: 'BKN',
+  CHO: 'CHA', CHH: 'CHA',
+  PHO: 'PHX',
+  NOH: 'NOP', NOK: 'NOP',
+  SEA: 'OKC',
+  VAN: 'MEM',
+  WSB: 'WAS', CAP: 'WAS', BAL: 'WAS', CHZ: 'WAS', CHP: 'WAS',
+  SDC: 'LAC', BUF: 'LAC',
+  KCK: 'SAC', KCO: 'SAC', CIN: 'SAC', ROC: 'SAC',
+  NOJ: 'UTA',
+  MNL: 'LAL',
+  SYR: 'PHI',
+  SFW: 'GSW', PHW: 'GSW',
+  FTW: 'DET',
+  STL: 'ATL', MLH: 'ATL', TRI: 'ATL',
+  SDR: 'HOU',
+  DNA: 'DEN', DNR: 'DEN',
+  INA: 'IND',
+  SAA: 'SAS', DLC: 'SAS', TEX: 'SAS',
+};
+
+// Official NBA CDN per-team/per-season portrait archive spans 2015-16 (y=2016) through 2026-27 (y=2027)
+const ARCHIVE_MIN_SEASON = 2016;
+const ARCHIVE_MAX_SEASON = 2027;
 
 const VALID_BBREF_RE = /^[a-z][a-z0-9]{2,15}$/i;
 
@@ -79,26 +103,185 @@ function escAttr(s) {
     .replace(/"/g, '&quot;');
 }
 
-export function resolveNbaTeamId(tmCode) {
-  if (!tmCode) return null;
+export function canonicalFranchiseOf(tmCode) {
+  if (!tmCode) return '';
   const raw = String(tmCode).trim().toUpperCase();
-  if (!raw) return null;
-  // For traded slash codes like "MIA/DET", use the closing/latest team
+  if (!raw) return '';
   const parts = raw.split('/').map((s) => s.trim()).filter((s) => s && !/^(TOT|\dTM)$/i.test(s));
   const code = parts.length ? parts[parts.length - 1] : raw;
-  return NBA_TEAM_ID[code] || null;
+  return FRANCHISE_CANON[code] || code;
+}
+
+export function resolveNbaTeamId(tmCode) {
+  const canon = canonicalFranchiseOf(tmCode);
+  return canon ? (NBA_TEAM_ID[canon] || null) : null;
+}
+
+function splitCanonicalTeams(tmStr) {
+  if (!tmStr) return [];
+  return String(tmStr)
+    .toUpperCase()
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s && !/^(TOT|\dTM)$/i.test(s))
+    .map((s) => FRANCHISE_CANON[s] || s);
+}
+
+function seasonMatchesFranchise(tmStr, targetCanon) {
+  if (!targetCanon) return false;
+  return splitCanonicalTeams(tmStr).includes(targetCanon);
+}
+
+function seasonImpactScore(row) {
+  const mp = Number(row?.[4] || 0);
+  const rsZ = Number(row?.[12] || 0);
+  return (rsZ + 2.5) * Math.sqrt(Math.max(100, mp));
+}
+
+function seasonalUrl(teamId, seasonEndYear, nid) {
+  return `https://cdn.nba.com/headshots/nba/${teamId}/${seasonEndYear - 1}/260x190/${nid}.png`;
 }
 
 function resolveSeasonTeamCode(player, seasonYr, explicitTm) {
-  if (explicitTm && resolveNbaTeamId(explicitTm)) return explicitTm;
+  if (explicitTm && resolveNbaTeamId(explicitTm)) return canonicalFranchiseOf(explicitTm);
   const seasons = player?.s;
   if (Array.isArray(seasons) && Number.isFinite(seasonYr)) {
     const match = seasons.find((row) => Number(row?.[0]) === seasonYr);
-    if (match && match[2]) return match[2];
+    if (match && match[2]) {
+      const c = canonicalFranchiseOf(match[2]);
+      if (NBA_TEAM_ID[c]) return c;
+    }
   }
-  if (explicitTm) return explicitTm;
-  if (player?.tm) return player.tm;
-  return null;
+  if (explicitTm) return canonicalFranchiseOf(explicitTm);
+  if (player?.tm) return canonicalFranchiseOf(player.tm);
+  return '';
+}
+
+/**
+ * Find up to 2 best archive season end-years (2016..2027) where `player` wore `targetCanon` jersey.
+ * If `preferYear` is numeric, picks closest year(s) in time; otherwise picks peak impact season first.
+ */
+function findTeamArchiveYears(player, targetCanon, preferYear = null, yearLo = ARCHIVE_MIN_SEASON, yearHi = ARCHIVE_MAX_SEASON) {
+  const seasons = player?.s;
+  if (!Array.isArray(seasons) || !targetCanon || !NBA_TEAM_ID[targetCanon]) return [];
+  const lo = Math.max(ARCHIVE_MIN_SEASON, Number(yearLo) || ARCHIVE_MIN_SEASON);
+  const hi = Math.min(ARCHIVE_MAX_SEASON, Number(yearHi) || ARCHIVE_MAX_SEASON);
+  const matched = seasons.filter((row) => {
+    const y = Number(row?.[0]);
+    return y >= lo && y <= hi && seasonMatchesFranchise(row?.[2], targetCanon);
+  });
+  if (!matched.length) return [];
+
+  if (Number.isFinite(preferYear)) {
+    matched.sort((a, b) => {
+      const da = Math.abs(Number(a[0]) - preferYear);
+      const db = Math.abs(Number(b[0]) - preferYear);
+      if (da !== db) return da - db;
+      return Number(b[0]) - Number(a[0]);
+    });
+  } else {
+    matched.sort((a, b) => {
+      const sa = seasonImpactScore(a);
+      const sb = seasonImpactScore(b);
+      if (Math.abs(sb - sa) > 0.01) return sb - sa;
+      return Number(b[0]) - Number(a[0]);
+    });
+  }
+
+  const yrs = [];
+  for (const r of matched) {
+    const y = Number(r[0]);
+    if (!yrs.includes(y)) yrs.push(y);
+    if (yrs.length >= 2) break;
+  }
+  return yrs;
+}
+
+/**
+ * Resolve best (teamId, seasonEndYear) archive pair(s) for a decade window `[lo, hi]`
+ * (e.g., 2010s -> [2010, 2019] puts KD in OKC/GSW, LeBron in CLE, Harden in HOU, AD in NOP).
+ */
+function findDecadeArchivePairs(player, decadeRange) {
+  const seasons = player?.s;
+  if (!Array.isArray(seasons) || !Array.isArray(decadeRange) || decadeRange.length < 2) return [];
+  const lo = Number(decadeRange[0]);
+  const hi = Number(decadeRange[1]);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [];
+
+  const inDecade = seasons.filter((row) => {
+    const y = Number(row?.[0]);
+    return y >= lo && y <= hi;
+  });
+  if (!inDecade.length) return [];
+
+  // Identify player's peak season inside this decade
+  const peakRow = inDecade.slice().sort((a, b) => seasonImpactScore(b) - seasonImpactScore(a))[0];
+  const peakYr = Number(peakRow[0]);
+  const peakCanon = canonicalFranchiseOf(peakRow[2]);
+
+  const pairs = [];
+  const pushPair = (canon, yr) => {
+    const tid = NBA_TEAM_ID[canon];
+    if (!tid || yr < ARCHIVE_MIN_SEASON || yr > ARCHIVE_MAX_SEASON) return;
+    if (!pairs.some((p) => p.tid === tid && p.yr === yr)) pairs.push({ tid, yr });
+  };
+
+  // 1. Exact peak season in decade if it falls inside 2016..2027
+  if (peakYr >= ARCHIVE_MIN_SEASON && peakYr <= ARCHIVE_MAX_SEASON && NBA_TEAM_ID[peakCanon]) {
+    pushPair(peakCanon, peakYr);
+  }
+
+  // 2. If peak season was pre-2016 (e.g. 2014 OKC KD), check if player still wore that same team in 2016..hi (e.g. 2016 OKC KD!)
+  if (peakCanon && NBA_TEAM_ID[peakCanon]) {
+    const sameTmYrs = findTeamArchiveYears(player, peakCanon, peakYr, Math.max(ARCHIVE_MIN_SEASON, lo), Math.min(ARCHIVE_MAX_SEASON, hi));
+    for (const y of sameTmYrs) pushPair(peakCanon, y);
+  }
+
+  // 3. Otherwise use the player's strongest archive season inside the decade window (e.g. 2016 CLE LeBron for 2010s!)
+  const archInDecade = inDecade
+    .filter((row) => {
+      const y = Number(row?.[0]);
+      return y >= ARCHIVE_MIN_SEASON && y <= ARCHIVE_MAX_SEASON && Boolean(NBA_TEAM_ID[canonicalFranchiseOf(row?.[2])]);
+    })
+    .sort((a, b) => seasonImpactScore(b) - seasonImpactScore(a));
+  for (const row of archInDecade.slice(0, 2)) {
+    pushPair(canonicalFranchiseOf(row[2]), Number(row[0]));
+  }
+
+  return pairs.slice(0, 2);
+}
+
+/**
+ * Resolve best archive pair(s) for Leaderboard Time-Travel cutoff `maxYear` (e.g., As of 2016 -> KD OKC, LeBron CLE).
+ */
+function findMaxYearArchivePairs(player, maxYear) {
+  const seasons = player?.s;
+  const cut = Number(maxYear);
+  if (!Array.isArray(seasons) || !Number.isFinite(cut)) return [];
+  const eligible = seasons
+    .filter((row) => Number(row?.[0]) <= cut)
+    .sort((a, b) => Number(b[0]) - Number(a[0]));
+  if (!eligible.length) return [];
+
+  const latestRow = eligible[0];
+  const latestYr = Number(latestRow[0]);
+  const latestCanon = canonicalFranchiseOf(latestRow[2]);
+  const pairs = [];
+  const pushPair = (canon, yr) => {
+    const tid = NBA_TEAM_ID[canon];
+    if (!tid || yr < ARCHIVE_MIN_SEASON || yr > ARCHIVE_MAX_SEASON) return;
+    if (!pairs.some((p) => p.tid === tid && p.yr === yr)) pairs.push({ tid, yr });
+  };
+
+  if (latestYr >= ARCHIVE_MIN_SEASON && latestYr <= ARCHIVE_MAX_SEASON && NBA_TEAM_ID[latestCanon]) {
+    pushPair(latestCanon, latestYr);
+  }
+  // Pre-2016 cutoff (e.g., As of 2014 -> OKC KD, CLE/MIA LeBron): bridge to same team's earliest archive year if available!
+  if (latestCanon && NBA_TEAM_ID[latestCanon]) {
+    const bridgeYrs = findTeamArchiveYears(player, latestCanon, latestYr);
+    for (const y of bridgeYrs) pushPair(latestCanon, y);
+  }
+  return pairs.slice(0, 2);
 }
 
 function normalizePlayerRef(playerOrId, byId = null) {
@@ -123,40 +306,79 @@ function normalizePlayerRef(playerOrId, byId = null) {
 }
 
 /**
- * Return ordered, deduplicated list of real headshot URLs for a player (and optional season/team).
- * Filters out any URLs already observed to fail in this browser session.
+ * Return ordered, deduplicated list of real headshot URLs for a player with optional
+ * team (`tm`), season (`ver`), decade (`decade: [lo, hi]`), or Time-Travel (`maxYear`) context.
  */
-export function getHeadshotCandidates(playerOrId, { ver = null, tm = null, byId = null } = {}) {
+export function getHeadshotCandidates(
+  playerOrId,
+  { ver = null, tm = null, decade = null, maxYear = null, byId = null } = {}
+) {
   const { id, nid, player } = normalizePlayerRef(playerOrId, byId);
   if (!id && !nid) return [];
-  if (id && MISSING_PIDS.has(id) && !ver) return [];
+  const hasContextualQuery = Boolean(tm || decade || maxYear || (Number.isInteger(Number(ver)) && Number(ver) > 1940));
+  if (id && MISSING_PIDS.has(id) && !hasContextualQuery) return [];
 
   const urls = [];
+  const pushUrl = (u) => {
+    if (u && !urls.includes(u) && !FAILED_URLS.has(u)) urls.push(u);
+  };
+
   const parsedYr = Number(ver);
-  const isExactEraYear = Number.isInteger(parsedYr) && parsedYr >= 2016 && parsedYr <= 2026;
+  const isNumericYear = Number.isInteger(parsedYr) && parsedYr >= 1947 && parsedYr <= 2035;
+  const isExactArchiveYear = isNumericYear && parsedYr >= ARCHIVE_MIN_SEASON && parsedYr <= ARCHIVE_MAX_SEASON;
 
-  // Tier 1: Exact season/era-specific NBA official media-day headshot (2015-16 through 2025-26)
-  if (nid && isExactEraYear) {
-    const seasonTm = resolveSeasonTeamCode(player, parsedYr, tm);
-    const teamId = resolveNbaTeamId(seasonTm);
-    if (teamId) {
-      urls.push(
-        `https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/${teamId}/${parsedYr - 1}/260x190/${nid}.png`
-      );
-    }
-  }
-
-  // Tier 2: Build-time verified real official NBA CDN portrait (guaranteed non-silhouette)
   if (nid) {
-    urls.push(`https://cdn.nba.com/headshots/nba/latest/260x190/${nid}.png`);
+    // Tier 1A: Explicit Team/Franchise context (Spin-Draft, Franchises Mt. Rushmore, Single Seasons, Trade Machine)
+    const explicitCanon = tm ? canonicalFranchiseOf(tm) : '';
+    const explicitTid = explicitCanon ? (NBA_TEAM_ID[explicitCanon] || null) : null;
+    if (explicitTid) {
+      if (isExactArchiveYear) {
+        pushUrl(seasonalUrl(explicitTid, parsedYr, nid));
+      }
+      // Always also resolve closest archive year(s) wearing THIS exact franchise jersey
+      // (bridges pre-2016 seasons like 2014 OKC KD and 'prime' picks to 2015-16 OKC KD!)
+      const tmArchiveYrs = findTeamArchiveYears(player, explicitCanon, isNumericYear ? parsedYr : null);
+      for (const y of tmArchiveYrs) {
+        pushUrl(seasonalUrl(explicitTid, y, nid));
+      }
+    } else if (decade) {
+      // Tier 1B: Decade context (All-Decade Teams & Leaderboard Era Filter)
+      const decPairs = findDecadeArchivePairs(player, decade);
+      for (const { tid, yr } of decPairs) {
+        pushUrl(seasonalUrl(tid, yr, nid));
+      }
+    } else if (maxYear) {
+      // Tier 1C: Time-Travel cutoff context (Leaderboard As-of-Year)
+      const mtPairs = findMaxYearArchivePairs(player, maxYear);
+      for (const { tid, yr } of mtPairs) {
+        pushUrl(seasonalUrl(tid, yr, nid));
+      }
+    } else if (isNumericYear) {
+      // Tier 1D: Exact Season Year without explicit team (Sim Lab 8v8 dropdown, Multi-Compare)
+      const seasonCanon = resolveSeasonTeamCode(player, parsedYr, null);
+      const seasonTid = seasonCanon ? (NBA_TEAM_ID[seasonCanon] || null) : null;
+      if (seasonTid) {
+        if (isExactArchiveYear) {
+          pushUrl(seasonalUrl(seasonTid, parsedYr, nid));
+        }
+        // Bridge pre-2016 seasons (e.g., 2014 OKC KD, 2010 CLE LeBron, 2004 MIN KG) to same-team archive portrait!
+        const tmArchiveYrs = findTeamArchiveYears(player, seasonCanon, parsedYr);
+        for (const y of tmArchiveYrs) {
+          pushUrl(seasonalUrl(seasonTid, y, nid));
+        }
+      }
+    }
+
+    // Tier 2: Build-time verified real official NBA CDN portrait (guaranteed non-silhouette)
+    pushUrl(`https://cdn.nba.com/headshots/nba/latest/260x190/${nid}.png`);
   }
 
   // Tier 3: Basketball-Reference universal historical passport headshot (1947-2027, CORS ACAO: *)
   if (id && !id.startsWith('live_') && VALID_BBREF_RE.test(id)) {
-    urls.push(`https://www.basketball-reference.com/req/202106291/images/headshots/${id}.jpg`);
+    pushUrl(`https://www.basketball-reference.com/req/202106291/images/headshots/${id}.jpg`);
   }
 
-  return urls.filter((u) => !FAILED_URLS.has(u));
+  return urls;
 }
 
 export function isBrefUrl(url) {
@@ -204,30 +426,41 @@ export function initHeadshotFallbackListener() {
 
 /**
  * Render crisp passport/ID-style player headshot HTML (or empty string if known missing).
- * Sizes: 'xs' (24×28) | 'sm' (32×38) | 'md' (44×52) | 'lg' (60×72) | 'xl' (74×88)
+ * Sizes: 'xs' (22×26) | 'sm' (32×38) | 'md' (44×52) | 'lg' (60×72) | 'xl' (74×88)
  */
 export function renderAvatarHtml(
   playerOrId,
-  { size = 'sm', ver = null, tm = null, accent = '', extraClass = '', priority = false, byId = null } = {}
+  {
+    size = 'sm',
+    ver = null,
+    tm = null,
+    decade = null,
+    maxYear = null,
+    accent = '',
+    extraClass = '',
+    priority = false,
+    byId = null,
+  } = {}
 ) {
   initHeadshotFallbackListener();
   const { id } = normalizePlayerRef(playerOrId, byId);
-  const candidates = getHeadshotCandidates(playerOrId, { ver, tm, byId });
+  const candidates = getHeadshotCandidates(playerOrId, { ver, tm, decade, maxYear, byId });
   if (!candidates.length) return '';
 
   const [primary, ...rest] = candidates;
   const brefCls = isBrefUrl(primary) ? ' is-bref' : '';
-  const accentCls = accent === 'blue' ? ' is-accent-blue' : accent === 'red' ? ' is-accent-red' : accent === 'gold' ? ' is-accent-gold' : '';
+  const accentCls =
+    accent === 'blue' ? ' is-accent-blue' : accent === 'red' ? ' is-accent-red' : accent === 'gold' ? ' is-accent-gold' : '';
   const extra = extraClass ? ` ${extraClass}` : '';
   const loadingAttr = priority ? 'eager' : 'lazy';
-  const hasEra = primary.includes('ak-static.cms.nba.com') ? '1' : '0';
+  const isEraUrl = /\/headshots\/nba\/\d+\/\d{4}\//.test(primary) ? '1' : '0';
 
   return (
     `<span class="psi-avatar psi-av-${escAttr(size)}${brefCls}${accentCls}${extra}" aria-hidden="true">` +
     `<img class="psi-avatar-img" src="${escAttr(primary)}"` +
     `${rest.length ? ` data-fb="${escAttr(rest.join('|'))}"` : ''}` +
     `${id ? ` data-pid="${escAttr(id)}"` : ''}` +
-    ` data-era="${hasEra}" loading="${loadingAttr}" decoding="async" referrerpolicy="no-referrer" alt="" />` +
+    ` data-era="${isEraUrl}" loading="${loadingAttr}" decoding="async" referrerpolicy="no-referrer" alt="" />` +
     `</span>`
   );
 }
@@ -311,7 +544,6 @@ export function drawCanvasPortrait(
   ctx.fill();
   ctx.clip();
 
-  // Compute aspect-fill (cover) with top-biased 16% focal crop so heads & collars never clip
   const imgRatio = img.naturalWidth / img.naturalHeight;
   const boxRatio = w / h;
   let sx = 0;

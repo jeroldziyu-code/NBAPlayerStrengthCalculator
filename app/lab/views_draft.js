@@ -1196,7 +1196,11 @@ export function renderDraftArena(container, state, cb) {
                   <strong style="font-size:18px">${esc(playerDisplayName(sr.mvp.player))}</strong>
                   <div class="num" style="font-size:12.5px;opacity:0.9">${sr.mvp.ppg}p / ${sr.mvp.rpg}r / ${sr.mvp.apg}a</div>
                 </div>
-                ${renderAvatarHtml(sr.mvp.player, { size: 'md', ver: sr.mvp.ver, accent: 'gold', priority: true })}
+                ${(() => {
+                  const winR = sr.winner === 'A' ? d.rosterA : d.rosterB;
+                  const mvpSlot = (winR || []).find((x) => x && x.id === sr.mvp.player.id);
+                  return renderAvatarHtml(sr.mvp.player, { size: 'md', ver: mvpSlot?.ver ?? sr.mvp.ver, tm: mvpSlot?.tm || null, accent: 'gold', priority: true });
+                })()}
               </div>
             </div>
             <div class="table-scroll" style="margin-top:10px">

@@ -355,7 +355,7 @@ export function renderDossierView(el, pid, state, cb) {
       <div class="drawer-header">
         <div class="drawer-title-row">
           <div class="drawer-hero-id">
-            ${renderAvatarHtml(p, { size: 'xl', accent: p._rank === 1 ? 'red' : 'blue', priority: true })}
+            ${renderAvatarHtml(p, { size: 'xl', accent: p._rank === 1 ? 'red' : 'blue', priority: true, maxYear: maxYr })}
             <div style="min-width:0;flex:1">
               <h2 class="drawer-title">
                 <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
