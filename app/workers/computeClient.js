@@ -1,6 +1,6 @@
 /* Split-Bundle Data Loader & ES Module Web Worker Client (with seamless main-thread fallback) */
 
-import { recalculatePool, runMonteCarloRankIntervals } from '../engine.js';
+import { recalculatePool, recalculatePoolDetached, runMonteCarloRankIntervals } from '../engine.js';
 import { registerHeadshotMatrix } from '../headshots.js';
 import {
   runLeagueMonteCarlo,
@@ -183,6 +183,19 @@ export async function computePoolAsync(players, byId, meta, weights, scope, incl
   return { stale: false, ranked: res.ranked, benchmarks: res.benchmarks };
 }
 
+/**
+ * Compute an isolated, non-mutating pool snapshot (used by Visual Essays so dragging sliders
+ * never mutates global STATE.players / STATE.byId).
+ */
+export function computePoolDetachedSync(players, meta, weights, scope = 'alltime', includeLive = true, hasLivePlayoffs = false, maxYear = null) {
+  return recalculatePoolDetached(players, weights, scope, includeLive, hasLivePlayoffs, {
+    maxYear,
+    honorKeys: meta?.honor_keys || null,
+    honorAvail: meta?.honor_avail || null,
+    completedSeason: meta?.completed_season || 2026,
+  });
+}
+
 export async function runMcAuditAsync(ranked, byId, meta, weights, includeLive, hasLivePlayoffs, opts) {
   if (workerInitPromise) {
     try { await workerInitPromise; } catch { /* fallback */ }
@@ -281,6 +294,7 @@ export async function fetchInitialLeaderboardBundle(cacheBust = '') {
       return {
         db,
         manifest,
+        hsMatrix,
         isSplit: true,
         seasonsLoaded: false,
       };

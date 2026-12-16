@@ -13,6 +13,7 @@
 
 import { computeH2HVerdict } from './engine.js';
 import { drawCanvasPortrait, loadCanvasHeadshot } from './headshots.js';
+import { portraitCacheKey } from './sharePrimitives.js';
 import { SLOTS_8MAN, getRuleset, normalizeSlotEntry, resolvePlayerInstance } from './sim5v5.js';
 import { L, getArchetypeLabel, getDimLabels, isZh, playerDisplayName, playerShortName } from './i18n.js';
 
@@ -165,7 +166,7 @@ function drawBasePosterFrame(ctx, kickerRight, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = C.ink;
   ctx.font = `800 28px ${FONT_DISPLAY}`;
-  ctx.fillText(L('NBA PLAYER STRENGTH INDEX · PSI v1.4', 'NBA 球员实力指数 · PSI v1.4'), ex + 64, ey + 27);
+  ctx.fillText(L('NBA PSI · PLAYER STRENGTH INDEX v1.4', 'NBA PSI 智库 · 球员实力指数 v1.4'), ex + 64, ey + 27);
 
   ctx.fillStyle = C.subtle;
   ctx.font = `500 17px ${FONT_MONO}`;
@@ -908,16 +909,17 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
     : `${L('Projected Game Spread', '预计单场分差')}: ${odds && Number.isFinite(odds.margin) ? (odds.margin >= 0 ? `${nameA} +${odds.margin.toFixed(1)}` : `${nameB} +${Math.abs(odds.margin).toFixed(1)}`) : '—'}`;
   drawClippedText(ctx, subBarTxt, 92, barY + 102, W - 184, 'left');
 
-  // Preload all 16 roster portraits in parallel (CORS-safe, with exact version/year jersey context!)
+  // Preload all 16 roster portraits in parallel keyed by `${id}|${ver}|${tm}` so duplicate multi-era stars never collide!
   const simRosterNorms = [...(simPayload.teamA || []), ...(simPayload.teamB || [])]
     .map((e) => normalizeSlotEntry(e))
     .filter((e) => e?.id);
   const simByKey = new Map();
   for (const e of simRosterNorms) {
-    if (!simByKey.has(e.id)) simByKey.set(e.id, e);
+    const key = portraitCacheKey(e.id, e.ver, e.tm);
+    if (!simByKey.has(key)) simByKey.set(key, e);
   }
   const simImgEntries = await Promise.all(
-    [...simByKey.entries()].map(async ([id, e]) => [id, await loadCanvasHeadshot(id, { ver: e.ver, byId: state.byId })])
+    [...simByKey.entries()].map(async ([key, e]) => [key, await loadCanvasHeadshot(e.id, { ver: e.ver, tm: e.tm || null, byId: state.byId })])
   );
   const simImgMap = new Map(simImgEntries);
 
@@ -925,8 +927,8 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
   const rY = 492;
   const rH = 724;
   [
-    { x: 68, title: `${nameA} (8-MAN)`, roster: simPayload.teamA, col: C.blue },
-    { x: 68 + colW + 24, title: `${nameB} (8-MAN)`, roster: simPayload.teamB, col: C.red },
+    { x: 68, title: `${nameA} ${L('(8-MAN)', '（8人）')}`, roster: simPayload.teamA, col: C.blue },
+    { x: 68 + colW + 24, title: `${nameB} ${L('(8-MAN)', '（8人）')}`, roster: simPayload.teamB, col: C.red },
   ].forEach((side) => {
     ctx.fillStyle = C.surface;
     fillRoundRect(ctx, side.x, rY, colW, rH, 6);
@@ -963,8 +965,8 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
       ctx.fillText(slot, side.x + 44, rowY + 5);
       ctx.textBaseline = 'alphabetic';
 
-      // Mini passport portrait (40×48)
-      const pImg = inst ? simImgMap.get(inst.player.id) : null;
+      // Mini passport portrait (40×48) keyed by exact `${id}|${ver}|${tm}`
+      const pImg = inst ? simImgMap.get(portraitCacheKey(entry?.id || inst.player.id, entry?.ver, entry?.tm)) : null;
       const drewAv = drawCanvasPortrait(ctx, pImg, side.x + 76, rowY - 18, 40, 48, {
         radius: 5,
         borderColor: C.border,
@@ -1141,13 +1143,19 @@ export async function generateBracketChampShareCardDataUrl(bracket, state) {
   ctx.font = `800 24px ${FONT_DISPLAY}`;
   ctx.fillText(L('8-MAN CHAMPIONSHIP ROTATION', '夺冠核心 8 人轮换名单'), 94, rosY + 40);
 
+  // Preload 8-man championship rotation portraits in parallel
+  const champEntries = SLOTS_8MAN.map((_, idx) => normalizeSlotEntry(team.roster?.[idx]));
+  const champImgs = await Promise.all(
+    champEntries.map((e) => (e?.id ? loadCanvasHeadshot(e.id, { ver: e.ver, tm: e.tm || team.tm || null, byId: state.byId }) : Promise.resolve(null)))
+  );
+
   const cellW = (W - 188 - 20) / 2;
   SLOTS_8MAN.forEach((slot, idx) => {
     const col = idx < 4 ? 0 : 1;
     const row = idx % 4;
     const cx = 94 + col * (cellW + 20);
     const cy = rosY + 84 + row * 98;
-    const entry = normalizeSlotEntry(team.roster?.[idx]);
+    const entry = champEntries[idx];
     const inst = resolvePlayerInstance(entry, state.byId);
     const isBench = idx >= 5;
 
@@ -1158,26 +1166,32 @@ export async function generateBracketChampShareCardDataUrl(bracket, state) {
     strokeRoundRect(ctx, cx, cy - 16, cellW, 82, 6);
 
     ctx.fillStyle = isBench ? C.surfaceAlt : C.blueSoft;
-    fillRoundRect(ctx, cx + 12, cy + 4, 54, 38, 4);
+    fillRoundRect(ctx, cx + 10, cy + 4, 48, 38, 4);
     ctx.fillStyle = isBench ? C.subtle : C.blue;
-    ctx.font = `800 17px ${FONT_MONO}`;
+    ctx.font = `800 16px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(slot, cx + 39, cy + 23);
+    ctx.fillText(slot, cx + 34, cy + 23);
     ctx.textBaseline = 'alphabetic';
+
+    const drewC = drawCanvasPortrait(ctx, champImgs[idx], cx + 66, cy - 2, 42, 50, {
+      radius: 5,
+      borderColor: C.border,
+    });
+    const txtX = drewC ? cx + 116 : cx + 68;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = C.ink;
-    ctx.font = isZh() ? `700 22px ${FONT_SANS}` : `700 24px ${FONT_DISPLAY}`;
-    drawClippedText(ctx, inst ? playerDisplayName(inst.player) : '—', cx + 80, cy + 22, cellW - 160, 'left');
+    ctx.font = isZh() ? `700 20px ${FONT_SANS}` : `700 22px ${FONT_DISPLAY}`;
+    drawClippedText(ctx, inst ? playerDisplayName(inst.player) : '—', txtX, cy + 22, cellW - (txtX - cx) - 72, 'left');
     ctx.fillStyle = C.subtle;
-    ctx.font = `500 15px ${FONT_MONO}`;
-    ctx.fillText(inst ? `${inst.verLabel || L('Prime', '巅峰')} · ${inst.player.pos} · #${inst.player._rank}` : '', cx + 80, cy + 48);
+    ctx.font = `500 14px ${FONT_MONO}`;
+    ctx.fillText(inst ? `${inst.verLabel || L('Prime', '巅峰')} · ${inst.player.pos} · #${inst.player._rank}` : '', txtX, cy + 48);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = C.blue;
-    ctx.font = `800 28px ${FONT_DISPLAY}`;
-    ctx.fillText(inst ? inst.psiCost.toFixed(1) : '—', cx + cellW - 16, cy + 32);
+    ctx.font = `800 26px ${FONT_DISPLAY}`;
+    ctx.fillText(inst ? inst.psiCost.toFixed(1) : '—', cx + cellW - 14, cy + 32);
   });
 
   drawFooterStamp(ctx, state);

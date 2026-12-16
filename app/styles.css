@@ -1,7 +1,9 @@
-/* NBA Player Strength Calculator (PSI v1.4)
+/* NBA PSI v3.0 — Unified Platform Design System
  * Visual Direction: Warm Studio-Paper Editorial (#F7F6F2) + Official NBA Logo Tri-Color System (#1D428A · #FFFFFF · #C8102E)
  * Self-Hosted China/WeChat-Safe Typography (Barlow Condensed + JetBrains Mono WOFF2)
  */
+
+@layer reset, tokens, base, shell, components, pillars, utilities;
 
 @font-face {
   font-family: 'Barlow Condensed';
@@ -36,16 +38,25 @@
   --nba-gold-text: #8A6114;
   --nba-gold-soft: #FCF8EC;
 
+  /* Unified Canonical Tokens (aliased cleanly for zero collision across pillars) */
+  --blue: var(--nba-blue);
+  --blue-soft: var(--nba-blue-soft);
+  --gold: var(--nba-gold);
+  --gold-soft: var(--nba-gold-soft);
+  --gold-text: var(--nba-gold-text);
+
   /* Warm Studio-Paper Editorial Ground */
   --bg: #F7F6F2;
   --surface: #FFFFFF;
   --surface-alt: #EFECE5;
-  --border: #E0DDD5;
-  --border-strong: #C9C4B8;
+  --border: #DDD8CE;
+  --border-strong: #C8C1B4;
   --ink: #0D1526;
   --text: #0C1220;
   --text-muted: #475368;
   --text-subtle: #525E75;
+  --muted: var(--text-muted);
+  --subtle: var(--text-subtle);
 
   /* Semantic aliases mapped cleanly to NBA Blue (Ability / Side A) vs NBA Crimson (Honors / Side B) */
   --accent: var(--nba-blue);
@@ -57,21 +68,24 @@
   --red: var(--nba-red);
   --red-soft: var(--nba-red-soft);
   --green: #0A6B49;
-  --green-soft: #ECFDF5;
+  --green-soft: #EBF8F2;
 
-  /* Semantic Z-Index Scale (Zero Layer Collisions) */
+  /* Unified Semantic Z-Index Scale (Zero Layer Collisions) */
   --z-sticky: 30;
   --z-topbar: 40;
+  --z-bottombar: 45;
   --z-popover: 50;
   --z-drawer: 60;
   --z-modal: 70;
-  --z-toast: 80;
+  --z-tooltip: 80;
+  --z-toast: 90;
 
   /* Broadcast-Precision Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --radius: 4px;
+  --radius: 5px;
   --radius-sm: 3px;
+  --radius-lg: 8px;
   --shadow-sm: 0 1px 2px rgba(13, 21, 38, 0.04);
   --shadow-md: 0 6px 20px rgba(13, 21, 38, 0.08);
   --shadow-lg: 0 18px 44px rgba(13, 21, 38, 0.16);
@@ -302,46 +316,47 @@ html, body {
 }
 .lang-toggle-btn:hover { opacity: 0.88; }
 
-/* Contextual Section Sub-Bars (Rankings & Formula Lab) */
+/* Contextual Level-2 Sub-Bars (Borderless Swiss Editorial Underline on Desktop) */
 .section-subbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 10px;
-  margin-bottom: 12px;
+  padding-bottom: 0;
+  margin-bottom: 14px;
   border-bottom: 1px solid var(--border);
 }
 .section-subbar[hidden] { display: none; }
 .subbar-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .subbar-tabs::-webkit-scrollbar { display: none; }
 .subbar-tab {
   appearance: none;
-  border: 1px solid transparent;
+  border: none;
+  border-bottom: 2.5px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
-  padding: 6px 11px;
-  border-radius: var(--radius);
+  padding: 8px 13px 7px;
+  border-radius: 0;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  margin-bottom: -1px;
+  transition: color 0.12s, border-color 0.12s;
 }
-.subbar-tab:hover { color: var(--nba-blue); background: var(--surface); }
+.subbar-tab:hover { color: var(--nba-blue); }
 .subbar-tab.active {
-  background: var(--surface);
+  background: transparent;
   color: var(--nba-blue);
-  border-color: var(--border-strong);
-  box-shadow: inset 0 -2px 0 var(--nba-red), var(--shadow-sm);
+  border-bottom-color: var(--nba-red);
 }
 
 /* Scope Switch */
@@ -618,7 +633,7 @@ html, body {
   height: 9px;
   border-radius: 50%;
   background: var(--nba-blue);
-  animation: skelPulse 1.2s ease-in-out infinite;
+  animation: dotPulse 1.2s ease-in-out infinite;
 }
 .skel-podium-grid {
   display: grid;
@@ -656,9 +671,17 @@ html, body {
   0% { background-position: 180% 0; }
   100% { background-position: -40% 0; }
 }
-@keyframes skelPulse {
+@keyframes dotPulse {
   0%, 100% { opacity: 0.45; transform: scale(0.92); }
   50% { opacity: 1; transform: scale(1.1); }
+}
+@keyframes skelPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@keyframes fadeUpSoft {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .loading-error-box {
   margin-top: 16px;
@@ -1415,7 +1438,7 @@ table.rank-table {
 .drawer-backdrop.open { display: flex; }
 
 .drawer {
-  width: min(840px, 100vw);
+  width: min(800px, 94vw);
   height: 100vh;
   height: 100dvh;
   background: var(--surface);
@@ -1424,7 +1447,14 @@ table.rank-table {
   flex-direction: column;
   overflow: hidden;
   border-left: 3px solid var(--nba-blue);
+  transition: width 180ms var(--ease-out-expo);
   animation: drawerSlideIn 240ms var(--ease-out-expo) both;
+}
+.drawer.is-expanded {
+  width: min(1180px, 98vw);
+}
+.drawer-mobile-foot {
+  display: none;
 }
 @keyframes drawerSlideIn {
   from { opacity: 0.6; transform: translateX(28px); }
@@ -2918,48 +2948,12 @@ table.rank-table {
   .sim-odds-side { max-width: 28%; }
 }
 
-/* TIER 3 — MOBILE & WECHAT IN-APP BROWSER (<= 640px) */
-@media (max-width: 640px) {
-  /* Kill iOS Safari / WeChat automatic viewport zoom on input focus */
-  input, select, textarea { font-size: 16px !important; }
-
-  /* Slim 52px Single-Row Mobile Topbar (Reclaims ~128px vertical space!) */
-  .topbar-inner {
-    height: 48px;
-    padding: 0 10px;
-    gap: 6px;
-  }
+/* TIER 2.5 — NAV COLLAPSE TO FIXED 5-TAB BOTTOM BAR (<= 860px) */
+@media (max-width: 860px) {
   .nav-tabs { display: none; }
-  .nba-emblem { width: 26px; height: 30px; font-size: 11px; }
-  .brand h1 { font-size: 16px; }
   .brand-title-full { display: none; }
   .brand-title-short { display: inline; }
-  .brand-text .brand-meta { display: none; }
   .status-pill { display: none; }
-  .live-trigger-btn {
-    height: 34px;
-    padding: 0 8px;
-    font-size: 11px;
-  }
-  .quick-jump-btn {
-    height: 34px;
-    min-width: 36px;
-    padding: 0 8px;
-  }
-  .quick-jump-btn .kbd-key { display: none; }
-  .lab-jump-pill {
-    height: 30px;
-    padding: 0 7px;
-    font-size: 11px;
-  }
-  .lang-toggle-btn {
-    height: 34px;
-    min-width: 38px;
-    padding: 0 8px;
-    font-size: 11.5px;
-  }
-
-  /* Native-Feel Fixed 56px Bottom 5-Tab Thumb Bar */
   .mobile-bottom-nav {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -2967,7 +2961,7 @@ table.rank-table {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: var(--z-sticky);
+    z-index: var(--z-bottombar);
     height: calc(56px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
     background: rgba(255, 255, 255, 0.98);
@@ -2996,6 +2990,45 @@ table.rank-table {
   .mb-tab.active {
     color: var(--nba-blue);
     border-top-color: var(--nba-red);
+  }
+  .container {
+    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+  .compare-dock {
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* TIER 3 — MOBILE & WECHAT IN-APP BROWSER (<= 680px) */
+@media (max-width: 680px) {
+  /* Targeted iOS Safari / WeChat zoom guard (keeps inline compact selects unclipped) */
+  input[type="search"], input[type="text"], textarea, .select-lg { font-size: 16px; }
+
+  /* Slim 48px Single-Row Mobile Topbar (3 Right Controls: Live · Search · Lang) */
+  .topbar-inner {
+    height: 48px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .nba-emblem { width: 26px; height: 30px; font-size: 11px; }
+  .brand h1 { font-size: 16px; }
+  .brand-text .brand-meta { display: none; }
+  .live-trigger-btn {
+    height: 36px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+  .quick-jump-btn {
+    height: 36px;
+    min-width: 38px;
+    padding: 0 9px;
+  }
+  .quick-jump-btn .kbd-key { display: none; }
+  .lang-toggle-btn {
+    height: 36px;
+    min-width: 40px;
+    padding: 0 9px;
+    font-size: 11.5px;
   }
 
   /* Detached Live Hub -> Mobile Bottom Sheet (<= 75dvh) */
@@ -3042,13 +3075,19 @@ table.rank-table {
     font-size: 11.5px;
   }
 
-  /* Contextual Sub-Bar on Mobile */
+  /* Contextual Sub-Bar on Mobile (Zero Right-Edge Clipping) */
   .section-subbar {
-    gap: 8px;
-    padding-bottom: 8px;
+    gap: 6px;
+    padding-bottom: 0;
     margin-bottom: 10px;
   }
-  .subbar-tabs { width: 100%; }
+  .subbar-tabs {
+    width: 100%;
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 86%, transparent 100%);
+  }
+  .section-subbar .scope-switch { display: none; }
   .scope-switch { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
   .scope-btn { font-size: 11.5px; text-align: center; }
 
@@ -3131,19 +3170,38 @@ table.rank-table {
   }
   .dock-slot { font-size: 11.5px; padding: 4px 8px; max-width: 44%; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Slide-Over Dossier Mobile Polish (100dvh, 40x40 Close Top-Right, Tidy Action Bar) */
+  /* Slide-Over Universal Player Drawer Mobile Polish (Slim ~124px Sticky Header + Sticky 48px Footer) */
   .drawer { width: 100vw; border-left: none; border-top: 3px solid var(--nba-blue); }
-  .drawer-sticky-top { padding: 12px 14px 0; }
-  .drawer-scroll-body { padding: 12px 14px calc(32px + env(safe-area-inset-bottom, 0px)); }
-  .drawer-title { font-size: 22px; }
-  .drawer-close-btn { width: 40px; height: 40px; font-size: 18px; }
-  .drawer-action-bar { display: flex; flex-wrap: wrap; gap: 6px; }
-  .drawer-action-bar .btn { flex: 1 1 calc(33.3% - 6px); padding: 0 6px; font-size: 11.5px; }
-  .drawer-sticky-top .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 6px; }
+  .drawer.is-expanded { width: 100vw; }
+  .drawer-sticky-top { padding: 10px 12px 0; }
+  .drawer-header { gap: 4px; margin-bottom: 4px; }
+  .drawer-action-bar { display: none; }
+  .drawer-expand-btn { display: none; }
+  .drawer-sticky-top .drawer-kpi-strip { display: none; }
+  .drawer-scroll-body { padding: 12px 12px calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .drawer-title { font-size: 21px; }
+  .drawer-close-btn { width: 38px; height: 38px; font-size: 17px; }
   .kpi-val { font-size: 20px; }
-  .dossier-tabs { overflow-x: auto; scrollbar-width: none; }
+  .dossier-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-top: 6px;
+    padding-right: 24px;
+    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+  }
   .dossier-tabs::-webkit-scrollbar { display: none; }
-  .dossier-tab { padding: 8px 10px; font-size: 12px; white-space: nowrap; }
+  .dossier-tab { padding: 7px 10px; font-size: 12px; white-space: nowrap; min-height: 36px; }
+  .drawer-mobile-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .drawer-mobile-foot .btn { flex: 1; min-height: 38px; justify-content: center; }
 
   /* Weight Lab Stacked Slider Rows (Zero Right-Edge Readout Clipping, Full-Width 36px Track!) */
   .slider-group { padding: 12px; min-width: 0; overflow: hidden; }
@@ -3334,7 +3392,7 @@ table.rank-table {
 /* Custom Hover + Tap Floating SVG Chart Tooltip */
 .svg-chart-tooltip {
   position: fixed;
-  z-index: var(--z-toast);
+  z-index: var(--z-tooltip);
   max-width: min(320px, calc(100vw - 24px));
   padding: 7px 10px;
   border-radius: var(--radius);
@@ -3875,7 +3933,7 @@ table.rank-table {
 .share-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-modal) + 10);
+  z-index: var(--z-modal);
   background: rgba(13, 21, 38, 0.68);
   backdrop-filter: blur(4px);
   display: none;

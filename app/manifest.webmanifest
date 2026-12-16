@@ -1,7 +1,7 @@
 {
-  "name": "NBA Player Strength Calculator (PSI v1.4)",
-  "short_name": "NBA PSI Lab",
-  "description": "All-Time (1947–2027) NBA Player Strength Rankings, Weight Lab & 8-Man Year-by-Year Simulation Lab.",
+  "name": "NBA PSI",
+  "short_name": "NBA PSI",
+  "description": "Unified NBA PSI Platform — All-Time Rankings (1947–2027), Live 2026–27 Pulse, 1v1 & 4-Way Compare, Spin-Draft 5v5 PK, Trade & Dynasty Arena, and Weight Lab.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#F7F6F2",

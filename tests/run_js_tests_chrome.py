@@ -45,7 +45,7 @@ TEST_HARNESS_HTML = """<!doctype html>
 import {
   cloneWeights, computeDecadeTeams, computeFranchiseRankings, computeOfficialSeasonA, computePlayoffElevation,
   computeSeasonAbilityRaw, decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
-  hydratePrecomputedPool, recalculatePool, resolveComparePairInScope, sanitizeWeights
+  hydratePrecomputedPool, recalculatePool, recalculatePoolDetached, resolveComparePairInScope, sanitizeWeights
 } from '/app/engine.js';
 import {
   DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague, buildHistoricalYearLeague,
@@ -56,31 +56,32 @@ import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySV
 import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
 import { computeMoversDiffs } from '/app/views_extra.js';
 import { renderRulesView } from '/app/views_rules.js';
+import { renderDossierView } from '/app/views_dossier.js';
 import {
   _resetHeadshotCachesForTest, getHeadshotCandidates, getHeadshotMatrixStats,
   loadCanvasHeadshot, registerHeadshotMatrix, renderAvatarHtml, resolveNbaTeamId
 } from '/app/headshots.js';
-import { renderScoutView } from '/app/lab/views_scout.js';
+import { renderBlindResumeView } from '/app/views_compare_ext.js';
 import { decodeRouteHash, encodeRouteHash } from '/app/router.js';
 import {
-  classifyPlayerArchetype, computePositionalPercentiles,
+  buildPositionalDimPools, classifyPlayerArchetype, computePositionalPercentiles,
   findStatisticalTwins, forecastActiveCareer
-} from '/app/lab/dataLab.js';
-import { decodeLabHash, encodeLabHash } from '/app/lab/routerLab.js';
-import { advanceDynastyLeagueOneYear, evaluateTradeScenario } from '/app/lab/views_gm.js';
-import { SCATTER_PRESETS, renderArchiveView } from '/app/lab/views_archive.js';
-import { renderEssaysView } from '/app/lab/views_essays.js';
+} from '/app/dataStore.js';
+import { advanceDynastyLeagueOneYear, evaluateTradeScenario, formatDynastyChampLabel, formatDynastyOutcome } from '/app/views_gm.js';
+import { SCATTER_PRESETS, renderArchiveView } from '/app/views_archive.js';
+import { renderEssaysView } from '/app/views_essays.js';
+import { portraitCacheKey } from '/app/sharePrimitives.js';
 import {
   generateBlindPosterDataUrl, generateDraftPkPosterDataUrl, generateDynastyPosterDataUrl,
   generatePulsePosterDataUrl, generateScatterPosterDataUrl,
   generateScoutPosterDataUrl, generateTradePosterDataUrl
-} from '/app/lab/shareLab.js';
+} from '/app/shareLab.js';
 import {
   buildFranchiseCandidatePool, buildTeamYearCandidatePool,
   evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
   pickSmartAiDraftMove, pickValidTeamYearSpin, simulateDraftPkSeries
-} from '/app/lab/fitEngine.js';
-import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/lab/views_draft.js';
+} from '/app/fitEngine.js';
+import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/views_draft.js';
 import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
@@ -417,11 +418,11 @@ async function runTest(name, fn) {
     const aged = advanceDynastyLeagueOneYear(tr.postLeague, 2028, byId, aging);
     assert(aged.length === lg27.length && aged[0].year === 2028, 'Dynasty +1yr advance failed');
 
-    // 3. Lab Router roundtrip
-    const lh = encodeLabHash({ view: 'scout', scoutTab: 'profile', scoutId: 'wembavi01' });
-    assert(lh === '#v=scout&id=wembavi01', `Bad lab hash: ${lh}`);
-    const ld = decodeLabHash(lh);
-    assert(ld.view === 'scout' && ld.scoutId === 'wembavi01', 'Lab hash decode failed');
+    // 3. Unified Router roundtrip for Universal Player Drawer (Twins & Forecast tab)
+    const lh = encodeRouteHash({ pillar: 'rankings', pillarTab: { rankings: 'alltime' }, dossierId: 'wembavi01', dossierTab: 'twins', scope: 'alltime', timeYear: 2027, db, weights: db.defaults }, db.defaults);
+    assert(lh === '#player=wembavi01&ptab=twins', `Bad unified player drawer hash: ${lh}`);
+    const ld = decodeRouteHash(lh);
+    assert(ld.player === 'wembavi01' && ld.ptab === 'twins', 'Unified player drawer decode failed');
 
     // 4. All 6 Lab 1080x1350 PNG Share Posters
     const pngs = [
@@ -509,11 +510,13 @@ async function runTest(name, fn) {
     const aiMove = pickSmartAiDraftMove([null, null, null, null, null], lalPool, byId, { fitWeight: 0.28, ruleset: 'neutral' });
     assert(aiMove && aiMove.slotIdx >= 0 && aiMove.slotIdx < 5 && byId.has(aiMove.id), 'Smart AI GM move invalid');
 
-    // 6. Router #v=draft&room=XXXX + Async Challenge Codec + Draft PK 1080x1350 PNG Poster
-    const dh = encodeLabHash({ view: 'gm', gmTab: 'draft', draft: { opponentMode: 'online', roomCode: 'K7M2' } });
-    assert(dh === '#v=draft&room=K7M2', `Bad draft room hash: ${dh}`);
-    const dd = decodeLabHash(dh);
-    assert(dd.view === 'gm' && dd.tab === 'draft' && dd.roomCode === 'K7M2', 'Draft room decode failed');
+    // 6. Unified Router #v=arena&room=K7M2 + Legacy #v=draft&room=K7M2 + Async Challenge Codec + Draft PK 1080x1350 PNG Poster
+    const dh = encodeRouteHash({ pillar: 'arena', pillarTab: { arena: 'draft' }, draft: { opponentMode: 'online', roomCode: 'K7M2' }, scope: 'alltime', timeYear: 2027, db, weights: db.defaults }, db.defaults);
+    assert(dh === '#v=arena&room=K7M2', `Bad unified draft room hash: ${dh}`);
+    const dd = decodeRouteHash(dh);
+    assert(dd.pillar === 'arena' && dd.tab === 'draft' && dd.draftRoom === 'K7M2', 'Unified draft room decode failed');
+    const ddLegacy = decodeRouteHash('#v=draft&room=K7M2');
+    assert(ddLegacy.pillar === 'arena' && ddLegacy.tab === 'draft' && ddLegacy.draftRoom === 'K7M2', 'Legacy draft room decode failed');
 
     const chalStr = encodeChallengePayload({ nameA: 'Ziyu', spinRule: 'franchise', fitWeight: 0.30, ruleset: 'neutral', seed: 999, rosterA: cohesive5 });
     const chalDec = decodeChallengePayload(chalStr);
@@ -521,6 +524,7 @@ async function runTest(name, fn) {
 
     const pkPng = await generateDraftPkPosterDataUrl({
       labelA: 'Your Squad', labelB: 'Smart AI GM', evalA: evGood, evalB: evClunk,
+      rosterA: cohesive5, rosterB: clunky5,
       matchup: mDef, seriesResult: sim1, spinRule: 'franchise', fitWeight: 0.28,
     });
     assert(pkPng.startsWith('data:image/png;base64,') && pkPng.length > 20000, `Draft PK PNG invalid len=${pkPng.length}`);
@@ -719,15 +723,14 @@ async function runTest(name, fn) {
     document.body.appendChild(bHost);
     const bState = {
       data: { db, players: db.players, ranked, byId, sortedDimPools: { G: [], F: [], C: [] }, aging: null, allSeasons: [] },
-      scoutTab: 'blind',
       blind: { pairA: 'duncati01', pairB: 'bryanko01', choice: null, history: [] },
     };
-    renderScoutView(bHost, bState, { rerender: () => {}, shareScoutPoster: () => {}, shareBlindPoster: () => {} });
+    renderBlindResumeView(bHost, bState, { rerender: () => {}, shareBlindPoster: () => {}, openH2H: () => {}, openPlayer: () => {} });
     assert(bHost.querySelectorAll('.psi-avatar-img').length === 0, 'SPOILER BUG: Blind Resume rendered headshot before vote!');
     assert(!bHost.innerHTML.includes('duncati01') && !bHost.innerHTML.includes('bryanko01'), 'SPOILER BUG: Player ID leaked in Blind Resume DOM before vote!');
 
     bState.blind.choice = 'A';
-    renderScoutView(bHost, bState, { rerender: () => {}, shareScoutPoster: () => {}, shareBlindPoster: () => {} });
+    renderBlindResumeView(bHost, bState, { rerender: () => {}, shareBlindPoster: () => {}, openH2H: () => {}, openPlayer: () => {} });
     assert(bHost.querySelectorAll('.psi-avatar-img').length === 2, `Expected 2 revealed Blind Resume portraits after vote, got ${bHost.querySelectorAll('.psi-avatar-img').length}`);
     bHost.remove();
   });
@@ -789,6 +792,118 @@ async function runTest(name, fn) {
     c.getContext('2d').drawImage(shaqBosImg, 0, 0, 64, 64);
     const dataUrl = c.toDataURL('image/png');
     assert(dataUrl.startsWith('data:image/png;base64,') && dataUrl.length > 500, 'Canvas tainted on self-hosted WebP!');
+  });
+
+  await runTest('v3.0 P0 Engine/Headshot/Dynasty Fixes: Post-Trade CDN, Clamped psiCost, Detached Essays & Official Baseline', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Hypothetical post-trade team (Giannis -> LAL 2027) & future Dynasty years (2028-2030) NEVER fire invalid cdn.nba.com seasonal URLs
+    const giannis = byId.get('antetgi01');
+    const giannisLal27 = getHeadshotCandidates(giannis, { ver: 2027, tm: 'LAL' });
+    assert(!giannisLal27.some((u) => u.includes('/1610612747/2026/')), `Invalid hypothetical LAL 2027 CDN URL emitted: ${giannisLal27}`);
+    const jokic = byId.get('jokicni01');
+    const jokic2029 = getHeadshotCandidates(jokic, { ver: 2029, tm: 'DEN' });
+    assert(!jokic2029.some((u) => u.includes('/2028/')), `Invalid future 2029 Dynasty CDN URL emitted: ${jokic2029}`);
+
+    // 2. Clamped positive psiCost [8, 100] on negative-PSI players + immutable officialBaseline (p.pa) isolation
+    const lowP = ranked[ranked.length - 1];
+    const lowInst = resolvePlayerInstance({ id: lowP.id, ver: 'prime' }, byId);
+    assert(lowInst && lowInst.psiCost >= 8 && lowInst.psiCost <= 100, `psiCost out of bounds [8,100]: ${lowInst?.psiCost}`);
+    const mj = byId.get('jordami01');
+    const savedPsi = mj._psi;
+    mj._psi = 12.34;
+    try {
+      const offInst = resolvePlayerInstance({ id: 'jordami01', ver: 'prime' }, byId, { officialBaseline: true });
+      assert(offInst && offInst.psiCost > 75, `officialBaseline failed to read immutable p.pa: got ${offInst?.psiCost}`);
+    } finally {
+      mj._psi = savedPsi;
+    }
+
+    // 3. Detached Essay recalculation NEVER mutates global byId._psi / _rank
+    const mjPsiBefore = mj._psi;
+    const mjRankBefore = mj._rank;
+    const extremeW = cloneWeights(w);
+    extremeW.peak_share = 0.68; extremeW.cum_share = 0.10; extremeW.mean_share = 0.22;
+    const det = recalculatePoolDetached(db.players, extremeW, 'alltime', true, hasLivePo, optsBase);
+    assert(det.ranked.length === db.players.length, 'Detached pool count mismatch');
+    assert(mj._psi === mjPsiBefore && mj._rank === mjRankBefore, `Global byId mutated by recalculatePoolDetached! ${mj._psi} vs ${mjPsiBefore}`);
+
+    // 4. Dynasty year prefix & dynamic bilingual outcome labels
+    const dynRow = { year: 2029, champTm: 'OKC', champName: '2027 OKC', outcomeKind: 'champ', focusSeed: 1 };
+    assert(formatDynastyChampLabel(dynRow).startsWith('2029 '), `Stale Dynasty year prefix: ${formatDynastyChampLabel(dynRow)}`);
+    setLang('zh');
+    assert(formatDynastyOutcome(dynRow).includes('总冠军'), `ZH Dynasty outcome failed: ${formatDynastyOutcome(dynRow)}`);
+    setLang('en');
+    assert(formatDynastyOutcome(dynRow).includes('Champion'), `EN Dynasty outcome failed: ${formatDynastyOutcome(dynRow)}`);
+
+    // 5. Cached active 2026-27 stars & rookies (Wemby, Cooper Flagg) load CORS-free local WebP onto Canvas!
+    for (const pid of ['wembavi01', 'flaggco01']) {
+      const pObj = byId.get(pid);
+      const img = await loadCanvasHeadshot(pObj);
+      assert(img && img.naturalWidth > 100, `Cached 2026-27 portrait failed to load for ${pid}`);
+      const cv = document.createElement('canvas');
+      cv.width = 48; cv.height = 48;
+      cv.getContext('2d').drawImage(img, 0, 0, 48, 48);
+      assert(cv.toDataURL('image/png').startsWith('data:image/png;base64,'), `Canvas tainted for ${pid}`);
+    }
+  });
+
+  await runTest('v3.0 Unified Router (#v=pillar&tab=&ids=&player=), 4-Tab Universal Player Drawer & Custom Watermark Posters', async () => {
+    const aging = await (await fetch('/app/data/aging_curves.json')).json();
+    const { ranked, benchmarks } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Canonical v3.0 router roundtrips + multiSlots #ids= + zero #p= collision
+    const hMulti = encodeRouteHash({
+      pillar: 'compare', pillarTab: { compare: 'multi' },
+      multiSlots: [{ id: 'jordami01', ver: '1996' }, { id: 'jamesle01', ver: '2013' }, { id: 'jokicni01', ver: 'career' }],
+      scope: 'alltime', timeYear: 2027, db, weights: db.defaults,
+    }, db.defaults);
+    const dMulti = decodeRouteHash(hMulti);
+    assert(dMulti.pillar === 'compare' && dMulti.tab === 'multi' && dMulti.multiSlots.length === 3 && dMulti.multiSlots[0].ver === '1996', `Multi hash failed: ${hMulti}`);
+
+    const dLegacySim = decodeRouteHash('#v=sim&p=bulls96_vs_gsw17&rs=physical90s');
+    assert(dLegacySim.pillar === 'arena' && dLegacySim.tab === 'matchup' && dLegacySim.simPreset === 'bulls96_vs_gsw17', 'Legacy #v=sim&p= collision!');
+
+    const dLegacyScout = decodeRouteHash('#v=scout&id=wembavi01');
+    assert(dLegacyScout.player === 'wembavi01' && dLegacyScout.ptab === 'twins', 'Legacy #v=scout&id= decode failed');
+
+    // 2. Collision-free portrait key across versions & teams
+    assert(portraitCacheKey('jordami01', 1996, 'CHI') !== portraitCacheKey('jordami01', 1991, 'CHI'), 'Portrait key collided across years');
+    assert(portraitCacheKey('duranke01', 'prime', 'OKC') !== portraitCacheKey('duranke01', 'prime', 'GSW'), 'Portrait key collided across teams');
+
+    // 3. Universal 4-Tab Player Profile Drawer renders Overview (with Archetype + Percentiles), Honors, Twins & Forecast, and Seasons
+    const dHost = document.createElement('div');
+    document.body.appendChild(dHost);
+    const sortedDimPools = buildPositionalDimPools(ranked);
+    const fakeDrawerState = {
+      db, byId, ranked, benchmarks, weights: w, defaults: db.defaults, aging, sortedDimPools,
+      includeLive: true, dossierTab: 'overview', dossierExpanded: false,
+    };
+    const noopDrawerCb = {
+      activeMaxYear: () => null, hasLivePlayoffs: () => hasLivePo,
+      pinBtnMeta: () => ({ cls: '', label: '+ VS' }),
+      closeDossier: () => {}, toggleExpand: () => {}, stepDossierRank: () => {},
+      pinPlayerToDock: () => {}, openShareCard: () => {}, copyDeepLink: () => {},
+      openPlayer: () => {}, openCompare: () => {}, sendToSim: () => {}, cloneToWhatIf: () => {}, onTabChange: () => {},
+    };
+    for (const tab of ['overview', 'honors', 'twins', 'seasons']) {
+      fakeDrawerState.dossierTab = tab;
+      renderDossierView(dHost, 'jokicni01', fakeDrawerState, noopDrawerCb);
+      assert(dHost.querySelectorAll('.dossier-tab').length === 4, `Expected 4 drawer tabs on ${tab}`);
+      if (tab === 'overview') {
+        assert(dHost.textContent.includes('Positional Percentiles'), 'Overview tab missing Positional Percentiles');
+        const jokicPcts = computePositionalPercentiles(byId.get('jokicni01'), sortedDimPools);
+        assert(jokicPcts[0] >= 95 && jokicPcts[2] >= 98 && jokicPcts[3] >= 98, `Jokic percentiles stale/50th: ${jokicPcts}`);
+        assert(dHost.textContent.includes('99th'), 'Overview tab failed to render 99th percentile for Jokic');
+      }
+      if (tab === 'twins') assert(dHost.textContent.includes('P10') && dHost.textContent.includes('P90'), 'Twins tab missing Aging Cone');
+    }
+    dHost.remove();
+
+    // 4. Custom-formula watermark poster renders cleanly
+    const pulse = await (await fetch('/app/data/live_pulse.json')).json();
+    const customPulsePng = await generatePulsePosterDataUrl(pulse, { players: db.players.length, seasons: 27506, isCustom: true });
+    assert(customPulsePng.startsWith('data:image/png;base64,') && customPulsePng.length > 20000, 'Custom-watermark Pulse poster failed');
   });
 
   window.__TEST_RESULTS__ = results;

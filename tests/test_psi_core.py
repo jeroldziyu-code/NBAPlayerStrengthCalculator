@@ -382,19 +382,26 @@ class TestV20IntelligenceLabContracts(unittest.TestCase):
         self.assertAlmostEqual(tot_title_pct, 100.0, delta=1.5)
 
     def test_v20_sibling_lab_files_and_crosslink(self):
-        lab_dir = ROOT / "app" / "lab"
-        expected = [
-            "index.html", "lab.css", "lab.js", "routerLab.js", "dataLab.js",
-            "views_pulse.js", "views_archive.js", "views_scout.js",
-            "views_gm.js", "views_essays.js", "shareLab.js",
+        # Unified v3.0: All Intelligence Lab modules promoted to root `app/`, while `app/lab/` is a CSP-safe trampoline
+        app_dir = ROOT / "app"
+        promoted = [
+            "styles_pillars.css", "dataStore.js", "fitEngine.js",
+            "views_pulse.js", "views_archive.js", "views_compare_ext.js",
+            "views_draft.js", "views_gm.js", "views_essays.js",
+            "sharePrimitives.js", "shareLab.js",
         ]
-        for fname in expected:
-            self.assertTrue((lab_dir / fname).exists(), f"Missing Intelligence Lab file app/lab/{fname}")
+        for fname in promoted:
+            self.assertTrue((app_dir / fname).exists(), f"Missing unified v3.0 module app/{fname}")
 
-        calc_html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('href="lab/"', calc_html, "Missing cross-link from Calculator to /lab/")
-        lab_html = (lab_dir / "index.html").read_text(encoding="utf-8")
-        self.assertIn('href="../"', lab_html, "Missing return link from /lab/ to Calculator")
+        lab_dir = app_dir / "lab"
+        self.assertTrue((lab_dir / "index.html").exists(), "Missing /lab/index.html trampoline")
+        self.assertTrue((lab_dir / "redirect.js").exists(), "Missing /lab/redirect.js trampoline")
+        lab_files = sorted(p.name for p in lab_dir.iterdir() if p.is_file())
+        self.assertEqual(lab_files, ["index.html", "redirect.js"], f"Stale files left in app/lab/: {lab_files}")
+
+        calc_html = (app_dir / "index.html").read_text(encoding="utf-8")
+        for pillar in ("rankings", "live", "compare", "arena", "studio"):
+            self.assertIn(f'data-pillar="{pillar}"', calc_html, f"Missing unified pillar tab: {pillar}")
 
         wf_yml = (ROOT / ".github" / "workflows" / "sync-nba-live.yml").read_text(encoding="utf-8")
         self.assertIn("app/data/live_pulse.json", wf_yml)
@@ -403,8 +410,8 @@ class TestV20IntelligenceLabContracts(unittest.TestCase):
 
 class TestV21SpinDraftPkAndRoomApi(unittest.TestCase):
     def test_v21_files_and_netlify_blobs_contract(self):
-        self.assertTrue((ROOT / "app" / "lab" / "fitEngine.js").exists())
-        self.assertTrue((ROOT / "app" / "lab" / "views_draft.js").exists())
+        self.assertTrue((ROOT / "app" / "fitEngine.js").exists())
+        self.assertTrue((ROOT / "app" / "views_draft.js").exists())
 
         pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         self.assertIn("@netlify/blobs", pkg.get("dependencies", {}))
@@ -701,6 +708,58 @@ class TestV23RealPlayerHeadshots(unittest.TestCase):
         # Service Worker caches /assets/portraits/ immutably
         sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
         self.assertIn("/assets/portraits/", sw_txt)
+
+
+class TestV30PlatformUnification(unittest.TestCase):
+    def test_v30_sw_precache_manifest_integrity(self):
+        import re
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        m = re.search(r"const APP_SHELL_URLS = \[(.*?)\];", sw_txt, re.S)
+        self.assertIsNotNone(m, "APP_SHELL_URLS block missing in app/sw.js")
+        urls = re.findall(r"'([^']+)'", m.group(1))
+        self.assertGreaterEqual(len(urls), 28)
+        for u in urls:
+            rel = u.lstrip("./")
+            if not rel or rel.endswith("/"):
+                rel = rel + "index.html"
+            target = ROOT / "app" / rel
+            self.assertTrue(target.exists(), f"sw.js precache references missing file: {u} -> {target}")
+
+    def test_v30_csp_safe_lab_trampoline_and_netlify_headers(self):
+        import re
+        for html_rel in ("app/index.html", "app/lab/index.html"):
+            html = (ROOT / html_rel).read_text(encoding="utf-8")
+            # Zero inline <script> blocks (every <script> tag must have src= attribute)
+            for tag in re.findall(r"<script\b[^>]*>", html, re.I):
+                self.assertIn("src=", tag.lower(), f"CSP violation: inline <script> in {html_rel}: {tag}")
+
+        lab_html = (ROOT / "app" / "lab" / "index.html").read_text(encoding="utf-8")
+        self.assertLess(len(lab_html), 600, "app/lab/index.html trampoline should stay lean (<600 B)")
+        self.assertIn('src="./redirect.js"', lab_html)
+
+        redir_js = (ROOT / "app" / "lab" / "redirect.js").read_text(encoding="utf-8")
+        for token in ("window.location.search", "window.location.replace", "room", "chal", "ptab", "arena", "live"):
+            self.assertIn(token, redir_js, f"app/lab/redirect.js missing {token}")
+
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        self.assertIn('for = "/lab/redirect.js"', toml_txt)
+        self.assertIn('for = "/assets/portraits/*"', toml_txt)
+        # Netlify last-match-wins: /assets/portraits/* MUST appear after /assets/*
+        self.assertGreater(toml_txt.index('for = "/assets/portraits/*"'), toml_txt.index('for = "/assets/*"'))
+
+        web_mf = json.loads((ROOT / "app" / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(web_mf.get("name"), "NBA PSI")
+        self.assertEqual(web_mf.get("short_name"), "NBA PSI")
+
+    def test_v30_top_active_2026_27_local_webp_cache(self):
+        mf = json.loads((ROOT / "app" / "data" / "manifest.json").read_text(encoding="utf-8"))
+        hm = json.loads((ROOT / "app" / "data" / mf["chunks"]["headshots"]).read_text(encoding="utf-8"))
+        pmap = hm.get("p", {})
+        for pid in ("wembavi01", "doncilu01", "antetgi01", "jokicni01", "flaggco01"):
+            tms = pmap.get(pid, {}).get("h", [])
+            self.assertTrue(len(tms) >= 1, f"Active 2026-27 star {pid} missing cached local WebP in headshots matrix")
+            webp_path = ROOT / "app" / "assets" / "portraits" / pid / f"{tms[0]}.webp"
+            self.assertTrue(webp_path.exists() and webp_path.stat().st_size > 1500, f"Invalid WebP {webp_path}")
 
 
 if __name__ == "__main__":

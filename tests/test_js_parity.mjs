@@ -22,6 +22,7 @@ import {
   evaluateCustomPlayer,
   hydratePrecomputedPool,
   recalculatePool,
+  recalculatePoolDetached,
   resolveComparePairInScope,
   sanitizeWeights,
 } from '../app/engine.js';
@@ -33,6 +34,7 @@ import {
   buildPairedDuoMatchup,
   classifySimulatedRing,
   pickPrimarySlotIndex,
+  resolvePlayerInstance,
   simulateRegularSeason,
 } from '../app/sim5v5.js';
 import { computeMoversDiffs } from '../app/views_extra.js';
@@ -378,4 +380,55 @@ test('v1.5 Universal Deep-Link URL Router roundtrips & multi-param custom weight
   assert.equal(dSim.view, 'sim5v5');
   assert.equal(dSim.simPreset, 'bulls96_vs_gsw17');
   assert.equal(dSim.simRuleset, 'physical90s');
+});
+
+test('v3.0 Detached Essay recalc isolation, clamped psiCost, officialBaseline & unified router', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+  const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+  const mj = byId.get('jordami01');
+  const beforePsi = mj._psi;
+  const beforeRank = mj._rank;
+  const extremeW = cloneWeights(w);
+  extremeW.peak_share = 0.68;
+  extremeW.cum_share = 0.10;
+  extremeW.mean_share = 0.22;
+  const det = recalculatePoolDetached(db.players, extremeW, 'alltime', true, hasLivePo, optsBase);
+  assert.equal(det.ranked.length, db.players.length);
+  assert.equal(mj._psi, beforePsi, 'recalculatePoolDetached mutated global _psi');
+  assert.equal(mj._rank, beforeRank, 'recalculatePoolDetached mutated global _rank');
+
+  // Clamped psiCost >= 8 on bottom players + immutable p.pa officialBaseline
+  const tailP = ranked[ranked.length - 1];
+  const tailInst = resolvePlayerInstance({ id: tailP.id, ver: 'prime' }, byId);
+  assert.ok(tailInst && tailInst.psiCost >= 8 && tailInst.psiCost <= 100, `Unexpected tail psiCost: ${tailInst?.psiCost}`);
+  mj._psi = 10.0;
+  try {
+    const off = resolvePlayerInstance({ id: 'jordami01', ver: 'prime' }, byId, { officialBaseline: true });
+    assert.ok(off && off.psiCost > 75, `officialBaseline did not use immutable p.pa: ${off?.psiCost}`);
+  } finally {
+    mj._psi = beforePsi;
+  }
+
+  // Unified v3.0 router multiSlots & legacy /lab/ compatibility
+  const hMulti = encodeRouteHash({
+    pillar: 'compare',
+    pillarTab: { compare: 'multi' },
+    multiSlots: [{ id: 'jordami01', ver: '1996' }, { id: 'jamesle01', ver: '2013' }],
+    scope: 'alltime',
+    timeYear: 2027,
+    db,
+    weights: db.defaults,
+  }, db.defaults);
+  const dMulti = decodeRouteHash(hMulti);
+  assert.equal(dMulti.pillar, 'compare');
+  assert.equal(dMulti.tab, 'multi');
+  assert.equal(dMulti.multiSlots.length, 2);
+  assert.equal(dMulti.multiSlots[0].ver, '1996');
+
+  const dRoom = decodeRouteHash('#v=draft&room=W8Q4');
+  assert.equal(dRoom.pillar, 'arena');
+  assert.equal(dRoom.tab, 'draft');
+  assert.equal(dRoom.draftRoom, 'W8Q4');
 });

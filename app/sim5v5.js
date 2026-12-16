@@ -317,16 +317,25 @@ export function buildPairedDuoMatchup(anchorId, anchorVer, partnerId, ranked, by
  * Resolve a player + version ('prime' | 'career' | exact season year like 1996 or 2016)
  * into a unified simulation profile grounded in PSI v1.4's orthogonal 5-skill vectors.
  */
-export function resolvePlayerInstance(entry, byId) {
+export function resolvePlayerInstance(entry, byId, opts = {}) {
   const norm = normalizeSlotEntry(entry);
   if (!norm) return null;
   const p = byId.get(norm.id);
   if (!p) return null;
 
   const ver = norm.ver ?? 'prime';
-  const basePsi = p._psi || 20;
-  const basePk = p._pk || 35;
-  const poElev = p._poElevQual && p._poElev !== null ? p._poElev : 0;
+  const useOfficial = Boolean(opts?.officialBaseline && Array.isArray(p.pa));
+  const rawPsi = useOfficial ? p.pa[0] : p._psi;
+  const rawAb = useOfficial ? p.pa[1] : p._ab;
+  const rawPk = useOfficial ? p.pa[3] : p._pk;
+  const rawPoElev = useOfficial ? p.pa[7] : p._poElev;
+  const rawPoElevQual = useOfficial ? (((p.pa[9] || 0) & 1) !== 0) : Boolean(p._poElevQual);
+
+  const basePsi = Number.isFinite(rawPsi) ? rawPsi : 20;
+  const clampedPsiCost = Math.max(8, Math.min(100, basePsi));
+  const basePk = Number.isFinite(rawPk) ? rawPk : 35;
+  const baseAb = Number.isFinite(rawAb) ? rawAb : basePk * 0.92;
+  const poElev = rawPoElevQual && rawPoElev !== null && rawPoElev !== undefined ? rawPoElev : 0;
 
   // Exact Single-Season Mode (e.g., 1996 Jordan, 2000 Shaq, 2016 Curry, 2027 Wemby)
   if (typeof ver === 'number' || /^\d{4}$/.test(String(ver))) {
@@ -358,7 +367,7 @@ export function resolvePlayerInstance(entry, byId) {
       const seasonStrength = 0.58 * rsZ + 0.42 * poZ;
       // Map single-season Z (-1.5 .. +4.6) cleanly onto 0..100 scale aligned with Prime-7
       const pkScore = Math.max(12, Math.min(100, 36 + seasonStrength * 14.5));
-      const psiCost = Math.max(8, Math.min(100, 0.58 * pkScore + 0.42 * basePsi));
+      const psiCost = Math.max(8, Math.min(100, 0.58 * pkScore + 0.42 * clampedPsiCost));
       // For provisional live 2026-27 season, project durability over full 82-game pace
       const effGp = isLiveProvisional && s[17] > 0.05 ? Math.min(82, Math.round(gp / s[17])) : gp;
       const durFactor = Math.max(0.62, Math.min(1.0, effGp / 72.0));
@@ -409,8 +418,8 @@ export function resolvePlayerInstance(entry, byId) {
       n: p.n,
       pos: p.pos,
       tm: '',
-      psiCost: basePsi,
-      pkScore: p._ab || basePk * 0.92,
+      psiCost: clampedPsiCost,
+      pkScore: Math.max(12, baseAb || basePk * 0.92),
       dims,
       rsZ: (dims[0] + dims[1] + dims[3]) * 0.36,
       poZ: (dims[0] + dims[1] + dims[3]) * 0.36 + poElev * 0.4,
@@ -445,8 +454,8 @@ export function resolvePlayerInstance(entry, byId) {
     n: p.n,
     pos: p.pos,
     tm: '',
-    psiCost: basePsi,
-    pkScore: basePk,
+    psiCost: clampedPsiCost,
+    pkScore: Math.max(12, basePk),
     dims,
     rsZ: (dims[0] + dims[1] + dims[3]) * 0.40,
     poZ: (dims[0] + dims[1] + dims[3]) * 0.40 + poElev * 0.5,

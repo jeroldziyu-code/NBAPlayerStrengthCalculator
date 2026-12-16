@@ -1,130 +1,15 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>NBA PSI — Basketball Intelligence &amp; Scenario Lab</title>
-  <meta name="description" content="Live 2026–27 MVP & Title Odds, 27,500+-Season Archive & 2D Skill Map, Archetypes & Aging-Curve Career Forecaster, Blind Resume Bias Test, Spin-Draft 5v5 PK Arena, GM Trade & Dynasty Studio, and Interactive Visual Essays." />
-  <meta name="theme-color" content="#1D428A" />
-  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
-  <link rel="stylesheet" href="./lab.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NBA PSI — Redirecting…</title>
+  <script src="./redirect.js"></script>
 </head>
 <body>
-  <div class="nba-topbar-stripe" aria-hidden="true"></div>
-
-  <header class="lab-header">
-    <div class="lab-header-inner">
-      <div class="lab-brand" id="lab-brand-home" role="button" tabindex="0">
-        <div class="lab-brand-mark">LAB</div>
-        <div class="lab-brand-text">
-          <div class="lab-brand-title" id="lab-brand-title">NBA PSI INTELLIGENCE LAB</div>
-          <div class="lab-brand-title-short" id="lab-brand-title-short">PSI LAB</div>
-          <div class="lab-brand-sub" id="lab-meta-sub">1947–2027 · Loading…</div>
-        </div>
-      </div>
-
-      <nav class="lab-nav" id="lab-nav" role="tablist" aria-label="Primary Lab views">
-        <button type="button" class="lab-tab active" data-view="pulse" role="tab" aria-selected="true" id="tab-pulse">Live Pulse</button>
-        <button type="button" class="lab-tab" data-view="archive" role="tab" aria-selected="false" id="tab-archive">Archive &amp; Map</button>
-        <button type="button" class="lab-tab" data-view="scout" role="tab" aria-selected="false" id="tab-scout">Scout &amp; Blind</button>
-        <button type="button" class="lab-tab" data-view="gm" role="tab" aria-selected="false" id="tab-gm">Arena &amp; GM</button>
-        <button type="button" class="lab-tab" data-view="essays" role="tab" aria-selected="false" id="tab-essays">Essays</button>
-      </nav>
-
-      <div class="lab-header-actions">
-        <a class="lab-calc-link" href="../" id="link-back-calc" title="Return to NBA Player Strength Calculator">
-          <span>←</span><span id="lbl-back-calc">Calculator</span>
-        </a>
-        <button type="button" class="lab-btn lab-btn-ghost" id="btn-lab-copy-link" title="Copy shareable deep-link URL">
-          <span id="lbl-copy-link">Link</span>
-        </button>
-        <button type="button" class="lab-lang-btn" id="btn-lab-lang" aria-label="Switch language">中文</button>
-      </div>
-    </div>
-  </header>
-
-  <main class="lab-main" id="lab-main">
-    <div id="lab-loading" class="lab-loading">
-      <div class="lab-skel-bar" style="width:240px;height:14px"></div>
-      <div class="lab-skel-bar" style="width:420px;max-width:90%;height:34px;margin-top:10px"></div>
-      <div class="lab-skel-grid">
-        <div class="lab-skel-card"></div>
-        <div class="lab-skel-card"></div>
-        <div class="lab-skel-card"></div>
-      </div>
-      <div id="lab-loading-msg" class="lab-loading-msg">Loading live 2026–27 pulse &amp; NBA/ABA Intelligence Lab…</div>
-    </div>
-
-    <div id="lab-error" class="lab-error" hidden>
-      <div id="lab-error-msg">Unable to load Intelligence Lab dataset.</div>
-      <button type="button" class="lab-btn lab-btn-primary" id="btn-lab-retry">Retry</button>
-    </div>
-
-    <section id="view-pulse" class="lab-view active" aria-labelledby="tab-pulse"></section>
-    <section id="view-archive" class="lab-view" aria-labelledby="tab-archive"></section>
-    <section id="view-scout" class="lab-view" aria-labelledby="tab-scout"></section>
-    <section id="view-gm" class="lab-view" aria-labelledby="tab-gm"></section>
-    <section id="view-essays" class="lab-view" aria-labelledby="tab-essays"></section>
-  </main>
-
-  <footer class="lab-footer">
-    <div class="lab-footer-inner">
-      <span id="lab-footer-left">NBA PSI Intelligence &amp; Scenario Lab · Powered by Open PSI v1.4 Engine (1947–2027)</span>
-      <div class="lab-footer-links">
-        <a href="../" id="lab-footer-calc">← Open PSI v1.4 Calculator</a>
-        <span>·</span>
-        <a href="https://github.com/jeroldziyu-code/NBAPlayerStrengthCalculator" target="_blank" rel="noopener">GitHub</a>
-      </div>
-    </div>
-  </footer>
-
-  <!-- Mobile 5-Icon Bottom Thumb Navigation -->
-  <nav class="lab-mobile-bar" id="lab-mobile-bar" aria-label="Mobile navigation">
-    <button type="button" class="lab-mb-tab active" data-view="pulse">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
-      <span id="mb-pulse">Pulse</span>
-    </button>
-    <button type="button" class="lab-mb-tab" data-view="archive">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="14" r="2.2"/><circle cx="15" cy="9" r="2.2"/><circle cx="17" cy="16" r="1.8"/><path d="M4 20V4m0 16h16"/></svg>
-      <span id="mb-archive">Map</span>
-    </button>
-    <button type="button" class="lab-mb-tab" data-view="scout">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6M8 11h6"/></svg>
-      <span id="mb-scout">Scout</span>
-    </button>
-    <button type="button" class="lab-mb-tab" data-view="gm">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h12l-3-3m3 3-3 3M20 17H8l3-3m-3 3 3 3"/></svg>
-      <span id="mb-gm">Arena</span>
-    </button>
-    <button type="button" class="lab-mb-tab" data-view="essays">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
-      <span id="mb-essays">Essays</span>
-    </button>
-  </nav>
-
-  <!-- Floating Custom Tooltip (Touch & Hover Friendly) -->
-  <div id="lab-tooltip" class="lab-tooltip" hidden></div>
-
-  <!-- Non-Blocking Toast -->
-  <div id="lab-toast" class="lab-toast" hidden role="status" aria-live="polite"></div>
-
-  <!-- WeChat-Friendly 1080x1350 PNG Share Studio Modal -->
-  <div id="lab-share-backdrop" class="lab-modal-backdrop" aria-hidden="true">
-    <div class="lab-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="lab-share-title">
-      <div class="lab-modal-head">
-        <strong id="lab-share-title">Share Poster (1080×1350)</strong>
-        <button type="button" class="lab-btn lab-btn-ghost" id="btn-lab-share-close" aria-label="Close">✕</button>
-      </div>
-      <div class="lab-modal-body">
-        <img id="lab-share-img" alt="Generated NBA PSI Intelligence Poster" />
-        <p id="lab-share-hint" class="lab-share-hint"></p>
-      </div>
-      <div class="lab-modal-foot">
-        <button type="button" class="lab-btn lab-btn-primary" id="btn-lab-share-dl">Download HD PNG (1080×1350)</button>
-      </div>
-    </div>
-  </div>
-
-  <script type="module" src="./lab.js"></script>
+  <noscript>
+    <meta http-equiv="refresh" content="0;url=../#v=live" />
+    <p><a href="../#v=live">Open NBA PSI Unified Platform →</a></p>
+  </noscript>
 </body>
 </html>

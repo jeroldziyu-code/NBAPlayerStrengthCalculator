@@ -209,6 +209,16 @@ function seasonMatchesFranchise(tmStr, targetCanon) {
   return splitCanonicalTeams(tmStr).includes(targetCanon);
 }
 
+function hasRealSeasonForTeam(player, yr, targetCanon) {
+  if (!player || !Number.isFinite(yr) || !targetCanon) return false;
+  if (Array.isArray(player.s) && player.s.length) {
+    return player.s.some((r) => Number(r?.[0]) === yr && seasonMatchesFranchise(r?.[2], targetCanon));
+  }
+  // Before Tier-2 seasons hydrate: only trust exact final-season team match
+  const maxRealYr = Number(player._to || player.to || 0);
+  return maxRealYr === yr && seasonMatchesFranchise(player.tm, targetCanon);
+}
+
 function seasonImpactScore(row) {
   const mp = Number(row?.[4] || 0);
   const rsZ = Number(row?.[12] || 0);
@@ -393,16 +403,24 @@ export function getHeadshotCandidates(
     const localUrl = hasLocalTeam(targetCanon) ? localPortraitUrl(id, targetCanon) : '';
     const archYrs = snid ? findTeamArchiveYears(id, player, targetCanon, preferYr, yearLo, yearHi) : [];
 
-    // Check if an explicit exact 2016+ year is verified (or live >= 2027)
+    // Check if an explicit exact 2016+ year is verified (or real live season for that exact team — never hypothetical trades or future Dynasty years!)
+    const hasVerifiedExact = Boolean(
+      verifiedPairs !== null &&
+      verifiedPairs.some((p) => p.yr === preferYr && p.tm === targetCanon)
+    );
+    const hasRealLiveTeamSeason = Boolean(
+      preferYr >= LIVE_UNVERIFIED_FLOOR &&
+      hasRealSeasonForTeam(player, preferYr, targetCanon)
+    );
     const exactCdnAllowed = Boolean(
       snid &&
       Number.isFinite(preferYr) &&
       preferYr >= ARCHIVE_MIN_SEASON &&
       preferYr <= ARCHIVE_MAX_SEASON &&
       (
-        verifiedPairs === null ||
-        preferYr >= LIVE_UNVERIFIED_FLOOR ||
-        verifiedPairs.some((p) => p.yr === preferYr && p.tm === targetCanon)
+        hasVerifiedExact ||
+        hasRealLiveTeamSeason ||
+        (verifiedPairs === null && hasRealSeasonForTeam(player, preferYr, targetCanon))
       )
     );
 
@@ -650,15 +668,45 @@ export function loadCanvasHeadshot(
   playerOrId,
   { ver = null, tm = null, decade = null, maxYear = null, timeoutMs = 1800, byId = null } = {}
 ) {
-  const { id } = normalizePlayerRef(playerOrId, byId);
-  if (!id || id.startsWith('live_') || !VALID_BBREF_RE.test(id)) {
-    return Promise.resolve(null);
-  }
+  const { id, player } = normalizePlayerRef(playerOrId, byId);
+  if (!id) return Promise.resolve(null);
   if (typeof Image === 'undefined') return Promise.resolve(null);
 
   const candidates = getHeadshotCandidates(playerOrId, { ver, tm, decade, maxYear, byId });
-  const localUrl = candidates.find((u) => isLocalPortraitUrl(u)) || '';
-  const brefUrl = `https://www.basketball-reference.com/req/202106291/images/headshots/${id}.jpg`;
+  let localUrl = candidates.find((u) => isLocalPortraitUrl(u)) || '';
+
+  // For default (unscoped) canvas cards (Live Pulse, Player Dossier, Scout, H2H, Top-10),
+  // prefer a same-origin cached WebP matching the player's latest team so 2026-27 stars & rookies
+  // render crisp CORS-free official jerseys without waiting on or falling back to stale BBRef photos.
+  if (!localUrl && !tm && !ver && !decade && !maxYear) {
+    const localTeams = getLocalArchiveTeams(id);
+    if (localTeams.length) {
+      let latestTm = '';
+      if (player?.tm) {
+        latestTm = canonicalFranchiseOf(player.tm);
+      } else if (Array.isArray(player?.s) && player.s.length) {
+        const lastRow = player.s.slice().sort((a, b) => Number(a[0]) - Number(b[0]))[player.s.length - 1];
+        const tms = splitCanonicalTeams(lastRow?.[2]);
+        latestTm = tms[tms.length - 1] || canonicalFranchiseOf(lastRow?.[2]);
+      } else {
+        const vp = getVerifiedSeasonalPairs(id);
+        if (vp && vp.length) {
+          latestTm = vp.slice().sort((a, b) => b.yr - a.yr)[0].tm;
+        }
+      }
+      if (latestTm && localTeams.includes(latestTm)) {
+        localUrl = localPortraitUrl(id, latestTm);
+      } else if (id.startsWith('live_') || MISSING_PIDS.has(id)) {
+        localUrl = localPortraitUrl(id, localTeams[0]);
+      }
+    }
+  }
+
+  const canUseBref = !id.startsWith('live_') && VALID_BBREF_RE.test(id) && !MISSING_PIDS.has(id);
+  if (!localUrl && !canUseBref) return Promise.resolve(null);
+  const brefUrl = canUseBref
+    ? `https://www.basketball-reference.com/req/202106291/images/headshots/${id}.jpg`
+    : '';
 
   const cacheKey = localUrl ? `${id}|${localUrl}` : id;
   if (CANVAS_IMG_CACHE.has(cacheKey)) return CANVAS_IMG_CACHE.get(cacheKey);
@@ -668,7 +716,7 @@ export function loadCanvasHeadshot(
       const localImg = await loadSingleCanvasImg(localUrl, timeoutMs, true);
       if (localImg) return localImg;
     }
-    if (!MISSING_PIDS.has(id)) {
+    if (brefUrl) {
       return loadSingleCanvasImg(brefUrl, timeoutMs, false);
     }
     return null;

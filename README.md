@@ -1,4 +1,4 @@
-# NBA Player Strength Calculator (`PSI v1.4`) & Simulation Lab
+# NBA PSI (`v3.0`) — Unified All-Time Rankings, Live Pulse & 5v5 Arena
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -10,11 +10,14 @@
 
 **Live App:** [https://nba-psi-calculator.netlify.app/](https://nba-psi-calculator.netlify.app/)
 
-An interactive, full-career **All-Time & Live NBA/ABA Player Strength Calculator** and **8-Man Experimental Simulation Lab** covering all **5,479 NBA, ABA, and BAA players (1947–2027)**.
+A unified, zero-build **NBA Basketball Intelligence & Experimental Arena Platform** (`5,479 NBA/ABA/BAA players`, `27,506 seasons`, `1947–2027`) built on the open **PSI v1.4** mathematical engine.
 
-Built around two focused goals:
-1. **Transparent All-Time Rankings:** Evaluate every player's *entire* professional career (peaks, playoffs, longevity, twilight seasons, and official NBA.com honors) with every parameter exposed and editable in the browser.
-2. **Experimental Basketball Scenarios (*"What if Player A teamed up with Player B?"*):** Test cross-era 8-man rotations (`5 Starters + 3 Substitutes`), exact single-season versions (`2000 Shaq + 2016 Curry`), full **82-game regular seasons (`1955–2027`)**, and **16-team Best-of-7 playoff brackets**—then feed simulated rings right back into the ranking model.
+Organized around **5 Unified Pillars** and a **Universal 4-Tab Player Profile Drawer**:
+1. **Rankings (`榜单`):** All-Time Leaderboard (`1947–2027` & Post-Merger `1976+`, Historical Time-Slider), **Single-Season Query Builder (`27,506` seasons)**, **2D Skill Map**, **30 Franchises Mt. Rushmore**, and **Draft Classes & All-Decade Teams**.
+2. **Live (`实况`):** Daily **2026–27** Morning Briefing (Live MVP Race, Title Equity `500× MC`, Official Scoreboard, Overnight Movers), Awards Race (All-NBA 1/2/3, DPOY, 6MOY), and All-Time Passing Watch.
+3. **Compare (`对比`):** **1v1 Formula Verdict**, **2–4 Player & Exact Single-Season Comparator**, and **Blind Resume ("Test Your Bias")** locked to the immutable official `PSI v1.4` baseline.
+4. **Arena (`竞技`):** **Spin-Draft 5v5 PK** (Fit-Aware AI GM, Local 2P Hot-Seat, Live Online 2P Rooms via Netlify Blobs `/api/room`, Async Fair-Seed Challenges), **8v8 Matchup & Duo Synergy Lab**, **Trade Machine**, **82-Game Season & Playoff Bracket (`1955–2027`)**, and **5-Year Dynasty Simulator**.
+5. **Studio (`工坊`):** **Weight Lab** (4-tab inspector, Watchlist, `300×` Monte Carlo Audit), **What-If Career Sandbox**, **Interactive Visual Data Essays**, and **4:30 Stop-Motion Film & Formula Spec** — plus a **13-Mode WeChat HD PNG Share Studio**.
 
 ---
 

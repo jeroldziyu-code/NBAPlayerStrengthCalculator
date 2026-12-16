@@ -745,6 +745,22 @@ export function recalculatePool(
   };
 }
 
+/**
+ * Non-mutating variant of recalculatePool for isolated sandboxes (e.g., Visual Essays).
+ * Shallow-clones player objects so global STATE.players / STATE.byId are never corrupted.
+ */
+export function recalculatePoolDetached(
+  allPlayers,
+  w,
+  scope = 'alltime',
+  includeLive = true,
+  hasLivePlayoffs = false,
+  opts = {}
+) {
+  const cloned = (allPlayers || []).map((p) => ({ ...p }));
+  return recalculatePool(cloned, w, scope, includeLive, hasLivePlayoffs, opts);
+}
+
 export function evaluateCustomPlayer(
   seasons,
   honorsObj,

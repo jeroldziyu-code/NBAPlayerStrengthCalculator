@@ -8,12 +8,12 @@
     "leaderboard": "chunks/leaderboard.1fb63f9b.json",
     "seasons_modern": "chunks/seasons_modern.4e4b46b1.json",
     "seasons_classic": "chunks/seasons_classic.ff692858.json",
-    "headshots": "chunks/headshots.b0359ffa.json"
+    "headshots": "chunks/headshots.aaad23d4.json"
   },
   "sizes": {
     "leaderboard": 1851753,
     "seasons_modern": 3155234,
     "seasons_classic": 748430,
-    "headshots": 108170
+    "headshots": 108806
   }
 }

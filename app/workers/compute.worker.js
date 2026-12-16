@@ -3,7 +3,7 @@
  * 1,000-series Matchup MC, 82-game Regular Seasons, and 100-season League MC.
  */
 
-import { recalculatePool, runMonteCarloRankIntervals } from '../engine.js';
+import { recalculatePool, recalculatePoolDetached, runMonteCarloRankIntervals } from '../engine.js';
 import {
   runLeagueMonteCarlo,
   runMonteCarlo5v5,
@@ -86,6 +86,29 @@ self.onmessage = (e) => {
       );
       self.postMessage({
         type: 'recompute_ok',
+        reqId,
+        benchmarks: res.benchmarks,
+        rows: compactRankedRows(res.ranked),
+      });
+      return;
+    }
+
+    if (type === 'recomputeDetached') {
+      const res = recalculatePoolDetached(
+        PLAYERS,
+        msg.weights,
+        msg.scope,
+        msg.includeLive,
+        msg.hasLivePlayoffs,
+        {
+          maxYear: msg.maxYear || null,
+          honorKeys: META?.honor_keys || null,
+          honorAvail: META?.honor_avail || null,
+          completedSeason: META?.completed_season || 2026,
+        }
+      );
+      self.postMessage({
+        type: 'recomputeDetached_ok',
         reqId,
         benchmarks: res.benchmarks,
         rows: compactRankedRows(res.ranked),

@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v24-0';
+const CACHE_VERSION = 'psi-v14-v30-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -16,34 +16,37 @@ const APP_SHELL_URLS = [
   './',
   './index.html',
   './styles.css',
+  './styles_pillars.css',
   './app.js',
+  './dataStore.js',
   './router.js',
   './engine.js',
+  './fitEngine.js',
   './headshots.js',
   './sim5v5.js',
   './i18n.js',
   './charts.js',
+  './sharePrimitives.js',
   './shareCard.js',
+  './shareLab.js',
   './views_dossier.js',
   './views_whatif.js',
   './views_extra.js',
   './views_sim.js',
   './views_rules.js',
+  './views_pulse.js',
+  './views_archive.js',
+  './views_compare_ext.js',
+  './views_draft.js',
+  './views_gm.js',
+  './views_essays.js',
   './workers/computeClient.js',
   './workers/compute.worker.js',
   './manifest.webmanifest',
   './favicon.svg',
   './lab/',
   './lab/index.html',
-  './lab/lab.css',
-  './lab/lab.js',
-  './lab/dataLab.js',
-  './lab/routerLab.js',
-  './lab/fitEngine.js',
-  './lab/views_pulse.js',
-  './lab/views_draft.js',
-  './lab/views_gm.js',
-  './lab/shareLab.js',
+  './lab/redirect.js',
 ];
 
 self.addEventListener('install', (event) => {
