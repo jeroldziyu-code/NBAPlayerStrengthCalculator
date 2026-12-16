@@ -547,3 +547,137 @@ export async function generateDynastyPosterDataUrl(dyn, startYear) {
 
   return canvas.toDataURL('image/png');
 }
+
+/* 7. SPIN-DRAFT 5V5 PK POSTER (1080 × 1350) */
+export async function generateDraftPkPosterDataUrl({
+  labelA,
+  labelB,
+  evalA,
+  evalB,
+  matchup,
+  seriesResult,
+  spinRule = 'franchise',
+  fitWeight = 0.28,
+}) {
+  try { await document.fonts.ready; } catch { /* ignore */ }
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const fitPct = Math.round(fitWeight * 100);
+  const modeSub = spinRule === 'team_year'
+    ? L(`Team × Year · ${fitPct}% Fit Weight`, `球队×年份 · ${fitPct}% 适配权重`)
+    : L(`Franchise Wheel · ${fitPct}% Fit Weight`, `队史转盘 · ${fitPct}% 适配权重`);
+  drawFrame(ctx, L('SPIN-DRAFT 5V5 PK', '转盘抽队 5v5 PK'), modeSub);
+
+  const pctA = (matchup.seriesProbA * 100).toFixed(1);
+  const pctB = (matchup.seriesProbB * 100).toFixed(1);
+  const favSide = matchup.seriesProbA >= 0.5 ? 'A' : 'B';
+
+  // Top Verdict Banner
+  ctx.fillStyle = C.ink; fillRR(ctx, 68, 174, W - 136, 176, 8);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#93C5FD'; ctx.font = `700 17px ${FONT_MONO}`;
+  ctx.fillText(
+    seriesResult
+      ? L('BEST-OF-7 PK SERIES FINAL VERDICT', '七场四胜 5v5 实战 PK 终局裁决')
+      : L('7-AXIS LINEUP FIT & SERIES WIN PROBABILITY', '七维阵容适配度与七战四胜胜率预测'),
+    W / 2, 214
+  );
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = isZh() ? `800 42px ${FONT_SANS}` : `800 50px ${FONT_DISPLAY}`;
+  const headline = seriesResult
+    ? `🏆 ${seriesResult.winner === 'A' ? labelA : labelB}  ${seriesResult.wA}–${seriesResult.wB}`
+    : `${favSide === 'A' ? labelA : labelB}  ${L('FAVORED', '占优')}  (${favSide === 'A' ? pctA : pctB}%)`;
+  clipText(ctx, headline, W / 2, 276, W - 180, 'center');
+
+  ctx.fillStyle = '#FCD34D'; ctx.font = `700 19px ${FONT_MONO}`;
+  const subline = seriesResult && seriesResult.mvp
+    ? `SERIES MVP: ${playerDisplayName(seriesResult.mvp.player)} (${seriesResult.mvp.ppg}p / ${seriesResult.mvp.rpg}r / ${seriesResult.mvp.apg}a)`
+    : `${labelA} ${matchup.totalPowerA.toFixed(1)} (${pctA}%)  vs.  ${labelB} ${matchup.totalPowerB.toFixed(1)} (${pctB}%)`;
+  clipText(ctx, subline, W / 2, 322, W - 180, 'center');
+
+  // Win Odds Ribbon
+  const barX = 68; const barY = 368; const barW = W - 136;
+  const wA = Math.max(24, (barW * matchup.seriesProbA));
+  ctx.fillStyle = C.blue; fillRR(ctx, barX, barY, wA - 3, 18, 5);
+  ctx.fillStyle = C.red; fillRR(ctx, barX + wA + 3, barY, barW - wA - 3, 18, 5);
+
+  // Side-by-Side 5-Man Lineups + Fit Grades
+  const SLOTS = ['PG', 'SG', 'SF', 'PF', 'C'];
+  const colW = (W - 136 - 24) / 2;
+  [
+    { x: 68, title: labelA, ev: evalA, col: C.blue },
+    { x: 68 + colW + 24, title: labelB, ev: evalB, col: C.red },
+  ].forEach((s) => {
+    ctx.fillStyle = C.surface; fillRR(ctx, s.x, 404, colW, 560, 6);
+    ctx.strokeStyle = C.border; ctx.lineWidth = 1.5; strokeRR(ctx, s.x, 404, colW, 560, 6);
+    ctx.fillStyle = s.col; ctx.fillRect(s.x, 404, colW, 6);
+
+    ctx.textAlign = 'left'; ctx.fillStyle = s.col;
+    ctx.font = isZh() ? `800 28px ${FONT_SANS}` : `800 34px ${FONT_DISPLAY}`;
+    clipText(ctx, s.title, s.x + 22, 452, colW - 120, 'left');
+    ctx.fillStyle = C.muted; ctx.font = `600 15px ${FONT_MONO}`;
+    ctx.fillText(`TAL ${s.ev.rawTalent.toFixed(1)} · FIT ${s.ev.fitIndex.toFixed(1)}`, s.x + 22, 480);
+
+    // Grade Medallion
+    ctx.fillStyle = s.ev.grade.bg; fillRR(ctx, s.x + colW - 84, 422, 62, 62, 8);
+    ctx.strokeStyle = s.ev.grade.color; ctx.lineWidth = 2; strokeRR(ctx, s.x + colW - 84, 422, 62, 62, 8);
+    ctx.textAlign = 'center'; ctx.fillStyle = s.ev.grade.color;
+    ctx.font = `800 34px ${FONT_DISPLAY}`;
+    ctx.fillText(s.ev.grade.grade, s.x + colW - 53, 464);
+
+    // 5 Slots
+    SLOTS.forEach((pos, idx) => {
+      const ry = 532 + idx * 78;
+      ctx.fillStyle = C.surfaceAlt; ctx.fillRect(s.x + 20, ry - 34, colW - 40, 1);
+      ctx.fillStyle = s.col; fillRR(ctx, s.x + 20, ry - 20, 44, 28, 4);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF'; ctx.font = `800 15px ${FONT_MONO}`;
+      ctx.fillText(pos, s.x + 42, ry - 1);
+
+      const inst = s.ev.starters[idx];
+      if (inst) {
+        ctx.textAlign = 'left'; ctx.fillStyle = C.ink;
+        ctx.font = isZh() ? `700 21px ${FONT_SANS}` : `700 23px ${FONT_DISPLAY}`;
+        clipText(ctx, playerDisplayName(inst.player), s.x + 74, ry - 1, colW - 154, 'left');
+        ctx.fillStyle = C.subtle; ctx.font = `600 14px ${FONT_MONO}`;
+        clipText(ctx, `${inst.verLabel || ''} · ${inst.ppg.toFixed(1)}p/${inst.rpg.toFixed(1)}r/${inst.apg.toFixed(1)}a`, s.x + 74, ry + 22, colW - 154, 'left');
+        ctx.textAlign = 'right'; ctx.fillStyle = s.col; ctx.font = `800 20px ${FONT_MONO}`;
+        ctx.fillText(inst.pkScore.toFixed(1), s.x + colW - 22, ry + 4);
+      }
+    });
+
+    // Bottom mini 5-axis summary
+    ctx.fillStyle = C.bg; fillRR(ctx, s.x + 20, 900, colW - 40, 46, 5);
+    ctx.textAlign = 'center'; ctx.fillStyle = C.ink; ctx.font = `700 14px ${FONT_MONO}`;
+    const ax = s.ev.axes;
+    ctx.fillText(`USG ${ax.usage} · SPC ${ax.spacing} · DEF ${ax.defense} · PM ${ax.playmaking} · POS ${ax.structure}`, s.x + colW / 2, 928);
+  });
+
+  // Bottom Axis 7 Tactical Counter Box
+  const y3 = 986;
+  ctx.fillStyle = C.surface; fillRR(ctx, 68, y3, W - 136, 224, 6);
+  ctx.strokeStyle = C.border; ctx.lineWidth = 1.5; strokeRR(ctx, 68, y3, W - 136, 224, 6);
+  ctx.fillStyle = C.gold; ctx.fillRect(68, y3, W - 136, 4);
+
+  ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = `800 24px ${FONT_DISPLAY}`;
+  ctx.fillText(L('AXIS 7 · HEAD-TO-HEAD TACTICAL COUNTER VERDICT', '第七维 · 对手针对性战术克制裁决'), 94, y3 + 42);
+
+  const counters = (matchup.counters || []).slice(0, 3);
+  if (counters.length) {
+    counters.forEach((c, i) => {
+      const ry = y3 + 92 + i * 44;
+      const badgeCol = c.side === 'A' ? C.blue : C.red;
+      ctx.fillStyle = badgeCol; fillRR(ctx, 94, ry - 20, 128, 28, 4);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF'; ctx.font = `800 14px ${FONT_MONO}`;
+      clipText(ctx, `${c.side === 'A' ? labelA : labelB} +${Math.abs(c.val).toFixed(1)}`, 158, ry - 1, 120, 'center');
+      ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = `600 19px ${FONT_SANS}`;
+      clipText(ctx, c.text, 236, ry - 1, W - 330, 'left');
+    });
+  } else {
+    ctx.fillStyle = C.muted; ctx.font = `600 20px ${FONT_SANS}`;
+    ctx.fillText(L('Balanced scheme matchup — decided by 5-man chemistry and execution.', '双方阵型攻防均衡 — 胜负由五人默契度与球星硬解决定。'), 94, y3 + 114);
+  }
+
+  return canvas.toDataURL('image/png');
+}

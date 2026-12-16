@@ -5,6 +5,15 @@ const VALID_VIEWS = new Set(['pulse', 'archive', 'scout', 'gm', 'essays']);
 export function encodeLabHash(state) {
   const params = new URLSearchParams();
   const v = VALID_VIEWS.has(state.view) ? state.view : 'pulse';
+
+  if (v === 'gm' && (state.gmTab || 'draft') === 'draft') {
+    params.set('v', 'draft');
+    if (state.draft?.opponentMode === 'online' && state.draft?.roomCode) {
+      params.set('room', state.draft.roomCode);
+    }
+    return `#${params.toString()}`;
+  }
+
   if (v !== 'pulse') params.set('v', v);
 
   if (v === 'pulse' && state.pulseTab && state.pulseTab !== 'overview') {
@@ -18,7 +27,7 @@ export function encodeLabHash(state) {
     if (state.scoutTab === 'profile' && state.scoutId) params.set('id', state.scoutId);
     if (state.scoutTab === 'multi' && state.multiIds?.length) params.set('ids', state.multiIds.join(','));
   } else if (v === 'gm') {
-    if (state.gmTab && state.gmTab !== 'trade') params.set('tab', state.gmTab);
+    if (state.gmTab) params.set('tab', state.gmTab);
     if (state.gmYear) params.set('yr', String(state.gmYear));
     if (state.tradeTeamA) params.set('ta', state.tradeTeamA);
     if (state.tradeTeamB) params.set('tb', state.tradeTeamB);
@@ -37,9 +46,26 @@ export function decodeLabHash(hashStr) {
   const p = new URLSearchParams(clean);
   const out = {};
   const v = p.get('v');
-  if (VALID_VIEWS.has(v)) out.view = v;
+  if (v === 'draft') {
+    out.view = 'gm';
+    out.tab = 'draft';
+  } else if (VALID_VIEWS.has(v)) {
+    out.view = v;
+  }
   const tab = p.get('tab');
   if (tab) out.tab = tab;
+  const room = p.get('room');
+  if (room && /^[A-Z0-9]{4,8}$/i.test(room.trim())) {
+    out.roomCode = room.trim().toUpperCase();
+    out.view = 'gm';
+    out.tab = 'draft';
+  }
+  const chal = p.get('chal');
+  if (chal && /^[A-Za-z0-9_-]{20,600}$/.test(chal)) {
+    out.challenge = chal;
+    out.view = 'gm';
+    out.tab = 'draft';
+  }
   const sp = p.get('sp');
   if (sp) out.scatterPreset = sp;
   const ss = p.get('ss');

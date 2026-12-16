@@ -401,5 +401,96 @@ class TestV20IntelligenceLabContracts(unittest.TestCase):
         self.assertIn("app/data/aging_curves.json", wf_yml)
 
 
+class TestV21SpinDraftPkAndRoomApi(unittest.TestCase):
+    def test_v21_files_and_netlify_blobs_contract(self):
+        self.assertTrue((ROOT / "app" / "lab" / "fitEngine.js").exists())
+        self.assertTrue((ROOT / "app" / "lab" / "views_draft.js").exists())
+
+        pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+        self.assertIn("@netlify/blobs", pkg.get("dependencies", {}))
+
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        self.assertIn("[functions]", toml_txt)
+        self.assertIn('directory = "netlify/functions"', toml_txt)
+
+        fn_txt = (ROOT / "netlify" / "functions" / "room.mjs").read_text(encoding="utf-8")
+        self.assertIn("consistency: 'strong'", fn_txt)
+        self.assertIn("path: '/api/room'", fn_txt)
+        self.assertIn("onlyIfNew: true", fn_txt)
+        self.assertIn("409", fn_txt)
+
+    def test_v21_local_room_api_full_lifecycle(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import launch_calculator as lc
+
+        # 1. Health check
+        st, res = lc.handle_local_room_api("GET", "")
+        self.assertEqual(st, 200)
+        self.assertTrue(res["ok"] and res["available"])
+
+        # 2. Create room
+        st, created = lc.handle_local_room_api("POST", "", {
+            "action": "create", "mode": "franchise", "turnMode": "simultaneous", "fitWeight": 0.30, "name": "HostZiyu"
+        })
+        self.assertEqual(st, 200)
+        code = created["code"]
+        tok_a = created["token"]
+        self.assertEqual(created["side"], "A")
+        self.assertEqual(len(code), 4)
+        self.assertAlmostEqual(created["room"]["fitWeight"], 0.30, places=2)
+
+        # 3. Join as Player B, then third client becomes spectator
+        st, joined_b = lc.handle_local_room_api("POST", "", {"action": "join", "code": code, "name": "FriendB"})
+        self.assertEqual(st, 200)
+        self.assertEqual(joined_b["side"], "B")
+        tok_b = joined_b["token"]
+        self.assertTrue(joined_b["room"]["sideB"]["joined"])
+
+        st, spec = lc.handle_local_room_api("POST", "", {"action": "join", "code": code})
+        self.assertEqual(st, 200)
+        self.assertEqual(spec["side"], "spectator")
+
+        # 4. Player A drafts MJ -> succeeds; Player B tries duplicate MJ -> 409 conflict!
+        st, sync_a = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [None, {"id": "jordami01", "ver": 1996, "tm": "CHI"}, None, None, None],
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(sync_a["room"]["sideA"]["roster"][1]["id"], "jordami01")
+
+        st, dup_b = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_b,
+            "roster": [None, {"id": "jordami01", "ver": 1991, "tm": "CHI"}, None, None, None],
+        })
+        self.assertEqual(st, 409)
+        self.assertEqual(dup_b["duplicateId"], "jordami01")
+
+        # 5. Unauthorized token rejected with 403
+        st, _ = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": "badtoken",
+            "roster": [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None],
+        })
+        self.assertEqual(st, 403)
+
+        # 6. Player B drafts unique Curry -> 200; GET reflects both sides
+        st, _ = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_b,
+            "roster": [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None],
+        })
+        self.assertEqual(st, 200)
+        st, snap = lc.handle_local_room_api("GET", f"code={code}")
+        self.assertEqual(st, 200)
+        self.assertEqual(snap["room"]["sideA"]["roster"][1]["id"], "jordami01")
+        self.assertEqual(snap["room"]["sideB"]["roster"][0]["id"], "curryst01")
+
+        # 7. Rematch resets both rosters & increments rematchCount
+        st, rem = lc.handle_local_room_api("POST", "", {"action": "rematch", "code": code, "token": tok_a})
+        self.assertEqual(st, 200)
+        self.assertEqual(rem["room"]["rematchCount"], 1)
+        self.assertEqual(rem["room"]["sideA"]["roster"], [None, None, None, None, None])
+        self.assertEqual(rem["room"]["sideB"]["roster"], [None, None, None, None, None])
+
+
 if __name__ == "__main__":
     unittest.main()

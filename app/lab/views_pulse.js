@@ -307,6 +307,7 @@ export function renderPulseView(container, state, cb) {
         )}</p>
       </div>
       <div class="ed-actions">
+        <button type="button" class="lab-btn lab-btn-red" id="btn-launch-draft-pk">🏀 ${L('Spin-Draft 5v5 PK →', '转盘抽队 5v5 PK →')}</button>
         <button type="button" class="lab-btn lab-btn-primary" id="btn-pulse-poster">${L('Morning Pulse Poster', '生成早报海报')}</button>
       </div>
     </div>
@@ -332,4 +333,5 @@ export function renderPulseView(container, state, cb) {
     el.addEventListener('click', () => cb.openScout(el.dataset.scoutId))
   );
   document.getElementById('btn-pulse-poster')?.addEventListener('click', () => cb.sharePulsePoster());
+  document.getElementById('btn-launch-draft-pk')?.addEventListener('click', () => cb.openDraftArena?.());
 }

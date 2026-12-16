@@ -16,6 +16,7 @@ import {
   simulateRegularSeason,
 } from '../sim5v5.js';
 import { FRANCHISE_ZH, L, isZh, playerDisplayName } from '../i18n.js';
+import { renderDraftArena, stopDraftTimers } from './views_draft.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -214,7 +215,8 @@ function ensureGmLeague(state) {
 
 export function renderGmView(container, state, cb) {
   ensureGmLeague(state);
-  const tab = state.gmTab || 'trade';
+  const tab = state.gmTab || 'draft';
+  if (tab !== 'draft') stopDraftTimers();
   const maxYr = state.data.db.meta?.live?.season || 2027;
   const quickYrs = [1986, 1996, 2001, 2012, 2017, 2023, maxYr];
   const allYrs = [];
@@ -222,7 +224,9 @@ export function renderGmView(container, state, cb) {
 
   let bodyHtml = '';
 
-  if (tab === 'trade') {
+  if (tab === 'draft') {
+    bodyHtml = `<div id="draft-arena-mount"></div>`;
+  } else if (tab === 'trade') {
     const teamA = state.gmLeague.find((t) => t.tm === state.tradeTeamA) || state.gmLeague[0];
     const teamB = state.gmLeague.find((t) => t.tm === state.tradeTeamB) || state.gmLeague[1];
     const setA = new Set(state.tradeOutA || []);
@@ -448,16 +452,24 @@ export function renderGmView(container, state, cb) {
   container.innerHTML = `
     <div class="ed-hero">
       <div>
-        <div class="ed-kicker">${L('GM SCENARIO STUDIO · 1955–2027', '总经理实验推演室 · 1955–2027')}</div>
-        <h1 class="ed-title">${L('Trade Impact Machine & 5-Year Mini-Dynasty', '交易影响模拟器与五年王朝沙盒')}</h1>
-        <p class="ed-lead">${L(
-          'Simulate blockbuster trades in live 2027 or any historical season (1955–2027), measure exact win & championship equity swings, then carry your traded team through a 5-year aging-curve dynasty.',
-          '在 2027 实时赛季或任意历史年份模拟重磅交易，量化胜场、化学反应与夺冠概率变动，并一键将交易后阵容带入 5 年衰老曲线王朝推演。'
-        )}</p>
+        <div class="ed-kicker">${L('5V5 ARENA & GM SCENARIO STUDIO · 1955–2027', '5v5 选秀对战竞技场与总经理推演室 · 1955–2027')}</div>
+        <h1 class="ed-title">${tab === 'draft'
+          ? L('Spin-the-Wheel 5v5 Draft PK Arena', '转盘抽队 5v5 选秀实战 PK 竞技场')
+          : L('Trade Impact Machine & 5-Year Mini-Dynasty', '交易影响模拟器与五年王朝沙盒')}</h1>
+        <p class="ed-lead">${tab === 'draft'
+          ? L(
+              'Spin NBA franchises (or exact Team × Year rosters), lock 5 positions (PG–C), and battle live online, locally, or vs. Smart AI GM under the 7-Axis Lineup Fit Engine.',
+              '转动 30 支球队转盘（或硬核球队 × 年份双转盘），锁定五大首发位置，通过实时在线房间、双人同屏或挑战 AI 总经理，在七维阵容适配度引擎下展开 5v5 终极 PK。'
+            )
+          : L(
+              'Simulate blockbuster trades in live 2027 or any historical season (1955–2027), measure exact win & championship equity swings, then carry your traded team through a 5-year aging-curve dynasty.',
+              '在 2027 实时赛季或任意历史年份模拟重磅交易，量化胜场、化学反应与夺冠概率变动，并一键将交易后阵容带入 5 年衰老曲线王朝推演。'
+            )}</p>
       </div>
     </div>
 
     <div class="subtabs" role="tablist">
+      <button type="button" class="subtab ${tab === 'draft' ? 'active' : ''}" data-gmtab="draft">🏀 ${L('Spin-Draft 5v5 PK', '转盘抽队 5v5 PK')}</button>
       <button type="button" class="subtab ${tab === 'trade' ? 'active' : ''}" data-gmtab="trade">${L('What-If Trade Machine', '重磅交易影响模拟')}</button>
       <button type="button" class="subtab ${tab === 'dynasty' ? 'active' : ''}" data-gmtab="dynasty">${L('5-Year Mini-Dynasty Lab', '5 年王朝模拟沙盒')}</button>
     </div>
@@ -472,7 +484,10 @@ export function renderGmView(container, state, cb) {
     })
   );
 
-  if (tab === 'trade') {
+  if (tab === 'draft') {
+    const mount = document.getElementById('draft-arena-mount');
+    if (mount) renderDraftArena(mount, state, cb);
+  } else if (tab === 'trade') {
     const changeYear = (yr) => {
       state.gmYear = Number(yr);
       state.gmLeague = null;

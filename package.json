@@ -1,0 +1,9 @@
+{
+  "name": "nba-psi-calculator",
+  "version": "2.1.0",
+  "private": true,
+  "description": "NBA Player Strength Calculator (PSI v1.4) & Basketball Intelligence Lab — Netlify Functions dependency manifest",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}

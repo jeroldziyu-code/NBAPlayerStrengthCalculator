@@ -3,6 +3,10 @@
 [build]
   publish = "app"
 
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
 # 1. Broad /data/* default (manifest.json, live_status.json, rank_history.json)
 [[headers]]
   for = "/data/*"

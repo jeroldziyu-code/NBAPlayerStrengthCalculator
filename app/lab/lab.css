@@ -660,6 +660,556 @@ a:hover { text-decoration: underline; }
 .roster-check-row.selected { background: var(--blue-soft); border-color: var(--blue); }
 .roster-check-row.selected-b { background: var(--red-soft); border-color: var(--red); }
 
+/* ===================================================
+   SPIN-DRAFT 5V5 PK ARENA & 7-AXIS FIT TELEMETRY
+   =================================================== */
+.draft-controls-sheet {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+.draft-ctrl-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+.draft-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.draft-seg {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+}
+.draft-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.draft-seg-btn:hover { color: var(--ink); }
+.draft-seg-btn.active { background: var(--ink); color: #FFFFFF; }
+.draft-seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.draft-slider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--surface-alt);
+}
+.draft-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 440px;
+  min-width: 220px;
+}
+.draft-slider-wrap input[type="range"] {
+  flex: 1;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.draft-room-strip {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.draft-room-code-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draft-room-code-box strong {
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  color: var(--blue);
+}
+.draft-challenge-banner {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  color: var(--gold-text);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* Broadcast Slot-Machine Wheel Stage */
+.draft-wheel-stage {
+  margin-bottom: 18px;
+}
+.draft-turn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--surface-alt);
+  font-size: 13.5px;
+}
+.draft-turn-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+.draft-turn-dot.is-live {
+  background: var(--red);
+  box-shadow: 0 0 0 4px rgba(200, 16, 46, 0.18);
+}
+.draft-ai-ticker {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding: 3px 9px;
+  border-radius: 4px;
+}
+
+.draft-drum-arena {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.draft-drum-bezel {
+  position: relative;
+  flex: 1;
+  min-width: 280px;
+  min-height: 116px;
+  background: var(--ink);
+  color: #FFFFFF;
+  border-radius: 8px;
+  padding: 18px 24px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.35);
+}
+.draft-drum-stripe {
+  width: 8px;
+  align-self: stretch;
+  border-radius: 4px;
+  flex-shrink: 0;
+  transition: background-color 0.08s linear;
+}
+.draft-drum-pointer-top,
+.draft-drum-pointer-bot {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: #FCD34D;
+  line-height: 1;
+  pointer-events: none;
+}
+.draft-drum-pointer-top { top: 4px; }
+.draft-drum-pointer-bot { bottom: 4px; }
+.draft-drum-readout { flex: 1; min-width: 0; }
+.draft-drum-code {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 56px;
+  line-height: 0.94;
+  letter-spacing: 0.05em;
+  color: #FFFFFF;
+}
+.draft-drum-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.82);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.draft-drum-divider {
+  width: 1px;
+  align-self: stretch;
+  background: rgba(255, 255, 255, 0.18);
+}
+.draft-drum-year-box {
+  text-align: center;
+  min-width: 112px;
+}
+.draft-drum-year {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 46px;
+  line-height: 1;
+  color: #FCD34D;
+}
+.draft-wheel-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 210px;
+}
+.draft-spin-cta {
+  height: 46px;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+}
+
+/* Candidate Picker Drawer */
+.draft-candidates-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1.5px solid var(--border);
+}
+.draft-cand-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.draft-cand-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draft-pos-pills {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.draft-pos-pill {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.draft-pos-pill.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+}
+.draft-target-slot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+.draft-slot-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.draft-slot-btn.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+}
+.draft-slot-btn.locked {
+  background: var(--surface-alt);
+  color: var(--subtle);
+  cursor: not-allowed;
+}
+
+.draft-cand-list {
+  max-height: 350px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.draft-cand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--surface-alt);
+}
+.draft-cand-row:last-child { border-bottom: 0; }
+.draft-cand-row:hover { background: rgba(29, 66, 138, 0.03); }
+.draft-cand-info { min-width: 200px; flex: 1; }
+.draft-cand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Dual 5-Man Locked Boards + 7-Axis Fit Telemetry */
+.draft-boards-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+.draft-board-card.is-active-turn {
+  box-shadow: 0 0 0 2px rgba(29, 66, 138, 0.16);
+}
+.draft-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--surface-alt);
+}
+.draft-team-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.fit-grade-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 54px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1.5px solid;
+  flex-shrink: 0;
+}
+.fit-grade-k {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.fit-grade-v {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 0.95;
+}
+
+.draft-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.draft-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.draft-slot-row.is-empty {
+  border-style: dashed;
+  background: var(--bg);
+}
+.draft-slot-pos {
+  width: 34px;
+  height: 26px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--surface-alt);
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.draft-slot-pos.is-a { background: var(--blue-soft); color: var(--blue); }
+.draft-slot-pos.is-b { background: var(--red-soft); color: var(--red); }
+.draft-slot-placeholder {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--subtle);
+}
+.draft-slot-main { flex: 1; min-width: 0; }
+.draft-slot-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+}
+.draft-slot-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.draft-slot-score {
+  text-align: right;
+  flex-shrink: 0;
+}
+.draft-slot-score strong { display: block; font-size: 15px; line-height: 1.05; }
+.draft-slot-score span { font-size: 9.5px; color: var(--subtle); text-transform: uppercase; }
+
+.draft-fit-telemetry {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--surface-alt);
+}
+.fit-axes-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fit-axis-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 30px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.fit-axis-lbl {
+  font-weight: 700;
+  color: var(--muted);
+}
+.fit-axis-track {
+  height: 7px;
+  background: var(--surface-alt);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.fit-axis-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.25s ease;
+}
+.fit-axis-val {
+  text-align: right;
+  font-weight: 800;
+}
+.fit-notes-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+.fit-note-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.fit-note-chip.is-pos { background: var(--green-soft); color: var(--green); }
+.fit-note-chip.is-neg { background: var(--red-soft); color: var(--red); }
+
+/* Post-Draft 5v5 PK Verdict Stage */
+.draft-verdict-stage {
+  margin-bottom: 18px;
+}
+.pk-odds-ribbon {
+  margin-top: 4px;
+}
+.pk-odds-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.pk-odds-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-alt);
+  gap: 2px;
+}
+.pk-odds-fill-a { background: var(--blue); transition: width 0.25s ease; }
+.pk-odds-fill-b { background: var(--red); transition: width 0.25s ease; }
+.pk-breakdown-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+.pk-counters-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pk-counter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.pk-series-result {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1.5px solid var(--border);
+}
+.pk-series-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 7px;
+  color: #FFFFFF;
+}
+.pk-series-banner.is-a { background: linear-gradient(120deg, var(--blue), #0D1526); }
+.pk-series-banner.is-b { background: linear-gradient(120deg, var(--red), #0D1526); }
+
 /* Tooltip, Toast, Loading, Share Modal */
 .lab-tooltip {
   position: fixed;
@@ -794,7 +1344,14 @@ a:hover { text-decoration: underline; }
   .ed-title { font-size: 28px; }
   .kpi-strip { grid-template-columns: 1fr 1fr; }
   .kpi-cell { border-bottom: 1px solid var(--surface-alt); }
-  .grid-2, .grid-3, .blind-grid, .trade-grid { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .blind-grid, .trade-grid, .draft-boards-grid { grid-template-columns: 1fr; }
+  .draft-drum-bezel { min-width: 0; padding: 14px 14px; gap: 12px; }
+  .draft-drum-code { font-size: 42px; }
+  .draft-drum-year { font-size: 34px; }
+  .draft-wheel-btns { width: 100%; min-width: 0; }
+  .draft-seg { flex-wrap: wrap; }
+  .draft-cand-actions { width: 100%; justify-content: flex-end; }
+  .draft-ai-ticker { margin-left: 0; width: 100%; }
   .lab-skel-grid { grid-template-columns: 1fr; }
   .essay-article { padding: 20px 16px; }
   .essay-article h2 { font-size: 32px; }

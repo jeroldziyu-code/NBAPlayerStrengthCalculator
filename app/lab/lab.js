@@ -7,9 +7,11 @@ import { renderPulseView } from './views_pulse.js';
 import { renderArchiveView } from './views_archive.js';
 import { BLIND_MATCHUPS, renderScoutView } from './views_scout.js';
 import { renderGmView } from './views_gm.js';
+import { createInitialDraftState, decodeChallengePayload, stopDraftTimers } from './views_draft.js';
 import { renderEssaysView } from './views_essays.js';
 import {
   generateBlindPosterDataUrl,
+  generateDraftPkPosterDataUrl,
   generateDynastyPosterDataUrl,
   generatePulsePosterDataUrl,
   generateScatterPosterDataUrl,
@@ -50,7 +52,8 @@ const STATE = {
     choice: null,
     history: [],
   },
-  gmTab: 'trade',
+  gmTab: 'draft',
+  draft: createInitialDraftState(),
   gmYear: 2027,
   gmLeague: null,
   gmLeagueYear: null,
@@ -117,12 +120,12 @@ function syncChromeLabels() {
   setTxt('tab-pulse', L('Live Pulse', '赛季脉搏'));
   setTxt('tab-archive', L('Archive & Map', '历史图谱'));
   setTxt('tab-scout', L('Scout & Blind', '球探盲测'));
-  setTxt('tab-gm', L('GM Studio', '总经理室'));
+  setTxt('tab-gm', L('Arena & GM', '对战与GM'));
   setTxt('tab-essays', L('Essays', '数据专题'));
   setTxt('mb-pulse', L('Pulse', '脉搏'));
   setTxt('mb-archive', L('Map', '图谱'));
   setTxt('mb-scout', L('Scout', '球探'));
-  setTxt('mb-gm', L('GM', '交易'));
+  setTxt('mb-gm', L('Arena', '对战'));
   setTxt('mb-essays', L('Essays', '专题'));
   setTxt('lbl-back-calc', L('Calculator', '计算器'));
   setTxt('lbl-copy-link', L('Link', '链接'));
@@ -199,9 +202,14 @@ function closeShareModal() {
 
 const callbacks = {
   rerender: () => renderActiveView(),
+  showToast,
   showTooltip,
   moveTooltip,
   hideTooltip,
+  openDraftArena: () => {
+    STATE.gmTab = 'draft';
+    switchView('gm');
+  },
   openScout: (pid) => {
     STATE.scoutId = pid;
     STATE.scoutTab = 'profile';
@@ -243,12 +251,19 @@ const callbacks = {
       L(`${dyn.focusTm} 5-Year Dynasty Poster`, `${dyn.focusTm} 五年王朝海报`),
       `nba_psi_dynasty_${dyn.focusTm}_${startYear}.png`
     ),
+  shareDraftPkPoster: (payload) =>
+    openShareModal(
+      () => generateDraftPkPosterDataUrl(payload),
+      L('Spin-Draft 5v5 PK Verdict Poster', '转盘抽队 5v5 PK 裁决海报'),
+      'nba_psi_spin_draft_pk.png'
+    ),
 };
 
 function renderActiveView() {
   if (!STATE.data) return;
   hideTooltip();
   const v = STATE.view;
+  if (v !== 'gm' || (STATE.gmTab || 'draft') !== 'draft') stopDraftTimers();
   document.querySelectorAll('.lab-tab, .lab-mb-tab').forEach((b) => {
     const act = b.dataset.view === v;
     b.classList.toggle('active', act);
@@ -300,6 +315,28 @@ function applyRouteFromHash() {
   if (route.tradeTeamA) { STATE.tradeTeamA = route.tradeTeamA; STATE.dynasty.focusTm = route.tradeTeamA; }
   if (route.tradeTeamB) STATE.tradeTeamB = route.tradeTeamB;
   if (route.essayId) STATE.essayId = route.essayId;
+  if (route.roomCode) {
+    STATE.view = 'gm';
+    STATE.gmTab = 'draft';
+    STATE.draft.opponentMode = 'online';
+    STATE.draft.pendingJoinCode = route.roomCode;
+  } else if (route.challenge) {
+    const parsed = decodeChallengePayload(route.challenge);
+    if (parsed) {
+      STATE.view = 'gm';
+      STATE.gmTab = 'draft';
+      Object.assign(STATE.draft, createInitialDraftState(), {
+        opponentMode: 'ai',
+        spinRule: parsed.spinRule,
+        fitWeight: parsed.fitWeight,
+        ruleset: parsed.ruleset,
+        seed: parsed.seed,
+        nameA: parsed.fromName,
+        rosterA: parsed.rosterA,
+        challengeInfo: { fromName: parsed.fromName, lockedSide: 'A', seed: parsed.seed },
+      });
+    }
+  }
 }
 
 async function init() {

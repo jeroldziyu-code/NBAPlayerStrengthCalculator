@@ -18,6 +18,8 @@ import datetime as dt
 import http.server
 import json
 import os
+import re
+import secrets
 import signal
 import socketserver
 import sys
@@ -48,6 +50,259 @@ SYNC_STATE = {
     "auto_sync_interval_sec": AUTO_SYNC_INTERVAL_SEC,
     "next_check_utc": None,
 }
+
+# Local in-memory mirror of Netlify Blobs `/api/room` for Spin-Draft 5v5 PK multiplayer testing
+ROOMS_LOCK = threading.Lock()
+ROOMS_STORE: dict[str, dict] = {}
+ROOM_TTL_MS = 24 * 60 * 60 * 1000
+ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _room_clean_code(raw: str | None) -> str:
+    s = str(raw or "").strip().upper()
+    return s if re.match(r"^[A-Z0-9]{4,8}$", s) else ""
+
+
+def _room_sanitize_name(raw: object, fallback: str) -> str:
+    s = str(raw or "").strip()[:24]
+    return s or fallback
+
+
+def _room_sanitize_roster(arr: object) -> list:
+    out: list = [None, None, None, None, None]
+    if not isinstance(arr, list):
+        return out
+    for i in range(min(5, len(arr))):
+        x = arr[i]
+        if isinstance(x, dict) and isinstance(x.get("id"), str) and re.match(r"^[a-z0-9_]+$", x["id"], re.I):
+            raw_ver = x.get("ver")
+            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool):
+                ver: object = raw_ver
+            elif raw_ver == "career":
+                ver = "career"
+            elif re.match(r"^\d{4}$", str(raw_ver or "")):
+                ver = int(str(raw_ver))
+            else:
+                ver = "prime"
+            tm = x.get("tm")
+            out[i] = {"id": x["id"], "ver": ver, "tm": tm[:6] if isinstance(tm, str) else ""}
+    return out
+
+
+def _room_sanitize_spin(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    tm = str(raw.get("tm") or "").upper()
+    if not re.match(r"^[A-Z]{2,4}$", tm):
+        return None
+    yr_raw = raw.get("year")
+    try:
+        yr = int(yr_raw) if yr_raw is not None else None
+    except (TypeError, ValueError):
+        yr = None
+    return {"tm": tm, "year": yr, "spinning": bool(raw.get("spinning"))}
+
+
+def _room_public_side(side: dict | None) -> dict:
+    if not side:
+        return {"joined": False, "name": "", "roster": [None, None, None, None, None], "spin": None, "rerollsLeft": 1, "updatedAt": 0}
+    return {
+        "joined": bool(side.get("joined")),
+        "name": side.get("name", ""),
+        "roster": _room_sanitize_roster(side.get("roster")),
+        "spin": side.get("spin"),
+        "rerollsLeft": side.get("rerollsLeft", 1),
+        "updatedAt": side.get("updatedAt", 0),
+    }
+
+
+def _room_compute_view(entry: dict) -> dict:
+    meta = entry["meta"]
+    pub_a = _room_public_side(entry.get("sideA"))
+    pub_b = _room_public_side(entry.get("sideB"))
+    cnt_a = sum(1 for x in pub_a["roster"] if x)
+    cnt_b = sum(1 for x in pub_b["roster"] if x)
+    turn = "both"
+    if meta["turnMode"] == "alternating":
+        if cnt_a >= 5 and cnt_b >= 5:
+            turn = "done"
+        elif cnt_a <= cnt_b:
+            turn = "A"
+        else:
+            turn = "B"
+    elif cnt_a >= 5 and cnt_b >= 5:
+        turn = "done"
+    return {
+        "code": meta["code"],
+        "mode": meta["mode"],
+        "turnMode": meta["turnMode"],
+        "fitWeight": meta["fitWeight"],
+        "ruleset": meta["ruleset"],
+        "seed": meta["seed"],
+        "rematchCount": meta.get("rematchCount", 0),
+        "turn": turn,
+        "sideA": pub_a,
+        "sideB": pub_b,
+        "updatedAt": max(meta.get("updatedAt", 0), pub_a["updatedAt"], pub_b["updatedAt"]),
+    }
+
+
+def handle_local_room_api(method: str, query_str: str, body: dict | None = None) -> tuple[int, dict]:
+    """Thread-safe local mirror of netlify/functions/room.mjs (/api/room)."""
+    now = int(time.time() * 1000)
+    with ROOMS_LOCK:
+        # Opportunistic TTL pruning
+        expired = [k for k, v in ROOMS_STORE.items() if v["meta"].get("expiresAt", 0) < now]
+        for k in expired:
+            ROOMS_STORE.pop(k, None)
+
+        if method == "GET":
+            qs = urllib.parse.parse_qs(query_str)
+            code = _room_clean_code((qs.get("code") or [""])[0])
+            if not code:
+                return 200, {"ok": True, "available": True, "provider": "local-memory"}
+            entry = ROOMS_STORE.get(code)
+            if not entry:
+                return 404, {"error": "Room not found or expired"}
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
+
+        if method != "POST":
+            return 405, {"error": "Method not allowed"}
+
+        payload = body if isinstance(body, dict) else {}
+        action = str(payload.get("action") or "")
+
+        if action == "create":
+            code = ""
+            for _ in range(8):
+                cand = "".join(secrets.choice(ROOM_CODE_ALPHABET) for _ in range(4))
+                if cand not in ROOMS_STORE:
+                    code = cand
+                    break
+            if not code:
+                return 503, {"error": "Could not allocate unique room code, retry"}
+            try:
+                fw = float(payload.get("fitWeight", 0.28))
+            except (TypeError, ValueError):
+                fw = 0.28
+            fw = max(0.10, min(0.45, fw))
+            token_a = secrets.token_hex(16)
+            meta = {
+                "code": code,
+                "mode": "team_year" if payload.get("mode") == "team_year" else "franchise",
+                "turnMode": "alternating" if payload.get("turnMode") == "alternating" else "simultaneous",
+                "fitWeight": fw,
+                "ruleset": payload.get("ruleset") if payload.get("ruleset") in ("neutral", "physical90s", "pace2020s") else "neutral",
+                "seed": secrets.randbelow(1_000_000_000),
+                "rematchCount": 0,
+                "createdAt": now,
+                "updatedAt": now,
+                "expiresAt": now + ROOM_TTL_MS,
+            }
+            side_a = {
+                "joined": True,
+                "token": token_a,
+                "name": _room_sanitize_name(payload.get("name"), "Player A"),
+                "roster": [None, None, None, None, None],
+                "spin": None,
+                "rerollsLeft": 1,
+                "updatedAt": now,
+            }
+            side_b = {
+                "joined": False,
+                "token": "",
+                "name": "",
+                "roster": [None, None, None, None, None],
+                "spin": None,
+                "rerollsLeft": 1,
+                "updatedAt": now,
+            }
+            ROOMS_STORE[code] = {"meta": meta, "sideA": side_a, "sideB": side_b}
+            return 200, {"ok": True, "code": code, "side": "A", "token": token_a, "room": _room_compute_view(ROOMS_STORE[code])}
+
+        code = _room_clean_code(payload.get("code"))
+        if not code:
+            return 400, {"error": "Missing valid room code"}
+        entry = ROOMS_STORE.get(code)
+        if not entry:
+            return 404, {"error": "Room not found or expired"}
+        meta, side_a, side_b = entry["meta"], entry["sideA"], entry["sideB"]
+
+        if action == "join":
+            req_tok = str(payload.get("token") or "")
+            if req_tok and side_a.get("token") == req_tok:
+                return 200, {"ok": True, "code": code, "side": "A", "token": req_tok, "room": _room_compute_view(entry)}
+            if req_tok and side_b.get("token") == req_tok:
+                return 200, {"ok": True, "code": code, "side": "B", "token": req_tok, "room": _room_compute_view(entry)}
+            if not side_b.get("joined"):
+                token_b = secrets.token_hex(16)
+                entry["sideB"] = {
+                    "joined": True,
+                    "token": token_b,
+                    "name": _room_sanitize_name(payload.get("name"), "Player B"),
+                    "roster": [None, None, None, None, None],
+                    "spin": None,
+                    "rerollsLeft": 1,
+                    "updatedAt": now,
+                }
+                return 200, {"ok": True, "code": code, "side": "B", "token": token_b, "room": _room_compute_view(entry)}
+            return 200, {"ok": True, "code": code, "side": "spectator", "token": "", "room": _room_compute_view(entry)}
+
+        if action == "sync_side":
+            req_tok = str(payload.get("token") or "")
+            is_a = bool(req_tok and side_a.get("token") == req_tok)
+            is_b = bool(req_tok and side_b.get("token") == req_tok)
+            if not is_a and not is_b:
+                return 403, {"error": "Unauthorized room token"}
+            mine = side_a if is_a else side_b
+            opp = side_b if is_a else side_a
+            next_roster = _room_sanitize_roster(payload.get("roster"))
+            opp_ids = {x["id"] for x in opp.get("roster", []) if isinstance(x, dict) and x.get("id")}
+            for pick in next_roster:
+                if pick and pick["id"] in opp_ids:
+                    return 409, {
+                        "error": "Player already drafted by opponent",
+                        "duplicateId": pick["id"],
+                        "room": _room_compute_view(entry),
+                    }
+            if payload.get("name"):
+                mine["name"] = _room_sanitize_name(payload.get("name"), mine["name"])
+            mine["roster"] = next_roster
+            if "spin" in payload:
+                mine["spin"] = _room_sanitize_spin(payload.get("spin"))
+            if "rerollsLeft" in payload:
+                try:
+                    mine["rerollsLeft"] = max(0, min(3, int(payload.get("rerollsLeft"))))
+                except (TypeError, ValueError):
+                    pass
+            mine["updatedAt"] = now
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
+
+        if action in ("update_meta", "rematch"):
+            req_tok = str(payload.get("token") or "")
+            if not req_tok or (side_a.get("token") != req_tok and side_b.get("token") != req_tok):
+                return 403, {"error": "Unauthorized room token"}
+            if "fitWeight" in payload:
+                try:
+                    meta["fitWeight"] = max(0.10, min(0.45, float(payload["fitWeight"])))
+                except (TypeError, ValueError):
+                    pass
+            if payload.get("mode") in ("franchise", "team_year"):
+                meta["mode"] = payload["mode"]
+            if payload.get("turnMode") in ("simultaneous", "alternating"):
+                meta["turnMode"] = payload["turnMode"]
+            meta["updatedAt"] = now
+            if action == "rematch":
+                meta["seed"] = secrets.randbelow(1_000_000_000)
+                meta["rematchCount"] = int(meta.get("rematchCount", 0)) + 1
+                for s in (side_a, side_b):
+                    s["roster"] = [None, None, None, None, None]
+                    s["spin"] = None
+                    s["rerollsLeft"] = 1
+                    s["updatedAt"] = now
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
+
+        return 400, {"error": "Unknown action"}
 
 
 def get_full_status() -> dict:
@@ -164,9 +419,15 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
         return fs_path
 
     def do_GET(self):
-        path_only = self.path.split("?", 1)[0]
+        parts = self.path.split("?", 1)
+        path_only = parts[0]
+        query_str = parts[1] if len(parts) > 1 else ""
         if path_only == "/api/status":
             self._send_json(200, get_full_status())
+            return
+        if path_only == "/api/room":
+            status_code, resp = handle_local_room_api("GET", query_str)
+            self._send_json(status_code, resp)
             return
 
         range_hdr = self.headers.get("Range")
@@ -208,7 +469,26 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        path_only = self.path.split("?", 1)[0]
+        parts = self.path.split("?", 1)
+        path_only = parts[0]
+        query_str = parts[1] if len(parts) > 1 else ""
+        if path_only == "/api/room":
+            if not _is_safe_local_origin(self.headers.get("Origin"), PORT):
+                self._send_json(403, {"ok": False, "error": "Cross-origin room access blocked"})
+                return
+            try:
+                clen = int(self.headers.get("Content-Length", "0"))
+                if clen > 65536:
+                    self._send_json(413, {"error": "Payload too large"})
+                    return
+                raw_body = self.rfile.read(clen) if clen > 0 else b"{}"
+                parsed_body = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                self._send_json(400, {"error": "Invalid JSON payload"})
+                return
+            status_code, resp = handle_local_room_api("POST", query_str, parsed_body)
+            self._send_json(status_code, resp)
+            return
         if path_only == "/api/sync":
             if READONLY_MODE:
                 self._send_json(403, {"ok": False, "error": "Server running in read-only mode"})

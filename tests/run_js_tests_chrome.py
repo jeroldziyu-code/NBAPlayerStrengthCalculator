@@ -66,10 +66,16 @@ import { advanceDynastyLeagueOneYear, evaluateTradeScenario } from '/app/lab/vie
 import { SCATTER_PRESETS } from '/app/lab/views_archive.js';
 import { renderEssaysView } from '/app/lab/views_essays.js';
 import {
-  generateBlindPosterDataUrl, generateDynastyPosterDataUrl,
+  generateBlindPosterDataUrl, generateDraftPkPosterDataUrl, generateDynastyPosterDataUrl,
   generatePulsePosterDataUrl, generateScatterPosterDataUrl,
   generateScoutPosterDataUrl, generateTradePosterDataUrl
 } from '/app/lab/shareLab.js';
+import {
+  buildFranchiseCandidatePool, buildTeamYearCandidatePool,
+  evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
+  pickSmartAiDraftMove, pickValidTeamYearSpin, simulateDraftPkSeries
+} from '/app/lab/fitEngine.js';
+import { decodeChallengePayload, encodeChallengePayload } from '/app/lab/views_draft.js';
 import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
@@ -438,6 +444,77 @@ async function runTest(name, fn) {
       }
     }
     eHost.remove();
+  });
+
+  await runTest('v2.1 Spin-Draft 5v5 PK, 7-Axis Fit Engine, Tactical Counters, AI Bot & PK Poster', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Cohesive surgical lineup vs. clunky ball-dominant / clogged-paint lineup
+    const cohesive5 = [
+      { id: 'curryst01', ver: 2016, tm: 'GSW' },
+      { id: 'thompkl01', ver: 2016, tm: 'GSW' },
+      { id: 'leonaka01', ver: 2019, tm: 'TOR' },
+      { id: 'garneke01', ver: 2004, tm: 'MIN' },
+      { id: 'jokicni01', ver: 2023, tm: 'DEN' },
+    ];
+    const clunky5 = [
+      { id: 'iversal01', ver: 2001, tm: 'PHI' },
+      { id: 'westbru01', ver: 2017, tm: 'OKC' },
+      { id: 'wilkido01', ver: 1988, tm: 'ATL' },
+      { id: 'wallabe01', ver: 2004, tm: 'DET' },
+      { id: 'onealsh01', ver: 2000, tm: 'LAL' },
+    ];
+    const evGood = evaluateLineupFit5v5(cohesive5, byId, 'neutral');
+    const evClunk = evaluateLineupFit5v5(clunky5, byId, 'neutral');
+    assert(evGood.complete && evClunk.complete, 'Lineups must resolve 5/5');
+    assert(evGood.fitIndex - evClunk.fitIndex >= 15, `Expected >=15 fit gap, got ${evGood.fitIndex} vs ${evClunk.fitIndex}`);
+    assert(evGood.teammatePairs.length >= 1, 'Expected Curry+Klay real teammate synergy');
+
+    // 2. Real teammate detection for 1996 Bulls
+    const bullsPair = findRealTeammatePairs([
+      { player: byId.get('jordami01') },
+      { player: byId.get('pippesc01') },
+    ]);
+    assert(bullsPair.length === 1 && bullsPair[0].tm === 'CHI', `Missing MJ+Pippen CHI chemistry: ${JSON.stringify(bullsPair)}`);
+
+    // 3. Axis 7 Matchup & Fit Weight Sensitivity
+    const mLow = evaluateDraftMatchup(evGood, evClunk, { fitWeight: 0.10, ruleset: 'neutral' });
+    const mDef = evaluateDraftMatchup(evGood, evClunk, { fitWeight: 0.28, ruleset: 'neutral' });
+    const mHigh = evaluateDraftMatchup(evGood, evClunk, { fitWeight: 0.45, ruleset: 'neutral' });
+    assert(mHigh.seriesProbA > mDef.seriesProbA && mDef.seriesProbA > mLow.seriesProbA,
+      `Fit slider monotonicity failed: ${mLow.seriesProbA} -> ${mDef.seriesProbA} -> ${mHigh.seriesProbA}`);
+    assert(mDef.counters.length >= 1, 'Expected at least 1 Axis 7 tactical counter');
+
+    // 4. Deterministic Seeded Best-of-7 PK Simulation
+    const sim1 = simulateDraftPkSeries(evGood, evClunk, mDef, 7772027);
+    const sim2 = simulateDraftPkSeries(evGood, evClunk, mDef, 7772027);
+    assert(sim1.wA === sim2.wA && sim1.wB === sim2.wB && sim1.games.length === sim2.games.length, 'Seeded PK series non-deterministic');
+    assert(sim1.mvp && sim1.mvp.player && sim1.games.length >= 4 && sim1.games.length <= 7, 'Invalid PK series result');
+
+    // 5. Franchise & Team×Year candidate pools + Fit-Aware Smart AI Bot
+    const lalPool = buildFranchiseCandidatePool('LAL', db.meta.franchises, ranked);
+    assert(lalPool.length >= 40 && lalPool.some((c) => c.player.id === 'bryanko01'), `Bad LAL pool: ${lalPool.length}`);
+    const tySpin = pickValidTeamYearSpin(db.meta.franchises, ranked);
+    const tyPool = buildTeamYearCandidatePool(tySpin.tm, tySpin.year, db.meta.franchises, ranked);
+    assert(tyPool.length >= 5, `Team×Year spin returned <5 players: ${tySpin.tm} ${tySpin.year}`);
+    const aiMove = pickSmartAiDraftMove([null, null, null, null, null], lalPool, byId, { fitWeight: 0.28, ruleset: 'neutral' });
+    assert(aiMove && aiMove.slotIdx >= 0 && aiMove.slotIdx < 5 && byId.has(aiMove.id), 'Smart AI GM move invalid');
+
+    // 6. Router #v=draft&room=XXXX + Async Challenge Codec + Draft PK 1080x1350 PNG Poster
+    const dh = encodeLabHash({ view: 'gm', gmTab: 'draft', draft: { opponentMode: 'online', roomCode: 'K7M2' } });
+    assert(dh === '#v=draft&room=K7M2', `Bad draft room hash: ${dh}`);
+    const dd = decodeLabHash(dh);
+    assert(dd.view === 'gm' && dd.tab === 'draft' && dd.roomCode === 'K7M2', 'Draft room decode failed');
+
+    const chalStr = encodeChallengePayload({ nameA: 'Ziyu', spinRule: 'franchise', fitWeight: 0.30, ruleset: 'neutral', seed: 999, rosterA: cohesive5 });
+    const chalDec = decodeChallengePayload(chalStr);
+    assert(chalDec && chalDec.fromName === 'Ziyu' && chalDec.rosterA.length === 5 && chalDec.rosterA[0].id === 'curryst01', 'Challenge codec roundtrip failed');
+
+    const pkPng = await generateDraftPkPosterDataUrl({
+      labelA: 'Your Squad', labelB: 'Smart AI GM', evalA: evGood, evalB: evClunk,
+      matchup: mDef, seriesResult: sim1, spinRule: 'franchise', fitWeight: 0.28,
+    });
+    assert(pkPng.startsWith('data:image/png;base64,') && pkPng.length > 20000, `Draft PK PNG invalid len=${pkPng.length}`);
   });
 
   window.__TEST_RESULTS__ = results;
