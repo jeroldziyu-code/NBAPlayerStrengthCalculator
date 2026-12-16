@@ -7,6 +7,7 @@
 
 import { cloneWeights } from '../engine.js';
 import { L, getArchetypeLabel, playerDisplayName, playerShortName } from '../i18n.js';
+import { renderAvatarHtml } from '../headshots.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -41,9 +42,9 @@ function renderMountainBarsHtml(top8) {
     const isLbj = p.id === 'jamesle01';
     const barCol = isMj ? '#C8102E' : isLbj ? '#1D428A' : '#5C687E';
     return `
-      <div style="display:grid;grid-template-columns:34px 160px 1fr 56px;align-items:center;gap:10px;font-size:13px">
+      <div style="display:grid;grid-template-columns:34px 190px 1fr 56px;align-items:center;gap:10px;font-size:13px">
         <strong class="num" style="color:${p._rank === 1 ? 'var(--red)' : 'var(--muted)'}">#${p._rank}</strong>
-        <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(playerDisplayName(p))}</strong>
+        <span class="lab-player-flex" style="overflow:hidden">${renderAvatarHtml(p, { size: 'xs' })}<strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(playerDisplayName(p))}</strong></span>
         <div style="height:14px;background:var(--surface);border:1px solid var(--border);border-radius:3px;overflow:hidden">
           <div style="height:100%;width:${wPct.toFixed(1)}%;background:${barCol};transition:width 0.16s ease"></div>
         </div>
@@ -241,7 +242,7 @@ function computePriorRows(state) {
 function renderPriorRowsHtml(rows) {
   return rows.map((p) => `
     <tr>
-      <td><strong>${esc(playerDisplayName(p))}</strong></td>
+      <td><span class="lab-player-flex">${renderAvatarHtml(p, { size: 'xs' })}<strong>${esc(playerDisplayName(p))}</strong></span></td>
       <td><span class="pill ${p.act ? 'pill-red' : 'pill-blue'}">${p.act ? L('ACTIVE', '现役') : L('RETIRED', '退役')}</span></td>
       <td class="r num">${p._sn || p.sn}</td>
       <td class="r num"><strong>${p._mn.toFixed(1)}</strong></td>

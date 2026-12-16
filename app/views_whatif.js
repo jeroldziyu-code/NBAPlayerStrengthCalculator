@@ -6,6 +6,7 @@
 
 import { HONOR_GROUPS, evaluateCustomPlayer } from './engine.js';
 import { renderCareerTrajectorySVG } from './charts.js';
+import { renderAvatarHtml } from './headshots.js';
 import {
   HONOR_ITEM_ZH,
   L,
@@ -232,7 +233,10 @@ export function renderWhatIfResultView(el, state, cb) {
   el.innerHTML = `
     <div class="panel-card" style="margin-bottom:14px">
       <div class="section-head">
-        <h3>${esc(wi.name || L('Custom Player', '自定义球员'))}</h3>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          ${baseP ? renderAvatarHtml(baseP, { size: 'md', accent: 'blue' }) : ''}
+          <h3>${esc(wi.name || L('Custom Player', '自定义球员'))}</h3>
+        </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span class="psi-pill num">${L('Projected', '预计排名')} #${res.estRank}</span>
           <button id="btn-wi-share" class="btn btn-sm btn-primary" type="button" title="${L('Generate 1080×1350 What-If Projection Card', '生成 1080×1350 假设推演海报')}">${L('Share Card', '生成海报')}</button>
@@ -287,7 +291,7 @@ export function renderWhatIfResultView(el, state, cb) {
               const shiftTag = shifted ? ' <span class="rank-shift-dn" title="' + esc(L('Displaced down 1 spot by custom entry', '因自定义球员插入顺延 1 位')) + '">↓1</span>' : '';
               out.push(`<tr>
                 <td class="num">#${dispRk}${shiftTag}</td>
-                <td>${esc(playerDisplayName(p))}</td>
+                <td><span class="player-row-flex" style="display:inline-flex">${renderAvatarHtml(p, { size: 'xs' })}<span>${esc(playerDisplayName(p))}</span></span></td>
                 <td class="r num">${p._psi.toFixed(2)}</td>
                 <td class="r num">${p._ab.toFixed(1)}</td>
                 <td class="r num">${p._hn.toFixed(1)}</td>

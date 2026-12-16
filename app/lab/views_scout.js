@@ -5,6 +5,7 @@
  */
 
 import { renderRadarSVG } from '../charts.js';
+import { renderAvatarHtml } from '../headshots.js';
 import {
   L,
   getArchetypeLabel,
@@ -176,6 +177,20 @@ function renderScoutProfileSub(state) {
       </div>
     </div>
 
+    <div class="scout-hero-banner">
+      ${renderAvatarHtml(p, { size: 'xl', accent: p._rank === 1 ? 'red' : 'blue', priority: true })}
+      <div style="min-width:0;flex:1">
+        <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+          <span class="num" style="font-family:var(--font-display);font-size:32px;font-weight:800;color:${p._rank === 1 ? 'var(--red)' : 'var(--blue)'}">#${p._rank}</span>
+          <strong style="font-family:var(--font-display);font-size:32px;font-weight:800;line-height:1;color:var(--ink)">${esc(playerDisplayName(p))}</strong>
+          <span class="pill ${arch.tone === 'gold' ? 'pill-gold' : arch.tone === 'red' ? 'pill-red' : 'pill-blue'}">${esc(L(arch.en, arch.zh))}</span>
+        </div>
+        <div class="sheet-sub num" style="margin-top:5px">
+          ${esc(p.pos)} · ${p.fr}–${p._to || p.to} (${p._sn || p.sn} ${L('yrs', '季')}) · ${p.ppg.toFixed(1)}p / ${p.rpg.toFixed(1)}r / ${p.apg.toFixed(1)}a · ${p._rings}${L('R', '冠')} ${p._fmvp}F ${p._mvp}M · PSI <strong>${p._psi.toFixed(2)}</strong>
+        </div>
+      </div>
+    </div>
+
     <div class="kpi-strip">
       <div class="kpi-cell">
         <div class="kpi-k">${L('ALL-TIME RANK · PSI', '历史排名 · PSI')}</div>
@@ -236,13 +251,16 @@ function renderScoutProfileSub(state) {
           const ta = classifyPlayerArchetype(tw.player);
           return `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--surface-alt)">
-              <div>
-                <div>
-                  <strong style="cursor:pointer" data-qscout="${esc(tw.player.id)}">${esc(playerDisplayName(tw.player))}</strong>
-                  <span class="pill">#${tw.player._rank}</span>
-                  <span class="sheet-sub">${tw.player.fr}–${tw.player._to || tw.player.to}</span>
+              <div style="display:flex;align-items:center;gap:9px;min-width:0">
+                ${renderAvatarHtml(tw.player, { size: 'sm' })}
+                <div style="min-width:0">
+                  <div>
+                    <strong style="cursor:pointer" data-qscout="${esc(tw.player.id)}">${esc(playerDisplayName(tw.player))}</strong>
+                    <span class="pill">#${tw.player._rank}</span>
+                    <span class="sheet-sub">${tw.player.fr}–${tw.player._to || tw.player.to}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--muted)">${esc(L(ta.en, ta.zh))} · ${tw.player.ppg.toFixed(1)}/${tw.player.rpg.toFixed(1)}/${tw.player.apg.toFixed(1)}</div>
                 </div>
-                <div style="font-size:11.5px;color:var(--muted)">${esc(L(ta.en, ta.zh))} · ${tw.player.ppg.toFixed(1)}/${tw.player.rpg.toFixed(1)}/${tw.player.apg.toFixed(1)}</div>
               </div>
               <div style="display:flex;align-items:center;gap:6px">
                 <span class="pill pill-blue num">${tw.simPct}%</span>
@@ -350,6 +368,7 @@ function renderMultiCompareSub(state) {
         return `
           <div class="sheet" style="border-top:3px solid ${r.col.stroke};padding:12px 14px">
             <div style="display:flex;gap:8px;align-items:center">
+              ${renderAvatarHtml(r.p, { size: 'sm', ver: r.ver !== 'career' ? Number(r.ver) : null, tm: r.sRow?.[2] || null })}
               <span class="pill ${r.col.cls}">P${idx + 1}</span>
               <div class="ac-wrap" style="flex:1">
                 <input class="lab-input multi-inp" data-midx="${idx}" style="width:100%;height:30px" value="${esc(playerDisplayName(r.p))}" />
@@ -441,8 +460,11 @@ function renderBlindFaceOffSub(state) {
     const picked = bState.choice === side;
     return `
       <div class="blind-card ${side === 'A' ? 'side-a' : 'side-b'} ${picked ? 'is-picked' : ''}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
-          <strong style="font-family:var(--font-display);font-size:28px;color:${accent}">${esc(revealed ? `#${p._rank} ${playerDisplayName(p)}` : label)}</strong>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            ${revealed ? renderAvatarHtml(p, { size: 'lg', accent: side === 'A' ? 'blue' : 'red', priority: true }) : ''}
+            <strong style="font-family:var(--font-display);font-size:28px;color:${accent}">${esc(revealed ? `#${p._rank} ${playerDisplayName(p)}` : label)}</strong>
+          </div>
           <span class="pill ${side === 'A' ? 'pill-blue' : 'pill-red'}">${esc(revealed ? `${p.fr}–${p._to || p.to}` : `${p._sn || p.sn} ${L('Seasons', '赛季')}`)}</span>
         </div>
         <div style="font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:12px">

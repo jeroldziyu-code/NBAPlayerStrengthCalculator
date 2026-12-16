@@ -1,6 +1,7 @@
 /* View 1: LIVE 2026-27 PULSE — Award Ladders, 500-Season Title Equity & All-Time Milestone Passing Watch */
 
 import { FRANCHISE_ZH, L, isZh, playerDisplayName } from '../i18n.js';
+import { renderAvatarHtml } from '../headshots.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -36,8 +37,13 @@ export function renderPulseView(container, state, cb) {
       </div>
       <div class="kpi-cell">
         <div class="kpi-k">${L('LIVE MVP FRONTRUNNER', '实时 MVP 领跑者')}</div>
-        <div class="kpi-v" style="color:var(--blue);font-size:26px">${esc(mvp1 ? playerDisplayName(mvp1.n) : '—')}</div>
-        <div class="kpi-s num">${mvp1 ? `${mvp1.tm} · ${mvp1.ppg}p / ${mvp1.rpg}r / ${mvp1.apg}a · RS Z +${mvp1.rs_z.toFixed(2)}` : ''}</div>
+        <div style="display:flex;align-items:center;gap:9px;margin-top:3px">
+          ${mvp1 ? renderAvatarHtml(mvp1, { size: 'sm', accent: 'blue', priority: true }) : ''}
+          <div style="min-width:0">
+            <div class="kpi-v" style="color:var(--blue);font-size:24px;line-height:1.05">${esc(mvp1 ? playerDisplayName(mvp1.n) : '—')}</div>
+            <div class="kpi-s num">${mvp1 ? `${mvp1.tm} · ${mvp1.ppg}p / ${mvp1.rpg}r / ${mvp1.apg}a · RS Z +${mvp1.rs_z.toFixed(2)}` : ''}</div>
+          </div>
+        </div>
       </div>
       <div class="kpi-cell">
         <div class="kpi-k">${L('TITLE FAVORITE (500× MC)', '夺冠头号热门 (500季)')}</div>
@@ -46,8 +52,13 @@ export function renderPulseView(container, state, cb) {
       </div>
       <div class="kpi-cell">
         <div class="kpi-k">${L('NEXT ALL-TIME PASSING', '最快历史超越预警')}</div>
-        <div class="kpi-v" style="color:var(--gold-text);font-size:24px">${esc(closeMs ? playerDisplayName(closeMs.n) : '—')}</div>
-        <div class="kpi-s num">${closeMs ? `#${closeMs.rank} → #${closeMs.next_rank} ${esc(playerDisplayName(closeMs.next_n))} (-${closeMs.gap_psi.toFixed(2)} PSI)` : ''}</div>
+        <div style="display:flex;align-items:center;gap:9px;margin-top:3px">
+          ${closeMs ? renderAvatarHtml(closeMs, { size: 'sm', accent: 'gold', priority: true }) : ''}
+          <div style="min-width:0">
+            <div class="kpi-v" style="color:var(--gold-text);font-size:22px;line-height:1.05">${esc(closeMs ? playerDisplayName(closeMs.n) : '—')}</div>
+            <div class="kpi-s num">${closeMs ? `#${closeMs.rank} → #${closeMs.next_rank} ${esc(playerDisplayName(closeMs.next_n))} (-${closeMs.gap_psi.toFixed(2)} PSI)` : ''}</div>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -79,7 +90,7 @@ export function renderPulseView(container, state, cb) {
                 ${(pulse.mvp_ladder || []).slice(0, 10).map((r, i) => `
                   <tr data-scout-id="${esc(r.id)}" style="cursor:pointer">
                     <td class="num"><strong>#${i + 1}</strong></td>
-                    <td><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span> <span class="pill show-mb-inline">${esc(r.tm)}</span></td>
+                    <td><span class="lab-player-flex">${renderAvatarHtml(r, { size: 'sm', priority: i < 5 })}<span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span> <span class="pill show-mb-inline">${esc(r.tm)}</span></span></span></td>
                     <td class="num hide-mb">${esc(r.tm)}</td>
                     <td class="r num">${r.ppg.toFixed(1)}/${r.rpg.toFixed(1)}/${r.apg.toFixed(1)}</td>
                     <td class="r num hide-mb" style="color:${r.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${r.rts >= 0 ? '+' : ''}${r.rts.toFixed(1)}%</td>
@@ -134,9 +145,12 @@ export function renderPulseView(container, state, cb) {
             </div>
             ${(pulse.milestones || []).slice(0, 6).map((m) => `
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--surface-alt);cursor:pointer" data-scout-id="${esc(m.id)}">
-                <div>
-                  <div><strong class="num" style="color:var(--blue)">#${m.rank}</strong> <strong>${esc(playerDisplayName(m.n))}</strong> <span class="sheet-sub">(${m.psi.toFixed(2)})</span></div>
-                  <div style="font-size:12px;color:var(--muted)">${L('Chasing', '紧追')} <strong>#${m.next_rank} ${esc(playerDisplayName(m.next_n))}</strong> (${m.next_psi.toFixed(2)})</div>
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  ${renderAvatarHtml(m, { size: 'sm', accent: 'gold' })}
+                  <div style="min-width:0">
+                    <div><strong class="num" style="color:var(--blue)">#${m.rank}</strong> <strong>${esc(playerDisplayName(m.n))}</strong> <span class="sheet-sub">(${m.psi.toFixed(2)})</span></div>
+                    <div style="font-size:12px;color:var(--muted)">${L('Chasing', '紧追')} <strong>#${m.next_rank} ${esc(playerDisplayName(m.next_n))}</strong> (${m.next_psi.toFixed(2)})</div>
+                  </div>
                 </div>
                 <span class="pill pill-gold num">-${m.gap_psi.toFixed(2)} PSI</span>
               </div>
@@ -161,7 +175,7 @@ export function renderPulseView(container, state, cb) {
               ${rows.map((r, idx) => `
                 <tr data-scout-id="${esc(r.id)}" style="cursor:pointer">
                   <td class="num"><strong>#${idx + 1}</strong></td>
-                  <td><strong>${esc(playerDisplayName(r.n))}</strong></td>
+                  <td><span class="lab-player-flex">${renderAvatarHtml(r, { size: 'sm' })}<strong>${esc(playerDisplayName(r.n))}</strong></span></td>
                   <td class="num">${esc(r.tm)}</td>
                   <td class="r num">${r.ppg.toFixed(1)}/${r.rpg.toFixed(1)}/${r.apg.toFixed(1)}</td>
                   <td class="r num">${metricFn(r)}</td>
@@ -189,10 +203,10 @@ export function renderPulseView(container, state, cb) {
             </div>
             ${g.rows.map((r, i) => `
               <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--surface-alt);cursor:pointer" data-scout-id="${esc(r.id)}">
-                <div>
-                  <span class="num" style="color:var(--subtle);margin-right:6px">${(g.tmIdx - 1) * 5 + i + 1}.</span>
-                  <strong>${esc(playerDisplayName(r.n))}</strong>
-                  <span class="pill" style="margin-left:4px">${esc(r.tm)}</span>
+                <div class="lab-player-flex">
+                  <span class="num" style="color:var(--subtle)">${(g.tmIdx - 1) * 5 + i + 1}.</span>
+                  ${renderAvatarHtml(r, { size: 'sm', accent: g.tmIdx === 1 ? 'gold' : g.tmIdx === 2 ? 'blue' : '' })}
+                  <span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill" style="margin-left:3px">${esc(r.tm)}</span></span>
                 </div>
                 <span class="num" style="font-size:12px;color:var(--blue);font-weight:700">RS Z +${r.rs_z.toFixed(2)}</span>
               </div>
@@ -236,7 +250,7 @@ export function renderPulseView(container, state, cb) {
                   <td class="num"><strong>#${idx + 1}</strong></td>
                   <td><strong>${esc(teamDisp(t.tm, t.name))}</strong></td>
                   <td><span class="pill ${t.conf === 'W' ? 'pill-red' : 'pill-blue'}">${t.conf === 'W' ? L('West', '西') : L('East', '东')}</span></td>
-                  <td style="font-size:12px;color:var(--muted)">${(t.stars || []).map((s) => `<span style="cursor:pointer;text-decoration:underline dotted" data-scout-id="${esc(s.id)}">${esc(playerDisplayName(s.n))}</span>`).join(isZh() ? '、' : ', ')}</td>
+                  <td style="font-size:12px;color:var(--muted)"><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">${(t.stars || []).map((s) => `<span class="lab-player-flex" style="gap:5px;cursor:pointer" data-scout-id="${esc(s.id)}">${renderAvatarHtml(s, { size: 'xs' })}<span style="text-decoration:underline dotted">${esc(playerDisplayName(s.n))}</span></span>`).join('')}</span></td>
                   <td class="r num">${t.off_rtg.toFixed(1)}</td>
                   <td class="r num">${t.def_rtg.toFixed(1)}</td>
                   <td class="r num" style="color:${t.net_rtg >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700">${t.net_rtg >= 0 ? '+' : ''}${t.net_rtg.toFixed(1)}</td>
@@ -276,10 +290,10 @@ export function renderPulseView(container, state, cb) {
             <tbody>
               ${(pulse.milestones || []).map((m) => `
                 <tr>
-                  <td><strong>${esc(playerDisplayName(m.n))}</strong> <span class="pill">${esc(m.tm)}</span></td>
+                  <td><span class="lab-player-flex">${renderAvatarHtml(m, { size: 'sm' })}<span><strong>${esc(playerDisplayName(m.n))}</strong> <span class="pill">${esc(m.tm)}</span></span></span></td>
                   <td class="r num"><strong>#${m.rank}</strong></td>
                   <td class="r num">${m.psi.toFixed(2)}</td>
-                  <td><strong class="num">#${m.next_rank}</strong> ${esc(playerDisplayName(m.next_n))}</td>
+                  <td><span class="lab-player-flex">${renderAvatarHtml({ id: m.next_id, nid: m.next_nid }, { size: 'sm' })}<span><strong class="num">#${m.next_rank}</strong> ${esc(playerDisplayName(m.next_n))}</span></span></td>
                   <td class="r num">${m.next_psi.toFixed(2)}</td>
                   <td class="r num"><span class="pill pill-gold">-${m.gap_psi.toFixed(2)}</span></td>
                   <td class="r num">${m.live_ppg.toFixed(1)} · ${m.live_rs_z >= 0 ? '+' : ''}${m.live_rs_z.toFixed(2)}</td>

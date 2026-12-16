@@ -1,16 +1,16 @@
 {
   "version": "PSI v1.4",
   "data_version": 12,
-  "generated_utc": "2026-12-15T11:35:02Z",
+  "generated_utc": "2026-12-16T03:44:39Z",
   "alltime_count": 5479,
   "postmerger_count": 4046,
   "chunks": {
-    "leaderboard": "chunks/leaderboard.54450a4d.json",
+    "leaderboard": "chunks/leaderboard.042affa9.json",
     "seasons_modern": "chunks/seasons_modern.4e4b46b1.json",
     "seasons_classic": "chunks/seasons_classic.ff692858.json"
   },
   "sizes": {
-    "leaderboard": 1827343,
+    "leaderboard": 1851711,
     "seasons_modern": 3155234,
     "seasons_classic": 748430
   }

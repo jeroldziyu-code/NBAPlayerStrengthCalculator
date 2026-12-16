@@ -16,6 +16,7 @@ import {
   simulateRegularSeason,
 } from '../sim5v5.js';
 import { FRANCHISE_ZH, L, isZh, playerDisplayName } from '../i18n.js';
+import { renderAvatarHtml } from '../headshots.js';
 import { renderDraftArena, stopDraftTimers } from './views_draft.js';
 
 function esc(s) {
@@ -250,10 +251,10 @@ export function renderGmView(container, state, cb) {
             const checked = selSet.has(inst.id);
             return `
               <div class="roster-check-row ${checked ? (isB ? 'selected-b' : 'selected') : ''} trade-pick-row" data-side="${side}" data-pid="${esc(inst.id)}">
-                <div>
-                  <span class="pill" style="margin-right:6px">${SLOTS_8MAN[idx]}</span>
-                  <strong>${esc(playerDisplayName(inst.player))}</strong>
-                  <span class="sheet-sub">${esc(inst.verLabel || '')}</span>
+                <div class="lab-player-flex">
+                  <span class="pill">${SLOTS_8MAN[idx]}</span>
+                  ${renderAvatarHtml(inst.player, { size: 'xs', ver: state.gmYear, tm: tmObj.tm })}
+                  <span><strong>${esc(playerDisplayName(inst.player))}</strong> <span class="sheet-sub">${esc(inst.verLabel || '')}</span></span>
                 </div>
                 <span class="num" style="font-weight:700;color:${checked ? (isB ? 'var(--red)' : 'var(--blue)') : 'var(--muted)'}">
                   ${inst.ppg.toFixed(1)}p · PSI ${inst.psiCost.toFixed(1)} ${checked ? '✓' : ''}
@@ -432,7 +433,7 @@ export function renderGmView(container, state, cb) {
             if (!inst) return '';
             return `
               <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--surface-alt)">
-                <span><span class="pill" style="margin-right:6px">${SLOTS_8MAN[idx]}</span><strong>${esc(playerDisplayName(inst.player))}</strong> <span class="sheet-sub">${esc(inst.verLabel || '')}</span></span>
+                <span class="lab-player-flex"><span class="pill">${SLOTS_8MAN[idx]}</span>${renderAvatarHtml(inst.player, { size: 'xs', ver: dyn.curYear, tm: focusTm })}<span><strong>${esc(playerDisplayName(inst.player))}</strong> <span class="sheet-sub">${esc(inst.verLabel || '')}</span></span></span>
                 <span class="num" style="font-size:12px;color:var(--blue);font-weight:700">${inst.ppg.toFixed(1)}p · ${inst.psiCost.toFixed(1)}</span>
               </div>`;
           }).join('')}

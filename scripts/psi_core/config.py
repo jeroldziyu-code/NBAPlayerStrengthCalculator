@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 RAW = ROOT / "data" / "raw"
 SUMITRO = RAW / "sumitro"
 ALIASES_CONFIG = ROOT / "data" / "config" / "player_aliases.json"
+HEADSHOTS_CONFIG = ROOT / "data" / "config" / "nba_headshots_verified.json"
 
 MAX_COMPLETED_SEASON = 2026
 
@@ -25,6 +26,14 @@ def load_alias_config() -> tuple[dict[str, str], set[str]]:
         cfg = json.loads(ALIASES_CONFIG.read_text(encoding="utf-8"))
         return dict(cfg.get("aliases", {})), set(cfg.get("non_player_honors", []))
     return {}, set()
+
+
+def load_verified_headshots() -> dict[str, int]:
+    """Load build-time verified non-silhouette bbref_id -> NBA PERSON_ID map."""
+    if HEADSHOTS_CONFIG.exists():
+        cfg = json.loads(HEADSHOTS_CONFIG.read_text(encoding="utf-8"))
+        return {str(k): int(v) for k, v in cfg.get("verified_nba_ids", {}).items() if v}
+    return {}
 
 
 NAME_ALIASES, NON_PLAYER_HONORS = load_alias_config()

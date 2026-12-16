@@ -12,6 +12,7 @@
  */
 
 import { computeH2HVerdict } from './engine.js';
+import { drawCanvasPortrait, loadCanvasHeadshot } from './headshots.js';
 import { SLOTS_8MAN, getRuleset, normalizeSlotEntry, resolvePlayerInstance } from './sim5v5.js';
 import { L, getArchetypeLabel, getDimLabels, isZh, playerDisplayName, playerShortName } from './i18n.js';
 
@@ -366,24 +367,35 @@ export async function generatePlayerShareCardDataUrl(p, state) {
   const abShare = state.weights?.ability_share ?? 0.6;
   const hnShare = state.weights?.honors_share ?? 0.4;
 
+  // Optional CORS-safe Passport Portrait (86×104) on left of header
+  const portraitImg = await loadCanvasHeadshot(p);
+  const hasPortrait = drawCanvasPortrait(ctx, portraitImg, 68, 174, 86, 104, {
+    radius: 8,
+    borderColor: p._rank === 1 ? C.red : C.blue,
+    accentColor: p._rank === 1 ? C.red : C.blue,
+  });
+  const textStartX = hasPortrait ? 172 : 68;
+  const maxNameW = hasPortrait ? 430 : 540;
+
   // Rank Badge
   ctx.textAlign = 'left';
   ctx.fillStyle = p._rank === 1 ? C.red : C.blue;
-  ctx.font = `800 92px ${FONT_DISPLAY}`;
+  ctx.font = `800 84px ${FONT_DISPLAY}`;
   const rkStr = `#${p._rank}`;
-  ctx.fillText(rkStr, 68, 250);
+  ctx.fillText(rkStr, textStartX, 246);
   const rkW = ctx.measureText(rkStr).width;
 
   // Player Name
   ctx.fillStyle = C.ink;
-  ctx.font = isZh() ? `800 54px ${FONT_SANS}` : `800 66px ${FONT_DISPLAY}`;
-  drawClippedText(ctx, dispName, 68 + rkW + 22, 232, 540, 'left');
+  ctx.font = isZh() ? `800 48px ${FONT_SANS}` : `800 60px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, dispName, textStartX + rkW + 18, 230, maxNameW, 'left');
 
-  // Subtitle
+  // Subtitle (dynamically fill available width up to right PSI numeral)
   ctx.fillStyle = C.muted;
-  ctx.font = `500 21px ${FONT_MONO}`;
+  ctx.font = `500 18.5px ${FONT_MONO}`;
   const subTxt = `${p.pos} · ${p.fr}–${effTo} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}`;
-  drawClippedText(ctx, subTxt, 68 + rkW + 22, 266, 560, 'left');
+  const subMaxW = Math.max(460, W - 275 - (textStartX + rkW + 18));
+  drawClippedText(ctx, subTxt, textStartX + rkW + 18, 266, subMaxW, 'left');
 
   // Right Giant PSI Numeral
   ctx.textAlign = 'right';
@@ -572,6 +584,9 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   const cardW = (W - 136 - 24) / 2;
   const cardH = 178;
 
+  // Preload CORS-safe H2H portraits in parallel
+  const [imgA, imgB] = await Promise.all([loadCanvasHeadshot(pA), loadCanvasHeadshot(pB)]);
+
   // Blue Player A Box
   ctx.fillStyle = C.surface;
   fillRoundRect(ctx, 68, topY, cardW, cardH, 6);
@@ -581,20 +596,26 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   ctx.fillStyle = C.blue;
   ctx.fillRect(68, topY, cardW, 5);
 
+  const hasImgA = drawCanvasPortrait(ctx, imgA, 86, topY + 22, 72, 88, {
+    radius: 6,
+    borderColor: C.blue,
+  });
+  const aTxtX = hasImgA ? 172 : 90;
+
   ctx.textAlign = 'left';
   ctx.fillStyle = C.blue;
-  ctx.font = `800 34px ${FONT_DISPLAY}`;
-  ctx.fillText(`#${pA._rank}`, 90, topY + 48);
+  ctx.font = `800 32px ${FONT_DISPLAY}`;
+  ctx.fillText(`#${pA._rank}`, aTxtX, topY + 48);
   ctx.fillStyle = C.ink;
-  ctx.font = isZh() ? `800 34px ${FONT_SANS}` : `800 40px ${FONT_DISPLAY}`;
-  drawClippedText(ctx, nA, 90, topY + 94, cardW - 44, 'left');
+  ctx.font = isZh() ? `800 30px ${FONT_SANS}` : `800 36px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, nA, aTxtX, topY + 92, cardW - (aTxtX - 68) - 22, 'left');
   ctx.fillStyle = C.muted;
-  ctx.font = `500 17px ${FONT_MONO}`;
-  ctx.fillText(`${pA.pos} · ${pA.fr}–${pA._to || pA.to}`, 90, topY + 124);
+  ctx.font = `500 16px ${FONT_MONO}`;
+  ctx.fillText(`${pA.pos} · ${pA.fr}–${pA._to || pA.to}`, 90, topY + 148);
   ctx.fillStyle = C.blue;
-  ctx.font = `800 54px ${FONT_DISPLAY}`;
+  ctx.font = `800 48px ${FONT_DISPLAY}`;
   ctx.textAlign = 'right';
-  ctx.fillText(pA._psi.toFixed(2), 68 + cardW - 22, topY + 56);
+  ctx.fillText(pA._psi.toFixed(2), 68 + cardW - 22, topY + 54);
   ctx.fillStyle = C.subtle;
   ctx.font = `700 14px ${FONT_MONO}`;
   ctx.fillText(`AB ${pA._ab.toFixed(1)} · HN ${pA._hn.toFixed(1)}`, 68 + cardW - 22, topY + 158);
@@ -609,20 +630,26 @@ export async function generateH2HShareCardDataUrl(pA, pB, state) {
   ctx.fillStyle = C.red;
   ctx.fillRect(bX, topY, cardW, 5);
 
+  const hasImgB = drawCanvasPortrait(ctx, imgB, bX + 18, topY + 22, 72, 88, {
+    radius: 6,
+    borderColor: C.red,
+  });
+  const bTxtX = hasImgB ? bX + 104 : bX + 22;
+
   ctx.textAlign = 'left';
   ctx.fillStyle = C.red;
-  ctx.font = `800 34px ${FONT_DISPLAY}`;
-  ctx.fillText(`#${pB._rank}`, bX + 22, topY + 48);
+  ctx.font = `800 32px ${FONT_DISPLAY}`;
+  ctx.fillText(`#${pB._rank}`, bTxtX, topY + 48);
   ctx.fillStyle = C.ink;
-  ctx.font = isZh() ? `800 34px ${FONT_SANS}` : `800 40px ${FONT_DISPLAY}`;
-  drawClippedText(ctx, nB, bX + 22, topY + 94, cardW - 44, 'left');
+  ctx.font = isZh() ? `800 30px ${FONT_SANS}` : `800 36px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, nB, bTxtX, topY + 92, bX + cardW - bTxtX - 22, 'left');
   ctx.fillStyle = C.muted;
-  ctx.font = `500 17px ${FONT_MONO}`;
-  ctx.fillText(`${pB.pos} · ${pB.fr}–${pB._to || pB.to}`, bX + 22, topY + 124);
+  ctx.font = `500 16px ${FONT_MONO}`;
+  ctx.fillText(`${pB.pos} · ${pB.fr}–${pB._to || pB.to}`, bX + 22, topY + 148);
   ctx.fillStyle = C.red;
-  ctx.font = `800 54px ${FONT_DISPLAY}`;
+  ctx.font = `800 48px ${FONT_DISPLAY}`;
   ctx.textAlign = 'right';
-  ctx.fillText(pB._psi.toFixed(2), bX + cardW - 22, topY + 56);
+  ctx.fillText(pB._psi.toFixed(2), bX + cardW - 22, topY + 54);
   ctx.fillStyle = C.subtle;
   ctx.font = `700 14px ${FONT_MONO}`;
   ctx.fillText(`AB ${pB._ab.toFixed(1)} · HN ${pB._hn.toFixed(1)}`, bX + cardW - 22, topY + 158);
@@ -877,6 +904,15 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
     : `${L('Projected Game Spread', '预计单场分差')}: ${odds && Number.isFinite(odds.margin) ? (odds.margin >= 0 ? `${nameA} +${odds.margin.toFixed(1)}` : `${nameB} +${Math.abs(odds.margin).toFixed(1)}`) : '—'}`;
   drawClippedText(ctx, subBarTxt, 92, barY + 102, W - 184, 'left');
 
+  // Preload all 16 roster portraits in parallel (CORS-safe, graceful null on miss)
+  const simRosterIds = [...(simPayload.teamA || []), ...(simPayload.teamB || [])]
+    .map((e) => normalizeSlotEntry(e)?.id)
+    .filter(Boolean);
+  const simImgEntries = await Promise.all(
+    [...new Set(simRosterIds)].map(async (id) => [id, await loadCanvasHeadshot(id, { byId: state.byId })])
+  );
+  const simImgMap = new Map(simImgEntries);
+
   // Side-by-side 8-Man Roster Cards (Starters + Bench)
   const rY = 492;
   const rH = 724;
@@ -911,25 +947,33 @@ export async function generateSimMatchupShareCardDataUrl(simPayload, state) {
 
       // Slot badge
       ctx.fillStyle = isBench ? C.surfaceAlt : (side.col === C.blue ? C.blueSoft : C.redSoft);
-      fillRoundRect(ctx, side.x + 20, rowY - 12, 54, 34, 4);
+      fillRoundRect(ctx, side.x + 20, rowY - 12, 48, 34, 4);
       ctx.fillStyle = isBench ? C.subtle : side.col;
-      ctx.font = `800 16px ${FONT_MONO}`;
+      ctx.font = `800 15px ${FONT_MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(slot, side.x + 47, rowY + 5);
+      ctx.fillText(slot, side.x + 44, rowY + 5);
       ctx.textBaseline = 'alphabetic';
+
+      // Mini passport portrait (40×48)
+      const pImg = inst ? simImgMap.get(inst.player.id) : null;
+      const drewAv = drawCanvasPortrait(ctx, pImg, side.x + 76, rowY - 18, 40, 48, {
+        radius: 5,
+        borderColor: C.border,
+      });
+      const nmX = drewAv ? side.x + 126 : side.x + 80;
 
       // Player Name + Version
       ctx.textAlign = 'left';
       ctx.fillStyle = C.ink;
-      ctx.font = isZh() ? `700 21px ${FONT_SANS}` : `700 23px ${FONT_DISPLAY}`;
+      ctx.font = isZh() ? `700 20px ${FONT_SANS}` : `700 22px ${FONT_DISPLAY}`;
       const nm = inst ? playerDisplayName(inst.player) : '—';
-      drawClippedText(ctx, nm, side.x + 86, rowY + 8, colW - 178, 'left');
+      drawClippedText(ctx, nm, nmX, rowY + 7, side.x + colW - nmX - 78, 'left');
 
       ctx.fillStyle = C.subtle;
-      ctx.font = `500 14px ${FONT_MONO}`;
+      ctx.font = `500 13.5px ${FONT_MONO}`;
       const verTag = inst ? `${inst.verLabel || L('Prime-7', '7年巅峰')} · ${inst.player.pos} · #${inst.player._rank}` : '';
-      drawClippedText(ctx, verTag, side.x + 86, rowY + 31, colW - 178, 'left');
+      drawClippedText(ctx, verTag, nmX, rowY + 30, side.x + colW - nmX - 78, 'left');
 
       // PSI Cost
       ctx.textAlign = 'right';
@@ -959,7 +1003,8 @@ export async function generateBracketChampShareCardDataUrl(bracket, state) {
   const team = champ.team;
   const fmvp = bracket.finalsMvp;
 
-  // Gold Championship Hero Card
+  // Gold Championship Hero Card (with Finals MVP Passport Portrait)
+  const fmvpImg = fmvp?.player ? await loadCanvasHeadshot(fmvp.player) : null;
   const heroY = 172;
   const heroH = 216;
   ctx.fillStyle = C.goldSoft;
@@ -968,32 +1013,43 @@ export async function generateBracketChampShareCardDataUrl(bracket, state) {
   ctx.lineWidth = 2.5;
   strokeRoundRect(ctx, 68, heroY, W - 136, heroH, 8);
 
+  const drewFmvp = drawCanvasPortrait(ctx, fmvpImg, 96, heroY + 46, 94, 114, {
+    radius: 8,
+    borderColor: C.gold,
+    accentColor: C.gold,
+  });
+  const hCenterX = drewFmvp ? W / 2 + 48 : W / 2;
+  const hMaxW = drewFmvp ? W - 310 : W - 190;
+
   ctx.textAlign = 'center';
   ctx.fillStyle = C.goldText;
   ctx.font = `800 20px ${FONT_MONO}`;
-  ctx.fillText(L('🏆 SIMULATED NBA PLAYOFF CHAMPION', '🏆 模拟季后赛总冠军'), W / 2, heroY + 42);
+  ctx.fillText(L('🏆 SIMULATED NBA PLAYOFF CHAMPION', '🏆 模拟季后赛总冠军'), hCenterX, heroY + 42);
 
   ctx.fillStyle = C.ink;
-  ctx.font = isZh() ? `800 54px ${FONT_SANS}` : `800 66px ${FONT_DISPLAY}`;
-  drawClippedText(ctx, team.fullName || team.name, W / 2, heroY + 114, W - 190, 'center');
+  ctx.font = isZh() ? `800 50px ${FONT_SANS}` : `800 62px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, team.fullName || team.name, hCenterX, heroY + 114, hMaxW, 'center');
 
   ctx.fillStyle = C.muted;
-  ctx.font = `700 20px ${FONT_MONO}`;
-  ctx.fillText(
+  ctx.font = `700 19px ${FONT_MONO}`;
+  drawClippedText(
+    ctx,
     `${L('SEED', '种子')} #${champ.seed} · ${team.conf === 'E' ? L('EASTERN CONF.', '东部联盟') : L('WESTERN CONF.', '西部联盟')} · ${L('8-MAN BEST-OF-7 KNOCKOUT', '8人轮换七场四胜制')}`,
-    W / 2,
-    heroY + 158
+    hCenterX,
+    heroY + 158,
+    hMaxW,
+    'center'
   );
 
   if (fmvp) {
     ctx.fillStyle = C.blue;
-    ctx.font = `700 21px ${FONT_SANS}`;
+    ctx.font = `700 20px ${FONT_SANS}`;
     drawClippedText(
       ctx,
       `${L('Finals MVP', '总决赛 MVP')}: ${playerDisplayName(fmvp.player)} ${fmvp.verLabel || ''}  (${fmvp.ppg} PPG / ${fmvp.rpg} RPG / ${fmvp.apg} APG)`,
-      W / 2,
+      hCenterX,
       heroY + 194,
-      W - 190,
+      hMaxW,
       'center'
     );
   }
@@ -1132,22 +1188,29 @@ export async function generateWhatIfShareCardDataUrl(wi, res, baseP, state) {
 
   drawBasePosterFrame(ctx, L('WHAT-IF SANDBOX PROJECTION', '假设推演沙盒预测'), state);
 
-  // Hero Projected Rank + Name + Projected PSI
+  // Hero Projected Rank + Optional Base Portrait + Name + Projected PSI
+  const wiImg = baseP ? await loadCanvasHeadshot(baseP) : null;
+  const drewWi = drawCanvasPortrait(ctx, wiImg, 68, 174, 80, 96, {
+    radius: 7,
+    borderColor: C.blue,
+    accentColor: C.blue,
+  });
+  const wiStartX = drewWi ? 164 : 68;
   ctx.textAlign = 'left';
   ctx.fillStyle = C.blue;
-  ctx.font = `800 88px ${FONT_DISPLAY}`;
+  ctx.font = `800 84px ${FONT_DISPLAY}`;
   const rkTxt = `#${res.estRank}`;
-  ctx.fillText(rkTxt, 68, 246);
+  ctx.fillText(rkTxt, wiStartX, 244);
   const rkW = ctx.measureText(rkTxt).width;
 
   ctx.fillStyle = C.ink;
-  ctx.font = isZh() ? `800 40px ${FONT_SANS}` : `800 46px ${FONT_DISPLAY}`;
-  drawClippedText(ctx, wi.name || L('Custom Player', '自定义球员'), 68 + rkW + 20, 224, 540, 'left');
+  ctx.font = isZh() ? `800 38px ${FONT_SANS}` : `800 44px ${FONT_DISPLAY}`;
+  drawClippedText(ctx, wi.name || L('Custom Player', '自定义球员'), wiStartX + rkW + 18, 224, drewWi ? 440 : 540, 'left');
   ctx.fillStyle = C.muted;
-  ctx.font = `500 19px ${FONT_MONO}`;
+  ctx.font = `500 18px ${FONT_MONO}`;
   ctx.fillText(
     `${res.usedSeasons.length} ${L('Seasons Simulated', '个模拟赛季')} · ${L('Projected All-Time Position', '预计历史总榜顺位')}`,
-    68 + rkW + 20,
+    wiStartX + rkW + 18,
     258
   );
 
@@ -1388,6 +1451,7 @@ export async function generateFormulaTop10ShareCardDataUrl(state) {
   ctx.fillRect(92, tbY + 54, W - 184, 1.5);
 
   const top10 = (state.ranked || []).slice(0, 10);
+  const top10Imgs = await Promise.all(top10.map((p) => loadCanvasHeadshot(p)));
   top10.forEach((p, idx) => {
     const ry = tbY + 108 + idx * 82;
     if (idx === 0) {
@@ -1400,15 +1464,21 @@ export async function generateFormulaTop10ShareCardDataUrl(state) {
 
     ctx.textAlign = 'left';
     ctx.fillStyle = idx === 0 ? C.red : C.blue;
-    ctx.font = `800 34px ${FONT_DISPLAY}`;
+    ctx.font = `800 32px ${FONT_DISPLAY}`;
     ctx.fillText(`#${p._rank}`, 94, ry + 4);
+
+    const drewT10 = drawCanvasPortrait(ctx, top10Imgs[idx], 158, ry - 34, 44, 54, {
+      radius: 5,
+      borderColor: idx === 0 ? C.gold : C.border,
+    });
+    const t10NmX = drewT10 ? 214 : 176;
 
     ctx.fillStyle = C.ink;
     ctx.font = isZh() ? `700 24px ${FONT_SANS}` : `700 27px ${FONT_DISPLAY}`;
-    drawClippedText(ctx, playerDisplayName(p), 176, ry - 2, 360, 'left');
+    drawClippedText(ctx, playerDisplayName(p), t10NmX, ry - 2, 350, 'left');
     ctx.fillStyle = C.subtle;
     ctx.font = `500 15px ${FONT_MONO}`;
-    ctx.fillText(`${p.pos} · ${p.fr}–${p._to || p.to} · ${p._rings}${L('R', '冠')} ${p._fmvp}F ${p._mvp}M`, 176, ry + 20);
+    ctx.fillText(`${p.pos} · ${p.fr}–${p._to || p.to} · ${p._rings}${L('R', '冠')} ${p._fmvp}F ${p._mvp}M`, t10NmX, ry + 20);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = C.ink;

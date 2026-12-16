@@ -1524,3 +1524,84 @@ a:hover { text-decoration: underline; }
   .lab-toast { right: 12px; left: 12px; bottom: 72px; }
   .pct-row { grid-template-columns: 96px 1fr 40px 48px; gap: 6px; font-size: 12px; }
 }
+
+/* ===================================================
+   REAL PLAYER PASSPORT / ID HEADSHOTS (v2.3)
+   =================================================== */
+.psi-avatar {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, #FFFFFF 0%, #EFECE4 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 -1px 0 rgba(13, 21, 38, 0.06);
+  vertical-align: middle;
+  user-select: none;
+}
+.psi-avatar.is-bref {
+  background: #FFFFFF;
+}
+.psi-avatar.is-missing {
+  display: none !important;
+}
+.psi-avatar.is-accent-blue {
+  border-color: rgba(29, 66, 138, 0.48);
+  box-shadow: 0 1px 3px rgba(29, 66, 138, 0.14);
+}
+.psi-avatar.is-accent-red {
+  border-color: rgba(200, 16, 46, 0.48);
+  box-shadow: 0 1px 3px rgba(200, 16, 46, 0.14);
+}
+.psi-avatar.is-accent-gold {
+  border-color: rgba(182, 134, 44, 0.58);
+  box-shadow: 0 1px 3px rgba(182, 134, 44, 0.16);
+}
+.psi-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 14%;
+  display: block;
+}
+.psi-avatar.is-bref .psi-avatar-img {
+  object-position: 50% 18%;
+}
+
+.psi-av-xs { width: 22px; height: 26px; border-radius: 4px; }
+.psi-av-sm { width: 32px; height: 38px; border-radius: 5px; }
+.psi-av-md { width: 42px; height: 50px; border-radius: 6px; }
+.psi-av-lg { width: 58px; height: 70px; border-radius: 7px; }
+.psi-av-xl { width: 72px; height: 86px; border-radius: 8px; }
+
+.lab-player-flex {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.scout-hero-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--blue);
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+.draft-cand-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 210px;
+  flex: 1;
+}
+@media (max-width: 680px) {
+  .psi-av-xl { width: 56px; height: 68px; }
+  .psi-av-lg { width: 48px; height: 58px; }
+  .ed-table .psi-av-sm { width: 26px; height: 32px; }
+  .lab-player-flex { gap: 6px; }
+}

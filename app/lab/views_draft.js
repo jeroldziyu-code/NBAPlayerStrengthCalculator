@@ -8,6 +8,7 @@
 
 import { SLOTS_5V5, RULESETS, isNaturalForSlot, resolvePlayerInstance } from '../sim5v5.js';
 import { FRANCHISE_ZH, L, isZh, playerDisplayName, playerShortName } from '../i18n.js';
+import { renderAvatarHtml } from '../headshots.js';
 import {
   buildFranchiseCandidatePool,
   buildTeamYearCandidatePool,
@@ -565,6 +566,7 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
           return `
             <div class="draft-slot-row is-filled">
               <span class="draft-slot-pos ${isB ? 'is-b' : 'is-a'}">${slotName}</span>
+              ${renderAvatarHtml(inst.player, { size: 'sm', ver: entry?.ver, tm: entry?.tm, accent: isB ? 'red' : 'blue' })}
               <div class="draft-slot-main">
                 <div class="draft-slot-name">
                   <strong>${esc(playerDisplayName(inst.player))}</strong>
@@ -949,15 +951,18 @@ export function renderDraftArena(container, state, cb) {
 
       return `
         <div class="draft-cand-row">
-          <div class="draft-cand-info">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong>${esc(playerDisplayName(p))}</strong>
-              <span class="pill">${esc(p.pos)}</span>
-              <span class="sheet-sub num">#${p._rank}</span>
-              ${!natFit ? `<span class="pill pill-red">${L(`OOP @ ${activeTargetSlotName}`, `错位打 ${activeTargetSlotName}`)}</span>` : ''}
-            </div>
-            <div class="sheet-sub num">
-              ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}% · PK <strong>${inst.pkScore.toFixed(1)}</strong>
+          <div class="draft-cand-lead">
+            ${renderAvatarHtml(p, { size: 'sm', ver: chosenVer, tm: d.currentSpin.tm })}
+            <div class="draft-cand-info" style="min-width:0">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>${esc(playerDisplayName(p))}</strong>
+                <span class="pill">${esc(p.pos)}</span>
+                <span class="sheet-sub num">#${p._rank}</span>
+                ${!natFit ? `<span class="pill pill-red">${L(`OOP @ ${activeTargetSlotName}`, `错位打 ${activeTargetSlotName}`)}</span>` : ''}
+              </div>
+              <div class="sheet-sub num">
+                ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}% · PK <strong>${inst.pkScore.toFixed(1)}</strong>
+              </div>
             </div>
           </div>
           <div class="draft-cand-actions">
@@ -1185,10 +1190,13 @@ export function renderDraftArena(container, state, cb) {
                   🏆 ${esc(sr.winner === 'A' ? labelA : labelB)} ${L('WINS', '夺冠')} ${winScoreText}
                 </strong>
               </div>
-              <div style="text-align:right">
-                <div class="kpi-k" style="color:#FCD34D">${L('SERIES MVP', '系列赛 MVP')}</div>
-                <strong style="font-size:18px">${esc(playerDisplayName(sr.mvp.player))}</strong>
-                <div class="num" style="font-size:12.5px;opacity:0.9">${sr.mvp.ppg}p / ${sr.mvp.rpg}r / ${sr.mvp.apg}a</div>
+              <div style="display:flex;align-items:center;gap:10px;text-align:right">
+                <div>
+                  <div class="kpi-k" style="color:#FCD34D">${L('SERIES MVP', '系列赛 MVP')}</div>
+                  <strong style="font-size:18px">${esc(playerDisplayName(sr.mvp.player))}</strong>
+                  <div class="num" style="font-size:12.5px;opacity:0.9">${sr.mvp.ppg}p / ${sr.mvp.rpg}r / ${sr.mvp.apg}a</div>
+                </div>
+                ${renderAvatarHtml(sr.mvp.player, { size: 'md', ver: sr.mvp.ver, accent: 'gold', priority: true })}
               </div>
             </div>
             <div class="table-scroll" style="margin-top:10px">

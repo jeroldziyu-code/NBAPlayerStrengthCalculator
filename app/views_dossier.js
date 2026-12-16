@@ -5,6 +5,7 @@
  */
 
 import { computeSeasonAbilityRaw } from './engine.js';
+import { renderAvatarHtml } from './headshots.js';
 import { renderCareerTrajectorySVG, renderRadarSVG } from './charts.js';
 import {
   L,
@@ -353,20 +354,23 @@ export function renderDossierView(el, pid, state, cb) {
     <div class="drawer-sticky-top">
       <div class="drawer-header">
         <div class="drawer-title-row">
-          <div style="min-width:0;flex:1">
-            <h2 class="drawer-title">
-              <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
-              <span>${esc(pDisp)}</span>
-              ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
-            </h2>
-            <div class="drawer-sub">
-              <span class="tag tag-pos">${esc(p.pos)}</span>
-              ${draftTag}
-              ${p.pm === 0 ? `<span class="tag tag-pre">${L('Pre-Merger', '合并前')}</span>` : ''}
-              ${estPoNoteTag}
-              ${p.aba ? `<span class="tag tag-aba">ABA + NBA</span>` : ''}
-              ${!maxYr && state.includeLive && p._hasLive ? `<span class="tag tag-live">${L(`Provisional ${liveSeasonLabel}`, `${liveSeasonLabel} 试运行`)}</span>` : (p.act ? `<span class="tag tag-act">${L('Active', '现役')}</span>` : '')}
-              <span class="num">${p.fr}–${effTo} (${effSn}${L('y', '季')} · ${p.g.toLocaleString()} ${L('G', '场')} · ${Math.round(p._poMpEff || p.pomp).toLocaleString()} ${L('PO min', '季后赛分')}${liveShiftTxt})</span>
+          <div class="drawer-hero-id">
+            ${renderAvatarHtml(p, { size: 'xl', accent: p._rank === 1 ? 'red' : 'blue', priority: true })}
+            <div style="min-width:0;flex:1">
+              <h2 class="drawer-title">
+                <span style="color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'}">#${p._rank}</span>
+                <span>${esc(pDisp)}</span>
+                ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
+              </h2>
+              <div class="drawer-sub">
+                <span class="tag tag-pos">${esc(p.pos)}</span>
+                ${draftTag}
+                ${p.pm === 0 ? `<span class="tag tag-pre">${L('Pre-Merger', '合并前')}</span>` : ''}
+                ${estPoNoteTag}
+                ${p.aba ? `<span class="tag tag-aba">ABA + NBA</span>` : ''}
+                ${!maxYr && state.includeLive && p._hasLive ? `<span class="tag tag-live">${L(`Provisional ${liveSeasonLabel}`, `${liveSeasonLabel} 试运行`)}</span>` : (p.act ? `<span class="tag tag-act">${L('Active', '现役')}</span>` : '')}
+                <span class="num">${p.fr}–${effTo} (${effSn}${L('y', '季')} · ${p.g.toLocaleString()} ${L('G', '场')} · ${Math.round(p._poMpEff || p.pomp).toLocaleString()} ${L('PO min', '季后赛分')}${liveShiftTxt})</span>
+              </div>
             </div>
           </div>
           <button id="dos-btn-close" class="btn btn-sm btn-ghost drawer-close-btn" type="button" aria-label="${L('Close Dossier', '关闭档案')}">✕</button>

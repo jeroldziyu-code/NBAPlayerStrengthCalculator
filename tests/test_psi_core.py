@@ -618,5 +618,44 @@ class TestV22HardeningAndAdversarialGuards(unittest.TestCase):
         self.assertIn("Content-Security-Policy", (ROOT / "launch_calculator.py").read_text(encoding="utf-8"))
 
 
+class TestV23RealPlayerHeadshots(unittest.TestCase):
+    def test_v23_verified_registry_chunks_and_csp_parity(self):
+        cfg_path = ROOT / "data" / "config" / "nba_headshots_verified.json"
+        self.assertTrue(cfg_path.exists(), "Missing nba_headshots_verified.json")
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        vmap = cfg.get("verified_nba_ids", {})
+        self.assertGreaterEqual(len(vmap), 1800)
+        # Verified real NBA CDN portraits
+        self.assertEqual(vmap.get("jordami01"), 893)
+        self.assertEqual(vmap.get("jamesle01"), 2544)
+        self.assertEqual(vmap.get("jokicni01"), 203999)
+        self.assertEqual(vmap.get("wembavi01"), 1641705)
+        self.assertEqual(vmap.get("mikange01"), 600012)
+        self.assertEqual(vmap.get("hollaro01"), 1641842)
+        self.assertEqual(vmap.get("greenaj01"), 1631260)
+        # Confirmed 4937-byte gray NBA CDN silhouettes MUST be omitted so they route straight to BBRef!
+        for sil_id in ("ewingpa01", "kiddja01", "scotttr01", "balad01"):
+            self.assertNotIn(sil_id, vmap, f"{sil_id} must be excluded from NBA CDN registry to avoid gray silhouette")
+
+        # Leaderboard chunk & live_pulse.json carry `nid`
+        mf = json.loads((ROOT / "app" / "data" / "manifest.json").read_text(encoding="utf-8"))
+        lb = json.loads((ROOT / "app" / "data" / mf["chunks"]["leaderboard"]).read_text(encoding="utf-8"))
+        by_id = {p["id"]: p for p in lb["players"]}
+        self.assertEqual(by_id["jordami01"].get("nid"), 893)
+        self.assertEqual(by_id["jamesle01"].get("nid"), 2544)
+        self.assertNotIn("nid", by_id["ewingpa01"])
+        self.assertNotIn("nid", by_id["kiddja01"])
+
+        pulse = json.loads((ROOT / "app" / "data" / "live_pulse.json").read_text(encoding="utf-8"))
+        self.assertTrue(pulse["mvp_ladder"][0].get("nid"), "Top live MVP candidate missing nid for fast Stage-1 render")
+
+        # CSP allowlist parity across Netlify & local Python server + SW precache
+        for rel in ("netlify.toml", "launch_calculator.py"):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            for host in ("https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://www.basketball-reference.com"):
+                self.assertIn(host, txt, f"{rel} missing {host} in CSP img-src")
+        self.assertIn("./headshots.js", (ROOT / "app" / "sw.js").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

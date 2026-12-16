@@ -4,6 +4,7 @@
  */
 
 import { L, isZh, matchesPlayerQuery, playerDisplayName, playerShortName } from '../i18n.js';
+import { renderAvatarHtml } from '../headshots.js';
 import { posBucketOf } from './dataLab.js';
 
 function esc(s) {
@@ -313,7 +314,10 @@ export function renderArchiveView(container, state, cb) {
 
       <div class="scatter-wrap">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;color:var(--muted)">
-          <span><strong>${info.pts.length}</strong> ${L('players plotted · Click any dot to open Scouting Lab', '位球星已定位 · 点击任意圆点直达球探档案')}</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${hlP ? `<span class="lab-player-flex" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:3px 8px 3px 4px;color:var(--ink)">${renderAvatarHtml(hlP, { size: 'xs', accent: 'gold' })}<strong>#${hlP._rank} ${esc(playerDisplayName(hlP))}</strong> <span class="num" style="color:var(--blue)">${hlP._psi.toFixed(2)}</span></span>` : ''}
+            <span><strong>${info.pts.length}</strong> ${L('players plotted · Click any dot to open Scouting Lab', '位球星已定位 · 点击任意圆点直达球探档案')}</span>
+          </span>
           <span style="display:flex;gap:12px">
             <span><strong style="color:#1D428A">●</strong> ${L('Guards', '后卫')}</span>
             <span><strong style="color:#B6862C">●</strong> ${L('Forwards', '前锋')}</span>
@@ -439,7 +443,7 @@ export function renderArchiveView(container, state, cb) {
                 <tr>
                   <td class="num"><strong>#${idx + 1}</strong></td>
                   <td class="num"><strong>${s.y}</strong> ${s.wonRing ? '<span class="pill pill-gold">🏆</span>' : ''}</td>
-                  <td><strong style="cursor:pointer" data-scout-id="${esc(s.pid)}">${esc(playerDisplayName(s.n))}</strong></td>
+                  <td><span class="lab-player-flex" style="cursor:pointer" data-scout-id="${esc(s.pid)}">${renderAvatarHtml(s.pid, { size: 'sm', ver: s.y, tm: s.tm, byId: state.data.byId })}<strong>${esc(playerDisplayName(s.n))}</strong></span></td>
                   <td class="num">${esc(s.tm)} · ${esc(s.pos)}</td>
                   <td class="r num">${s.ppg.toFixed(1)} / ${s.rpg.toFixed(1)} / ${s.apg.toFixed(1)}</td>
                   <td class="r num" style="color:${s.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${s.rts >= 0 ? '+' : ''}${s.rts.toFixed(1)}%</td>

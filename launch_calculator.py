@@ -483,7 +483,8 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; worker-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline'; media-src 'self' https://cdn.jsdelivr.net blob:; "
-            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
+            "img-src 'self' data: blob: https://cdn.nba.com https://ak-static.cms.nba.com https://www.basketball-reference.com; "
+            "font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
         )
         super().end_headers()
 

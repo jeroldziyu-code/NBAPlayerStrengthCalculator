@@ -16,6 +16,7 @@ import {
   scanDuoPartners,
 } from './sim5v5.js';
 import { renderCourt8ManSVG, renderRadarSVG } from './charts.js';
+import { renderAvatarHtml } from './headshots.js';
 import {
   L,
   isZh,
@@ -148,6 +149,7 @@ function renderInlineRosterEditor(team, teamIdx, state) {
     return `
       <div class="slot-row-v2">
         <span class="slot-badge ${isBench ? 'is-bench' : ''}">${slot}</span>
+        <span class="sim-slot-av-wrap">${p ? renderAvatarHtml(p, { size: 'sm', ver: entry?.ver }) : ''}</span>
         <div class="autocomplete-wrap">
           <input class="input sim-slot-input" data-scope="edit" data-idx="${idx}" value="${esc(p ? playerDisplayName(p) : '')}" placeholder="${L(`Search ${slot}…`, `搜索 ${slot}…`)}" style="width:100%;height:28px;font-size:12px" />
           <div class="autocomplete-list sim-slot-list" data-scope="edit" data-idx="${idx}"></div>
@@ -236,6 +238,7 @@ function renderMatchupMode(container, state, cb) {
       return `
         <div class="slot-row-v2">
           <span class="slot-badge ${isBench ? 'is-bench' : ''}">${slot}</span>
+          <span class="sim-slot-av-wrap">${p ? renderAvatarHtml(p, { size: 'sm', ver: entry?.ver, accent: isB ? 'red' : 'blue' }) : ''}</span>
           <div class="autocomplete-wrap">
             <input class="input sim-slot-input" data-scope="${side}" data-idx="${idx}" value="${esc(p ? playerDisplayName(p) : '')}" placeholder="${L(`Search ${slot}…`, `搜索 ${slot}…`)}" style="width:100%;height:28px;font-size:12px" />
             <div class="autocomplete-list sim-slot-list" data-scope="${side}" data-idx="${idx}"></div>
@@ -356,7 +359,8 @@ function renderMatchupMode(container, state, cb) {
       <div id="sim-series-result" class="panel-card ${sim.flashTarget === 'series' ? 'result-flash' : ''}" style="margin-bottom:14px">
         <div class="section-head">
           <h3 style="color:${winColor}">${L(`Series Result: ${esc(winName)} Wins ${Math.max(s.wA, s.wB)}–${Math.min(s.wA, s.wB)}`, `系列赛结果：${esc(winName)} 以 ${Math.max(s.wA, s.wB)}–${Math.min(s.wA, s.wB)} 胜出`)}</h3>
-          <span class="psi-pill" style="background:${s.winnerSide === 'A' ? 'var(--nba-blue-soft)' : 'var(--nba-red-soft)'};color:${winColor};font-size:14px">
+          <span class="psi-pill" style="background:${s.winnerSide === 'A' ? 'var(--nba-blue-soft)' : 'var(--nba-red-soft)'};color:${winColor};font-size:14px;display:inline-flex;align-items:center;gap:7px">
+            ${renderAvatarHtml(s.mvp.player, { size: 'xs', ver: s.mvp.ver, accent: s.winnerSide === 'A' ? 'blue' : 'red' })}
             ${L('Series MVP', '系列赛 MVP')}: ${esc(playerDisplayName(s.mvp.player))} ${esc(s.mvp.verLabel || '')} (${s.mvp.ppg} / ${s.mvp.rpg} / ${s.mvp.apg})
           </span>
         </div>
@@ -400,7 +404,7 @@ function renderMatchupMode(container, state, cb) {
                 <table class="season-mini-table">
                   <thead><tr><th>${L('Role', '位')}</th><th>${L('Player', '球员')}</th><th class="r">PPG</th><th class="r">RPG</th><th class="r">APG</th></tr></thead>
                   <tbody>
-                    ${rows.map((r) => `<tr><td class="num" style="color:var(--text-subtle)">${r.slot}</td><td><strong>${esc(playerDisplayName(r.player))}</strong> <span class="brand-meta">${esc(r.verLabel)}</span></td><td class="r num"><strong>${r.ppg}</strong></td><td class="r num">${r.rpg}</td><td class="r num">${r.apg}</td></tr>`).join('')}
+                    ${rows.map((r) => `<tr><td class="num" style="color:var(--text-subtle)">${r.slot}</td><td><span class="player-row-flex" style="display:inline-flex">${renderAvatarHtml(r.player, { size: 'xs', ver: r.ver })}<strong>${esc(playerDisplayName(r.player))}</strong> <span class="brand-meta">${esc(r.verLabel)}</span></span></td><td class="r num"><strong>${r.ppg}</strong></td><td class="r num">${r.rpg}</td><td class="r num">${r.apg}</td></tr>`).join('')}
                   </tbody>
                 </table>
               </div>`
@@ -606,9 +610,12 @@ function renderDuoMode(container, state, cb) {
               .map(
                 (r) => `
               <div class="duo-item">
-                <div>
-                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
-                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Clean all-around complement', '全面均衡互补')}</div>
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  ${renderAvatarHtml(r.partner, { size: 'sm' })}
+                  <div>
+                    <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
+                    <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Clean all-around complement', '全面均衡互补')}</div>
+                  </div>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px">
                   <span class="chem-pill pos num">+${r.syn.toFixed(1)} · ~${r.projWins}W</span>
@@ -624,9 +631,12 @@ function renderDuoMode(container, state, cb) {
               .map(
                 (r) => `
               <div class="duo-item">
-                <div>
-                  <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
-                  <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Overlapping skill role', '功能定位高度重叠')}</div>
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  ${renderAvatarHtml(r.partner, { size: 'sm' })}
+                  <div>
+                    <strong>${esc(playerDisplayName(r.partner))}</strong> <span class="tag tag-pos">${esc(r.partner.pos)}</span>
+                    <div class="brand-meta">${r.tags.map((x) => esc(x)).join(' · ') || L('Overlapping skill role', '功能定位高度重叠')}</div>
+                  </div>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px">
                   <span class="chem-pill neg num">${r.syn >= 0 ? '+' : ''}${r.syn.toFixed(1)} · ~${r.projWins}W</span>
@@ -690,21 +700,24 @@ function renderBracketMode(container, state, cb) {
   const champBannerHtml = br?.complete && br.champion
     ? `
       <div class="champ-banner">
-        <div>
-          <div class="kpi-label" style="color:var(--nba-gold)">🏆 ${L('Simulated NBA Playoff Champion', '模拟季后赛总冠军')}</div>
-          <div style="font-family:var(--font-display);font-size:28px;font-weight:800;line-height:1.1;margin-top:2px">
-            ${esc(br.champion.team.fullName || br.champion.team.name)}
-            <span style="font-size:15px;color:var(--text-muted);font-family:var(--font-mono)">(${L('Seed', '种子')} #${br.champion.seed})</span>
+        <div style="display:flex;align-items:center;gap:14px;min-width:0">
+          ${br.finalsMvp ? renderAvatarHtml(br.finalsMvp.player, { size: 'lg', ver: br.finalsMvp.ver, accent: 'gold', priority: true }) : ''}
+          <div>
+            <div class="kpi-label" style="color:var(--nba-gold)">🏆 ${L('Simulated NBA Playoff Champion', '模拟季后赛总冠军')}</div>
+            <div style="font-family:var(--font-display);font-size:28px;font-weight:800;line-height:1.1;margin-top:2px">
+              ${esc(br.champion.team.fullName || br.champion.team.name)}
+              <span style="font-size:15px;color:var(--text-muted);font-family:var(--font-mono)">(${L('Seed', '种子')} #${br.champion.seed})</span>
+            </div>
+            ${
+              br.finalsMvp
+                ? `<div style="font-size:13px;color:var(--text-muted);margin-top:3px">
+                    <strong>${L('Finals MVP', '总决赛 MVP')}:</strong>
+                    <strong style="color:var(--nba-blue)">${esc(playerDisplayName(br.finalsMvp.player))} ${esc(br.finalsMvp.verLabel || '')}</strong>
+                    <span class="num">(${br.finalsMvp.ppg} PPG / ${br.finalsMvp.rpg} RPG / ${br.finalsMvp.apg} APG)</span>
+                  </div>`
+                : ''
+            }
           </div>
-          ${
-            br.finalsMvp
-              ? `<div style="font-size:13px;color:var(--text-muted);margin-top:3px">
-                  <strong>${L('Finals MVP', '总决赛 MVP')}:</strong>
-                  <strong style="color:var(--nba-blue)">${esc(playerDisplayName(br.finalsMvp.player))} ${esc(br.finalsMvp.verLabel || '')}</strong>
-                  <span class="num">(${br.finalsMvp.ppg} PPG / ${br.finalsMvp.rpg} RPG / ${br.finalsMvp.apg} APG)</span>
-                </div>`
-              : ''
-          }
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="btn-br-share" class="btn btn-sm" type="button" title="${L('Generate 1080×1350 Champion Poster', '生成 1080×1350 模拟总冠军海报')}">${L('Share Champion Card', '生成冠军海报')}</button>
@@ -922,9 +935,14 @@ function renderSeasonMode(container, state, cb) {
         ? `
           <div class="award-card ${cls}">
             <div class="kpi-label">${title}</div>
-            <div style="font-size:15px;font-weight:800;margin:3px 0">${esc(playerDisplayName(rec.player))} <span class="brand-meta">${esc(rec.verLabel)}</span></div>
-            <div class="brand-meta">${esc(rec.teamName)} (${rec.teamW}–${rec.teamL})</div>
-            <div class="num" style="font-size:12px;font-weight:700;color:var(--nba-blue);margin-top:4px">${statTxt}</div>
+            <div style="display:flex;align-items:center;gap:9px;margin-top:5px">
+              ${renderAvatarHtml(rec.player, { size: 'md', ver: rec.ver })}
+              <div style="min-width:0;flex:1">
+                <div style="font-size:15px;font-weight:800;line-height:1.15">${esc(playerDisplayName(rec.player))} <span class="brand-meta">${esc(rec.verLabel)}</span></div>
+                <div class="brand-meta">${esc(rec.teamName)} (${rec.teamW}–${rec.teamL})</div>
+                <div class="num" style="font-size:12px;font-weight:700;color:var(--nba-blue);margin-top:2px">${statTxt}</div>
+              </div>
+            </div>
           </div>`
         : '';
 

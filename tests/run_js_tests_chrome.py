@@ -56,6 +56,10 @@ import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySV
 import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
 import { computeMoversDiffs } from '/app/views_extra.js';
 import { renderRulesView } from '/app/views_rules.js';
+import {
+  _resetHeadshotCachesForTest, getHeadshotCandidates, renderAvatarHtml, resolveNbaTeamId
+} from '/app/headshots.js';
+import { renderScoutView } from '/app/lab/views_scout.js';
 import { decodeRouteHash, encodeRouteHash } from '/app/router.js';
 import {
   classifyPlayerArchetype, computePositionalPercentiles,
@@ -568,7 +572,8 @@ async function runTest(name, fn) {
     const xState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: xssDraft };
     const xCb = { rerender: () => renderDraftArena(xssHost, xState, xCb), showToast: () => {} };
     renderDraftArena(xssHost, xState, xCb);
-    assert(xssHost.querySelectorAll('svg, img').length === 0, 'XSS HTML element injected into Draft Arena!');
+    assert(xssHost.querySelectorAll('svg, img:not(.psi-avatar-img)').length === 0, 'XSS HTML element injected into Draft Arena!');
+    assert(xssHost.querySelectorAll('[onerror],[onload]').length === 0, 'Inline event attribute found in Draft Arena!');
 
     // Non-destructive slider: DOM element identity must remain identical after `input`
     const slBefore = xssHost.querySelector('#draft-fit-slider');
@@ -625,6 +630,60 @@ async function runTest(name, fn) {
     assert(decodeRouteHash('#compare')?.view === 'compare', 'Alias #compare failed');
     assert(decodeRouteHash('#sim5v5')?.view === 'sim5v5', 'Alias #sim5v5 failed');
     assert(decodeRouteHash('#rules')?.view === 'rules', 'Alias #rules failed');
+  });
+
+  // Test 14: v2.3 Real Player Headshots (Era-Specific Cascade, Silhouette Bypass, CSP-Safe, Blind Anti-Spoiler)
+  await runTest('v2.3 Headshots: 2016-2026 era cascade, BBRef silhouette bypass, zero-inline-JS CSP & Blind Resume anti-spoiler', async () => {
+    _resetHeadshotCachesForTest();
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const lbj = byId.get('jamesle01');
+    const mj = byId.get('jordami01');
+    const ewing = byId.get('ewingpa01');
+
+    // 1. 2016 CLE LeBron -> ak-static 2015 season CLE portrait first, then cdn.nba.com, then BBRef
+    const lbj16 = getHeadshotCandidates(lbj, { ver: 2016, tm: 'CLE' });
+    assert(lbj16[0] === 'https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/1610612739/2015/260x190/2544.png', `Wrong 2016 CLE URL: ${lbj16[0]}`);
+    assert(lbj16[1] === 'https://cdn.nba.com/headshots/nba/latest/260x190/2544.png', `Wrong Tier 2 URL: ${lbj16[1]}`);
+    assert(lbj16[2] === 'https://www.basketball-reference.com/req/202106291/images/headshots/jamesle01.jpg', `Wrong Tier 3 URL: ${lbj16[2]}`);
+
+    // 2. 2020 LeBron auto-resolves LAL (1610612747) from hydrated player.s when tm omitted
+    const lbj20 = getHeadshotCandidates(lbj, { ver: 2020 });
+    assert(lbj20[0] === 'https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/1610612747/2019/260x190/2544.png', `Auto-resolved 2020 LAL URL failed: ${lbj20[0]}`);
+
+    // 3. Pre-2016 MJ skips ak-static, starts with verified cdn.nba.com/latest
+    const mj96 = getHeadshotCandidates(mj, { ver: 1996, tm: 'CHI' });
+    assert(mj96[0] === 'https://cdn.nba.com/headshots/nba/latest/260x190/893.png', `Expected MJ cdn.nba.com primary, got ${mj96[0]}`);
+    assert(mj96.length === 2 && mj96[1].includes('jordami01.jpg'), 'Expected MJ BBRef secondary fallback');
+
+    // 4. Patrick Ewing (excluded NBA silhouette) routes directly to BBRef passport JPG with is-bref class
+    const ewUrls = getHeadshotCandidates(ewing);
+    assert(ewUrls.length === 1 && ewUrls[0].endsWith('/ewingpa01.jpg'), `Expected Ewing direct BBRef, got ${ewUrls}`);
+    const ewHtml = renderAvatarHtml(ewing, { size: 'md' });
+    assert(ewHtml.includes('is-bref'), 'Expected is-bref class on BBRef primary portrait');
+    assert(!ewHtml.includes('onerror='), 'CSP violation: inline onerror attribute detected!');
+    assert(ewHtml.includes('referrerpolicy="no-referrer"'), 'Missing referrerpolicy="no-referrer"');
+
+    // 5. Synthetic live_* rookie ID uses nid only (never emits bogus BBRef live_*.jpg)
+    const synUrls = getHeadshotCandidates({ id: 'live_zackaustin', nid: 1643113 });
+    assert(synUrls.length === 1 && synUrls[0].endsWith('/1643113.png'), `Unexpected synthetic rookie URLs: ${synUrls}`);
+    assert(resolveNbaTeamId('MIA/DET') === 1610612765, 'Slash-traded team failed closing-team NBA ID resolution');
+
+    // 6. Blind Resume Anti-Spoiler Guard: ZERO portraits or player IDs in DOM before voting; BOTH portraits after vote!
+    const bHost = document.createElement('div');
+    document.body.appendChild(bHost);
+    const bState = {
+      data: { db, players: db.players, ranked, byId, sortedDimPools: { G: [], F: [], C: [] }, aging: null, allSeasons: [] },
+      scoutTab: 'blind',
+      blind: { pairA: 'duncati01', pairB: 'bryanko01', choice: null, history: [] },
+    };
+    renderScoutView(bHost, bState, { rerender: () => {}, shareScoutPoster: () => {}, shareBlindPoster: () => {} });
+    assert(bHost.querySelectorAll('.psi-avatar-img').length === 0, 'SPOILER BUG: Blind Resume rendered headshot before vote!');
+    assert(!bHost.innerHTML.includes('duncati01') && !bHost.innerHTML.includes('bryanko01'), 'SPOILER BUG: Player ID leaked in Blind Resume DOM before vote!');
+
+    bState.blind.choice = 'A';
+    renderScoutView(bHost, bState, { rerender: () => {}, shareScoutPoster: () => {}, shareBlindPoster: () => {} });
+    assert(bHost.querySelectorAll('.psi-avatar-img').length === 2, `Expected 2 revealed Blind Resume portraits after vote, got ${bHost.querySelectorAll('.psi-avatar-img').length}`);
+    bHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

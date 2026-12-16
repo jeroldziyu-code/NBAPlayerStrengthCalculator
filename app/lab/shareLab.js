@@ -9,6 +9,7 @@
  */
 
 import { L, getDimLabels, isZh, playerDisplayName, playerShortName } from '../i18n.js';
+import { drawCanvasPortrait, loadCanvasHeadshot } from '../headshots.js';
 
 const W = 1080;
 const H = 1350;
@@ -151,14 +152,18 @@ export async function generatePulsePosterDataUrl(pulse, meta = null) {
   ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = `800 28px ${FONT_DISPLAY}`;
   ctx.fillText(L(`LIVE ${pulse.season_label} MVP LADDER (TOP 5)`, `${pulse.season_label} 实时 MVP 阶梯前五`), 94, y1 + 42);
 
-  (pulse.mvp_ladder || []).slice(0, 5).forEach((r, i) => {
+  const mvpTop5 = (pulse.mvp_ladder || []).slice(0, 5);
+  const mvpImgs = await Promise.all(mvpTop5.map((r) => loadCanvasHeadshot(r)));
+  mvpTop5.forEach((r, i) => {
     const ry = y1 + 98 + i * 58;
     if (i > 0) { ctx.fillStyle = C.surfaceAlt; ctx.fillRect(94, ry - 36, W - 188, 1); }
     ctx.textAlign = 'left';
     ctx.fillStyle = i === 0 ? C.red : C.blue; ctx.font = `800 30px ${FONT_DISPLAY}`;
     ctx.fillText(`#${i + 1}`, 94, ry);
+    const drewAv = drawCanvasPortrait(ctx, mvpImgs[i], 146, ry - 31, 36, 44, { radius: 4, borderColor: C.border });
+    const nmX = drewAv ? 194 : 160;
     ctx.fillStyle = C.ink; ctx.font = isZh() ? `700 24px ${FONT_SANS}` : `700 26px ${FONT_DISPLAY}`;
-    clipText(ctx, `${playerDisplayName(r.n)} (${r.tm})`, 160, ry, 420, 'left');
+    clipText(ctx, `${playerDisplayName(r.n)} (${r.tm})`, nmX, ry, 400, 'left');
     ctx.textAlign = 'right';
     ctx.fillStyle = C.muted; ctx.font = `600 18px ${FONT_MONO}`;
     ctx.fillText(`${r.ppg.toFixed(1)}p / ${r.rpg.toFixed(1)}r / ${r.apg.toFixed(1)}a`, W - 210, ry);
@@ -289,14 +294,22 @@ export async function generateScoutPosterDataUrl({ player, arch, pcts, twins, fc
   const ctx = canvas.getContext('2d');
   drawFrame(ctx, L('SCOUTING REPORT', '深度球探报告'), `#${player._rank} · ${player.fr}–${player._to || player.to}`, meta);
 
+  const scoutImg = await loadCanvasHeadshot(player);
+  const drewSc = drawCanvasPortrait(ctx, scoutImg, 68, 174, 80, 96, {
+    radius: 7,
+    borderColor: C.blue,
+    accentColor: C.blue,
+  });
+  const scRkX = drewSc ? 164 : 68;
+  const scNmX = drewSc ? 286 : 220;
   ctx.textAlign = 'left';
-  ctx.fillStyle = C.blue; ctx.font = `800 84px ${FONT_DISPLAY}`;
-  ctx.fillText(`#${player._rank}`, 68, 240);
-  ctx.fillStyle = C.ink; ctx.font = isZh() ? `800 44px ${FONT_SANS}` : `800 54px ${FONT_DISPLAY}`;
-  clipText(ctx, playerDisplayName(player), 220, 224, 540, 'left');
-  ctx.fillStyle = C.red; ctx.font = `700 22px ${FONT_SANS}`;
-  clipText(ctx, `${L(arch.en, arch.zh)}  ·  ${player.pos}  ·  ${player.ppg.toFixed(1)}/${player.rpg.toFixed(1)}/${player.apg.toFixed(1)}`, 220, 258, 540, 'left');
-  ctx.textAlign = 'right'; ctx.fillStyle = C.ink; ctx.font = `800 84px ${FONT_DISPLAY}`;
+  ctx.fillStyle = C.blue; ctx.font = `800 76px ${FONT_DISPLAY}`;
+  ctx.fillText(`#${player._rank}`, scRkX, 240);
+  ctx.fillStyle = C.ink; ctx.font = isZh() ? `800 42px ${FONT_SANS}` : `800 50px ${FONT_DISPLAY}`;
+  clipText(ctx, playerDisplayName(player), scNmX, 224, drewSc ? 460 : 540, 'left');
+  ctx.fillStyle = C.red; ctx.font = `700 21px ${FONT_SANS}`;
+  clipText(ctx, `${L(arch.en, arch.zh)}  ·  ${player.pos}  ·  ${player.ppg.toFixed(1)}/${player.rpg.toFixed(1)}/${player.apg.toFixed(1)}`, scNmX, 258, drewSc ? 460 : 540, 'left');
+  ctx.textAlign = 'right'; ctx.fillStyle = C.ink; ctx.font = `800 80px ${FONT_DISPLAY}`;
   ctx.fillText(player._psi.toFixed(2), W - 68, 240);
 
   // Percentiles Box
@@ -394,25 +407,32 @@ export async function generateBlindPosterDataUrl({ pA, pB, choice, history }, me
     : L(`Over ${playerDisplayName(other)} — Defying PSI v1.4 (+${Math.abs(pA._psi - pB._psi).toFixed(2)} gap)!`, `击败 ${playerDisplayName(other)} — 挑战 PSI v1.4（分差 +${Math.abs(pA._psi - pB._psi).toFixed(2)}）！`),
     W / 2, 348, W - 190, 'center');
 
-  // Side-by-side comparison cards
+  // Side-by-side comparison cards (revealed post-vote portraits!)
+  const [bImgA, bImgB] = await Promise.all([loadCanvasHeadshot(pA), loadCanvasHeadshot(pB)]);
   const colW = (W - 136 - 24) / 2;
   [
-    { x: 68, p: pA, col: C.blue, picked: choice === 'A' },
-    { x: 68 + colW + 24, p: pB, col: C.red, picked: choice === 'B' },
+    { x: 68, p: pA, img: bImgA, col: C.blue, picked: choice === 'A' },
+    { x: 68 + colW + 24, p: pB, img: bImgB, col: C.red, picked: choice === 'B' },
   ].forEach((s) => {
     ctx.fillStyle = C.surface; fillRR(ctx, s.x, 414, colW, 520, 6);
     ctx.strokeStyle = s.picked ? C.gold : C.border; ctx.lineWidth = s.picked ? 3 : 1.5;
     strokeRR(ctx, s.x, 414, colW, 520, 6);
     ctx.fillStyle = s.col; ctx.fillRect(s.x, 414, colW, 6);
 
-    ctx.textAlign = 'left'; ctx.fillStyle = s.col; ctx.font = `800 32px ${FONT_DISPLAY}`;
-    ctx.fillText(`#${s.p._rank}`, s.x + 24, 468);
-    ctx.textAlign = 'right'; ctx.fillStyle = C.ink; ctx.font = `800 50px ${FONT_DISPLAY}`;
-    ctx.fillText(s.p._psi.toFixed(2), s.x + colW - 24, 474);
+    const drewB = drawCanvasPortrait(ctx, s.img, s.x + 22, 434, 72, 88, {
+      radius: 6,
+      borderColor: s.col,
+    });
+    const bTxtX = drewB ? s.x + 108 : s.x + 24;
 
-    ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = isZh() ? `800 32px ${FONT_SANS}` : `800 38px ${FONT_DISPLAY}`;
-    clipText(ctx, playerDisplayName(s.p), s.x + 24, 524, colW - 48, 'left');
-    ctx.fillStyle = C.muted; ctx.font = `600 17px ${FONT_MONO}`;
+    ctx.textAlign = 'left'; ctx.fillStyle = s.col; ctx.font = `800 30px ${FONT_DISPLAY}`;
+    ctx.fillText(`#${s.p._rank}`, bTxtX, 466);
+    ctx.textAlign = 'right'; ctx.fillStyle = C.ink; ctx.font = `800 46px ${FONT_DISPLAY}`;
+    ctx.fillText(s.p._psi.toFixed(2), s.x + colW - 22, 470);
+
+    ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.font = isZh() ? `800 28px ${FONT_SANS}` : `800 34px ${FONT_DISPLAY}`;
+    clipText(ctx, playerDisplayName(s.p), bTxtX, 514, s.x + colW - bTxtX - 22, 'left');
+    ctx.fillStyle = C.muted; ctx.font = `600 16px ${FONT_MONO}`;
     ctx.fillText(`${s.p.pos} · ${s.p.fr}–${s.p._to || s.p.to}`, s.x + 24, 554);
 
     const rows = [
@@ -609,6 +629,15 @@ export async function generateDraftPkPosterDataUrl({
   ctx.fillStyle = C.blue; fillRR(ctx, barX, barY, wA - 3, 18, 5);
   ctx.fillStyle = C.red; fillRR(ctx, barX + wA + 3, barY, barW - wA - 3, 18, 5);
 
+  // Preload all 10 Draft PK starter portraits in parallel
+  const allDraftPlayers = [...(evalA?.starters || []), ...(evalB?.starters || [])]
+    .map((x) => x?.player)
+    .filter(Boolean);
+  const draftImgEntries = await Promise.all(
+    allDraftPlayers.map(async (pl) => [pl.id, await loadCanvasHeadshot(pl)])
+  );
+  const draftImgMap = new Map(draftImgEntries);
+
   // Side-by-Side 5-Man Lineups + Fit Grades
   const SLOTS = ['PG', 'SG', 'SF', 'PF', 'C'];
   const colW = (W - 136 - 24) / 2;
@@ -637,17 +666,23 @@ export async function generateDraftPkPosterDataUrl({
     SLOTS.forEach((pos, idx) => {
       const ry = 532 + idx * 78;
       ctx.fillStyle = C.surfaceAlt; ctx.fillRect(s.x + 20, ry - 34, colW - 40, 1);
-      ctx.fillStyle = s.col; fillRR(ctx, s.x + 20, ry - 20, 44, 28, 4);
-      ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF'; ctx.font = `800 15px ${FONT_MONO}`;
-      ctx.fillText(pos, s.x + 42, ry - 1);
+      ctx.fillStyle = s.col; fillRR(ctx, s.x + 20, ry - 20, 42, 28, 4);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF'; ctx.font = `800 14px ${FONT_MONO}`;
+      ctx.fillText(pos, s.x + 41, ry - 1);
 
       const inst = s.ev.starters[idx];
       if (inst) {
+        const dImg = draftImgMap.get(inst.player.id);
+        const drewD = drawCanvasPortrait(ctx, dImg, s.x + 70, ry - 26, 40, 48, {
+          radius: 5,
+          borderColor: C.border,
+        });
+        const nmX = drewD ? s.x + 120 : s.x + 74;
         ctx.textAlign = 'left'; ctx.fillStyle = C.ink;
-        ctx.font = isZh() ? `700 21px ${FONT_SANS}` : `700 23px ${FONT_DISPLAY}`;
-        clipText(ctx, playerDisplayName(inst.player), s.x + 74, ry - 1, colW - 154, 'left');
-        ctx.fillStyle = C.subtle; ctx.font = `600 14px ${FONT_MONO}`;
-        clipText(ctx, `${inst.verLabel || ''} · ${inst.ppg.toFixed(1)}p/${inst.rpg.toFixed(1)}r/${inst.apg.toFixed(1)}a`, s.x + 74, ry + 22, colW - 154, 'left');
+        ctx.font = isZh() ? `700 20px ${FONT_SANS}` : `700 22px ${FONT_DISPLAY}`;
+        clipText(ctx, playerDisplayName(inst.player), nmX, ry - 1, s.x + colW - nmX - 74, 'left');
+        ctx.fillStyle = C.subtle; ctx.font = `600 13.5px ${FONT_MONO}`;
+        clipText(ctx, `${inst.verLabel || ''} · ${inst.ppg.toFixed(1)}p/${inst.rpg.toFixed(1)}r/${inst.apg.toFixed(1)}a`, nmX, ry + 22, s.x + colW - nmX - 74, 'left');
         ctx.textAlign = 'right'; ctx.fillStyle = s.col; ctx.font = `800 20px ${FONT_MONO}`;
         ctx.fillText(inst.pkScore.toFixed(1), s.x + colW - 22, ry + 4);
       }

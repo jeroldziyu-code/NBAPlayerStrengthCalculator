@@ -10,6 +10,7 @@ from .config import (
     SEASON_GAMES,
     TEAM_ALIAS,
     load_alias_config,
+    load_verified_headshots,
 )
 from .exporter import (
     write_audit_report,
@@ -73,6 +74,7 @@ __all__ = [
     "is_multi_team",
     "ival",
     "load_alias_config",
+    "load_verified_headshots",
     "norm_name",
     "pos_group",
     "probe_direct_nba_cdn",

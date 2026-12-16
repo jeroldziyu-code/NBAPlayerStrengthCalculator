@@ -54,6 +54,7 @@ from psi_core import (
     honors_phase_mult,
     is_multi_team,
     ival,
+    load_verified_headshots,
     norm_name,
     pos_group,
     read_csv_rows,
@@ -1731,6 +1732,23 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_CSV_ALL.parent.mkdir(parents=True, exist_ok=True)
 
+    verified_headshots = load_verified_headshots()
+    live_billmill_nids: dict[str, int] = {}
+    try:
+        import duckdb  # optional for live rookie PERSON_ID auto-resolution
+        _bm_con = duckdb.connect()
+        for _bm_name in ("players_2026.parquet", "players_2027.parquet", "live_players_2027.parquet"):
+            _bm_p = RAW / "billmill" / _bm_name
+            if _bm_p.exists():
+                for _pid_s, _nm in _bm_con.execute(
+                    f"SELECT player_id, name FROM read_parquet('{_bm_p.as_posix()}')"
+                ).fetchall():
+                    if _pid_s and str(_pid_s).isdigit() and _nm:
+                        live_billmill_nids[norm_name(str(_nm))] = int(_pid_s)
+        _bm_con.close()
+    except Exception:
+        pass
+
     export_players = []
     lb_players = []
     seasons_modern: dict[str, dict] = {}
@@ -1800,6 +1818,14 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
                 round(pe_pm[0], 2) if pe_pm[0] is not None else None,
             ]
 
+        # Attach verified real NBA CDN PERSON_ID (guaranteed non-silhouette from build-time scan,
+        # plus automatic billmill rookie resolution for brand-new 2026+ debuts)
+        nid_val = verified_headshots.get(p["id"])
+        if not nid_val and p["to"] >= 2026:
+            nid_val = live_billmill_nids.get(norm_name(p["name"]))
+        if nid_val:
+            p["nid"] = int(nid_val)
+
         base_obj = {
             "r": r_all,
             "rpm": r_pm,
@@ -1822,6 +1848,8 @@ def main(staging_status_path: Path | None = None, with_monolith: bool = False):
             "tms": tms_seen,
             "h": compact_h,
         }
+        if nid_val:
+            base_obj["nid"] = int(nid_val)
         if d_info:
             base_obj["dy"] = d_info[0]
             base_obj["dp"] = d_info[1]

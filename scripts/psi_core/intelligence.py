@@ -215,6 +215,8 @@ def compute_live_pulse(
             "rank": rk_tuple[0] if rk_tuple else 9999,
             "psi": round(float(rk_tuple[1]), 2) if rk_tuple else 0.0,
         }
+        if p.get("nid"):
+            entry["nid"] = int(p["nid"])
         live_entries.append(entry)
         if canon_tm in id_to_conf:
             team_buckets[canon_tm].append(entry)
@@ -251,7 +253,13 @@ def compute_live_pulse(
         def_rtg = round(113.5 - def_acc * 2.95, 1)
         net_rtg = round(off_rtg - def_rtg, 1)
         top_stars = [
-            {"id": pl["id"], "n": pl["n"], "ppg": pl["ppg"], "rs_z": pl["rs_z"]}
+            {
+                "id": pl["id"],
+                "n": pl["n"],
+                "ppg": pl["ppg"],
+                "rs_z": pl["rs_z"],
+                **({"nid": pl["nid"]} if pl.get("nid") else {}),
+            }
             for pl in sorted(roster, key=lambda x: x["rs_z"] * 1.0 + x["mp"] / 1500.0, reverse=True)[:2]
         ]
         team_ratings[fid] = {
@@ -389,12 +397,15 @@ def compute_live_pulse(
     allnba_cands.sort(key=lambda x: -x["score"])
 
     def trim_row(r: dict) -> dict:
-        return {
+        out = {
             "id": r["id"], "n": r["n"], "tm": r["tm"], "pos": r["pos"],
             "g": r["g"], "gs": r["gs"] if r["gs"] is not None else 0, "ppg": r["ppg"], "rpg": r["rpg"], "apg": r["apg"],
             "rts": r["rts"], "rs_z": r["rs_z"], "def_sd": r["dims"][1],
             "score": r["score"], "rank": r["rank"], "psi": r["psi"],
         }
+        if r.get("nid"):
+            out["nid"] = int(r["nid"])
+        return out
 
     all_nba = []
     for idx, r in enumerate(allnba_cands[:15]):
@@ -413,7 +424,7 @@ def compute_live_pulse(
         nxt_rk, nxt_psi = all_rank_map[nxt["id"]][0], round(all_rank_map[nxt["id"]][1], 2)
         gap = round(max(0.0, nxt_psi - cur_psi), 2)
         le = live_by_id.get(p["id"])
-        milestones.append({
+        ms_item = {
             "id": p["id"],
             "n": p["name"],
             "tm": le["tm"] if le else (p["seasons"][-1]["tm"] if p.get("seasons") else ""),
@@ -426,7 +437,12 @@ def compute_live_pulse(
             "gap_psi": gap,
             "live_ppg": le["ppg"] if le else p.get("ppg", 0.0),
             "live_rs_z": le["rs_z"] if le else 0.0,
-        })
+        }
+        if p.get("nid"):
+            ms_item["nid"] = int(p["nid"])
+        if nxt.get("nid"):
+            ms_item["next_nid"] = int(nxt["nid"])
+        milestones.append(ms_item)
     milestones.sort(key=lambda x: (x["gap_psi"], x["rank"]))
 
     return {

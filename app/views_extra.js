@@ -10,6 +10,7 @@ import {
   computeFranchiseRankings,
   computeH2HVerdict,
 } from './engine.js';
+import { renderAvatarHtml } from './headshots.js';
 import {
   DECADES_ZH,
   L,
@@ -83,7 +84,8 @@ export function renderMoversDrawerHTML(rankHistory, byId, mode = 'latest', inclu
 
   const rowHtml = (d, up) => `
     <div class="honor-line mover-row" data-pid="${esc(d.id)}" style="cursor:pointer;padding:4px 2px">
-      <span>
+      <span style="display:inline-flex;align-items:center;gap:6px">
+        ${renderAvatarHtml(d.id, { size: 'xs', byId })}
         <strong class="num">#${d.curRank}</strong> ${esc(d.n)}
         ${!d.active ? `<span class="tag tag-pre" style="margin-left:3px">${L('RET', '退役')}</span>` : ''}
         <span class="brand-meta">(${L('was', '原')} #${d.oldRank})</span>
@@ -240,12 +242,17 @@ export function renderFranchisesView(container, state, cb) {
           .map(
             (e, idx) => `
           <div class="rushmore-card" data-pid="${esc(e.id)}">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
               <span class="kpi-label" style="color:var(--accent)">#${idx + 1} ${L('Franchise', '队史')}</span>
               <span class="psi-pill num">${e.fPsi.toFixed(2)}</span>
             </div>
-            <div style="font-size:15px;font-weight:800">${esc(playerDisplayName(e.n))}</div>
-            <div class="brand-meta" style="margin:3px 0 8px">${e.fr}–${String(e.to).slice(-2)} (${e.sn}${L('y w/', '季 · ')} ${frInfo.id}) · ${esc(e.pos)}</div>
+            <div style="display:flex;align-items:center;gap:9px;margin-bottom:8px">
+              ${renderAvatarHtml(e.id, { size: 'md', accent: idx === 0 ? 'gold' : 'blue', byId: state.byId })}
+              <div style="min-width:0;flex:1">
+                <div style="font-size:15px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(playerDisplayName(e.n))}</div>
+                <div class="brand-meta" style="margin-top:2px">${e.fr}–${String(e.to).slice(-2)} (${e.sn}${L('y w/', '季 · ')} ${frInfo.id}) · ${esc(e.pos)}</div>
+              </div>
+            </div>
             <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted)">
               <span class="num">${e.ppg.toFixed(1)} / ${e.rpg.toFixed(1)} / ${e.apg.toFixed(1)}</span>
               <span class="num"><strong>${e.rings}</strong>${L('R', '冠')} · <strong>${e.fmvp}</strong>FMVP · <strong>${e.mvp}</strong>MVP</span>
@@ -266,6 +273,7 @@ export function renderFranchisesView(container, state, cb) {
               (x) => `
             <div class="s5-slot" data-pid="${esc(x.player?.id || '')}">
               <div class="s5-pos">${x.slot}</div>
+              ${x.player ? `<div style="margin:4px 0 3px">${renderAvatarHtml(x.player, { size: 'md' })}</div>` : ''}
               <div style="font-weight:700;font-size:13px;margin:2px 0">${esc(x.player ? playerDisplayName(x.player) : '—')}</div>
               <div class="brand-meta">${L('Career PSI', '生涯 PSI')} ${x.player ? x.player._psi.toFixed(1) : '—'}</div>
             </div>`
@@ -291,7 +299,7 @@ export function renderFranchisesView(container, state, cb) {
                 (e, i) => `
               <tr data-pid="${esc(e.id)}">
                 <td class="num"><strong>#${i + 1}</strong></td>
-                <td><div class="player-cell"><span>${esc(playerDisplayName(e.n))}</span><span class="tag tag-pos">${esc(e.pos)}</span></div></td>
+                <td><div class="player-row-flex">${renderAvatarHtml(e.id, { size: 'sm', byId: state.byId })}<div class="player-cell"><span>${esc(playerDisplayName(e.n))}</span><span class="tag tag-pos">${esc(e.pos)}</span></div></div></td>
                 <td class="num" style="color:var(--text-muted)">${e.fr}–${String(e.to).slice(-2)} (${e.sn}${L('y', '季')})</td>
                 <td class="r num"><span class="psi-pill">${e.fPsi.toFixed(2)}</span></td>
                 <td class="r num">${e.abIdx.toFixed(1)}</td>
@@ -400,7 +408,7 @@ export function renderFranchisesView(container, state, cb) {
                     (p) => `
                   <tr style="cursor:pointer" data-pid="${esc(p.id)}">
                     <td class="num">#${p.dp}</td>
-                    <td><strong>${esc(playerDisplayName(p))}</strong> <span class="tag tag-pos">${esc(p.pos)}</span></td>
+                    <td><span class="player-row-flex" style="display:inline-flex">${renderAvatarHtml(p, { size: 'xs' })}<strong>${esc(playerDisplayName(p))}</strong> <span class="tag tag-pos">${esc(p.pos)}</span></span></td>
                     <td class="r num">#${p._rank}</td>
                     <td class="r num"><strong>${p._psi.toFixed(2)}</strong></td>
                     <td class="r num">${p._rings || '–'}</td>
@@ -463,7 +471,7 @@ export function renderFranchisesView(container, state, cb) {
                       (x) => `
                     <tr style="cursor:pointer" data-pid="${esc(x.player?.id || '')}">
                       <td class="num" style="color:var(--accent);font-weight:800;width:36px">${x.slot}</td>
-                      <td><strong>${esc(x.player ? playerDisplayName(x.player) : '—')}</strong></td>
+                      <td><span class="player-row-flex" style="display:inline-flex">${x.player ? renderAvatarHtml(x.player, { size: 'xs' }) : ''}<strong>${esc(x.player ? playerDisplayName(x.player) : '—')}</strong></span></td>
                       <td class="r num">${x.player ? '#' + x.player._rank : ''}</td>
                       <td class="r num"><strong>${x.player ? x.player._psi.toFixed(1) : '—'}</strong></td>
                     </tr>`

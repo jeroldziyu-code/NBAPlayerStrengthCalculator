@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v22-0';
+const CACHE_VERSION = 'psi-v14-v23-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -19,6 +19,7 @@ const APP_SHELL_URLS = [
   './app.js',
   './router.js',
   './engine.js',
+  './headshots.js',
   './sim5v5.js',
   './i18n.js',
   './charts.js',

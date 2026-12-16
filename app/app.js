@@ -49,6 +49,10 @@ import {
   encodeRouteHash,
 } from './router.js';
 import {
+  initHeadshotFallbackListener,
+  renderAvatarHtml,
+} from './headshots.js';
+import {
   renderFranchisesView,
   renderH2HVerdictHTML,
   renderMoversDrawerHTML,
@@ -929,10 +933,10 @@ function renderCompareDock() {
   }
   dock.hidden = false;
   const slotAHtml = pA
-    ? `<span class="dock-slot"><strong class="num" style="color:#93C5FD">#${pA._rank}</strong> ${esc(playerDisplayName(pA))} <button class="dock-rm" data-slot="0" title="Remove">✕</button></span>`
+    ? `<span class="dock-slot">${renderAvatarHtml(pA, { size: 'xs', accent: 'blue' })}<strong class="num" style="color:#93C5FD">#${pA._rank}</strong> ${esc(playerDisplayName(pA))} <button class="dock-rm" data-slot="0" title="Remove">✕</button></span>`
     : `<span class="dock-slot empty">${esc(t('dock_empty_b'))}</span>`;
   const slotBHtml = pB
-    ? `<span class="dock-slot slot-b"><strong class="num" style="color:#FCA5A5">#${pB._rank}</strong> ${esc(playerDisplayName(pB))} <button class="dock-rm" data-slot="1" title="Remove">✕</button></span>`
+    ? `<span class="dock-slot slot-b">${renderAvatarHtml(pB, { size: 'xs', accent: 'red' })}<strong class="num" style="color:#FCA5A5">#${pB._rank}</strong> ${esc(playerDisplayName(pB))} <button class="dock-rm" data-slot="1" title="Remove">✕</button></span>`
     : `<span class="dock-slot slot-b empty">${esc(t('dock_empty_b'))}</span>`;
 
   dock.innerHTML = `
@@ -1032,6 +1036,7 @@ function renderCmdResults() {
         <div class="cmd-item ${i === STATE.cmdIndex ? 'active' : ''}" data-pid="${esc(p.id)}" data-idx="${i}">
           <div style="display:flex;align-items:center;gap:10px;min-width:0">
             <span class="display-num" style="font-size:18px;font-weight:800;color:${p._rank === 1 ? 'var(--nba-red)' : 'var(--nba-blue)'};min-width:34px">#${p._rank}</span>
+            ${renderAvatarHtml(p, { size: 'sm' })}
             <div style="min-width:0">
               <div style="font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
                 ${esc(disp)}${isZh() && disp !== p.n ? ` <span style="font-size:11.5px;font-weight:500;color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
@@ -1136,12 +1141,17 @@ function renderPodium(filtered) {
                   <div class="podium-psi-lbl">${L('PSI SCORE', '综合 PSI')}</div>
                 </div>
               </div>
-              <div class="podium-name">
-                <span>${esc(playerDisplayName(p))}</span>
-                ${STATE.includeLive && p._hasLive && !activeMaxYear() ? `<span class="tag tag-live">${L('LIVE', '实时')}</span>` : ''}
-                ${p.pm === 0 ? `<span class="tag tag-pre">${L('PRE-76', '合并前')}</span>` : ''}
+              <div class="podium-id-row">
+                ${renderAvatarHtml(p, { size: 'md', accent: idx === 0 ? 'gold' : 'blue', priority: true })}
+                <div class="podium-id-body">
+                  <div class="podium-name">
+                    <span>${esc(playerDisplayName(p))}</span>
+                    ${STATE.includeLive && p._hasLive && !activeMaxYear() ? `<span class="tag tag-live">${L('LIVE', '实时')}</span>` : ''}
+                    ${p.pm === 0 ? `<span class="tag tag-pre">${L('PRE-76', '合并前')}</span>` : ''}
+                  </div>
+                  <div class="podium-meta" style="margin-bottom:0">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}</div>
+                </div>
               </div>
-              <div class="podium-meta">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}</div>
               <div class="podium-split-bar" title="${L('Ability', '实力')} ${p._ab.toFixed(1)} (${Math.round(abShare * 100)}%) · ${L('Honors', '荣誉')} ${p._hn.toFixed(1)} (${Math.round(hnShare * 100)}%)">
                 <span class="podium-split-ab" style="width:${abPctW.toFixed(1)}%"></span>
                 <span class="podium-split-hn" style="width:${hnPctW.toFixed(1)}%"></span>
@@ -1334,15 +1344,18 @@ function renderLeaderboard() {
             </div>
           </td>
           <td>
-            <div class="player-cell">
-              <div class="player-name-row">
-                <span>${esc(playerDisplayName(p))}</span>
-                ${p.pm === 0 ? `<span class="tag tag-pre">${L('PRE-76', '合并前')}</span>` : ''}
-                ${p.aba ? '<span class="tag tag-aba">ABA</span>' : ''}
-                ${statusTag}
+            <div class="player-row-flex">
+              ${renderAvatarHtml(p, { size: 'sm', priority: p._rank <= 15 })}
+              <div class="player-cell">
+                <div class="player-name-row">
+                  <span>${esc(playerDisplayName(p))}</span>
+                  ${p.pm === 0 ? `<span class="tag tag-pre">${L('PRE-76', '合并前')}</span>` : ''}
+                  ${p.aba ? '<span class="tag tag-aba">ABA</span>' : ''}
+                  ${statusTag}
+                </div>
+                <div class="player-sub-row">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')})</div>
+                <div class="player-mobile-stats num"><span style="color:var(--nba-blue)">${L('AB', '实')} ${p._ab.toFixed(0)}</span> · <span style="color:var(--nba-red)">${L('HN', '荣')} ${p._hn.toFixed(0)}</span>${p._rings ? ` · ${p._rings}${L('R', '冠')}` : ''}</div>
               </div>
-              <div class="player-sub-row">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')})</div>
-              <div class="player-mobile-stats num"><span style="color:var(--nba-blue)">${L('AB', '实')} ${p._ab.toFixed(0)}</span> · <span style="color:var(--nba-red)">${L('HN', '荣')} ${p._hn.toFixed(0)}</span>${p._rings ? ` · ${p._rings}${L('R', '冠')}` : ''}</div>
             </div>
           </td>
           <td class="num col-detail" style="color:var(--text-muted)">${p.fr}–${String(effTo).slice(-2)} <span style="font-size:11px;color:var(--text-subtle)">(${effSn}${L('y', '季')})</span></td>
@@ -1632,6 +1645,25 @@ function renderCompare() {
   const verdictHtml = renderH2HVerdictHTML(pA, pB, STATE.weights, STATE.benchmarks);
 
   document.getElementById('compare-body').innerHTML = `
+    <div class="cmp-hero-strip">
+      <div class="cmp-hero-card">
+        ${renderAvatarHtml(pA, { size: 'lg', accent: 'blue', priority: true })}
+        <div style="min-width:0;flex:1">
+          <div class="num" style="font-size:12px;font-weight:800;color:var(--nba-blue)">#${pA._rank} · ${pA._psi.toFixed(2)} PSI</div>
+          <div style="font-family:var(--font-display);font-size:24px;font-weight:800;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(nA)}</div>
+          <div class="brand-meta">${esc(pA.pos)} · ${pA.fr}–${pA._to || pA.to} · ${pA._rings}${L('R', '冠')} ${pA._fmvp}F ${pA._mvp}M</div>
+        </div>
+      </div>
+      <div class="cmp-hero-vs">VS</div>
+      <div class="cmp-hero-card is-b">
+        ${renderAvatarHtml(pB, { size: 'lg', accent: 'red', priority: true })}
+        <div style="min-width:0;flex:1">
+          <div class="num" style="font-size:12px;font-weight:800;color:var(--nba-red)">#${pB._rank} · ${pB._psi.toFixed(2)} PSI</div>
+          <div style="font-family:var(--font-display);font-size:24px;font-weight:800;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(nB)}</div>
+          <div class="brand-meta">${esc(pB.pos)} · ${pB.fr}–${pB._to || pB.to} · ${pB._rings}${L('R', '冠')} ${pB._fmvp}F ${pB._mvp}M</div>
+        </div>
+      </div>
+    </div>
     ${verdictHtml}
     <div class="compare-grid">
       <div class="panel-card">
