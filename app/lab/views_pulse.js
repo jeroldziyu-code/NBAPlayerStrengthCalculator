@@ -16,7 +16,7 @@ function teamDisp(tm, fallbackName) {
 }
 
 export function renderPulseView(container, state, cb) {
-  const pulse = state.data?.pulse;
+  const pulse = state.data?.pulse || state.pulse;
   if (!pulse) {
     container.innerHTML = `<div class="sheet">${L('Live pulse data unavailable.', '实时赛季脉搏数据暂不可用。')}</div>`;
     return;
@@ -68,21 +68,21 @@ export function renderPulseView(container, state, cb) {
                 <tr>
                   <th>#</th>
                   <th>${L('Player', '球星')}</th>
-                  <th>${L('Tm', '队')}</th>
+                  <th class="hide-mb">${L('Tm', '队')}</th>
                   <th class="r">${L('PPG / RPG / APG', '得分/板/助')}</th>
-                  <th class="r">rTS%</th>
+                  <th class="r hide-mb">rTS%</th>
                   <th class="r">RS Z</th>
-                  <th class="r">${L('Score', '综合分')}</th>
+                  <th class="r">${L('Score', '综合')}</th>
                 </tr>
               </thead>
               <tbody>
                 ${(pulse.mvp_ladder || []).slice(0, 10).map((r, i) => `
                   <tr data-scout-id="${esc(r.id)}" style="cursor:pointer">
                     <td class="num"><strong>#${i + 1}</strong></td>
-                    <td><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span></td>
-                    <td class="num">${esc(r.tm)}</td>
-                    <td class="r num">${r.ppg.toFixed(1)} / ${r.rpg.toFixed(1)} / ${r.apg.toFixed(1)}</td>
-                    <td class="r num" style="color:${r.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${r.rts >= 0 ? '+' : ''}${r.rts.toFixed(1)}%</td>
+                    <td><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span> <span class="pill show-mb-inline">${esc(r.tm)}</span></td>
+                    <td class="num hide-mb">${esc(r.tm)}</td>
+                    <td class="r num">${r.ppg.toFixed(1)}/${r.rpg.toFixed(1)}/${r.apg.toFixed(1)}</td>
+                    <td class="r num hide-mb" style="color:${r.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${r.rts >= 0 ? '+' : ''}${r.rts.toFixed(1)}%</td>
                     <td class="r num"><strong>+${r.rs_z.toFixed(2)}</strong></td>
                     <td class="r num" style="color:var(--blue);font-weight:700">${r.score.toFixed(2)}</td>
                   </tr>

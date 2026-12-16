@@ -1,5 +1,6 @@
-# Python environment & caches
+# Python & Node environments / caches
 .venv/
+node_modules/
 .netlify/
 __pycache__/
 *.pyc

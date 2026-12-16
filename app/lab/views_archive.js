@@ -181,15 +181,42 @@ function renderScatterSVG(scatterInfo, highlightId) {
     const cy = sy(d.y);
     const lbl = playerShortName(d.p);
     const estW = Math.max(46, lbl.length * (isZh() ? 12 : 7.5));
-    const lx = cx > W - 130 ? cx - estW - 9 : cx + 8;
-    const ly = cy < padT + 22 ? cy + 14 : cy - 6;
-    const box = { x1: lx - 2, y1: ly - 11, x2: lx + estW + 2, y2: ly + 4 };
     const isHl = d.p.id === highlightId;
-    const overlaps = placedBoxes.some((b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
-    if (!isHl && overlaps) continue;
-    placedBoxes.push(box);
+    const isTop5 = d.p._rank <= 5;
+    const prefLeft = cx > W - 130;
+    const baseLx = prefLeft ? cx - estW - 9 : cx + 8;
+    const baseLy = cy < padT + 22 ? cy + 14 : cy - 6;
+
+    // 2-pass collision offset candidates so Top-5 icons (#1 Jordan, #2 LeBron, #3 Kareem...) are always explicitly labeled!
+    const offsets = isTop5 || isHl
+      ? [
+          [baseLx, baseLy],
+          [baseLx, baseLy + 15],
+          [baseLx, baseLy - 14],
+          [cx - estW - 9, baseLy],
+          [cx - estW - 9, baseLy + 15],
+          [cx + 8, baseLy + 15],
+        ]
+      : [[baseLx, baseLy]];
+
+    let chosen = null;
+    for (const [tx, ty] of offsets) {
+      const clampedX = Math.max(padL + 4, Math.min(W - padR - estW - 2, tx));
+      const clampedY = Math.max(padT + 14, Math.min(padT + plotH - 6, ty));
+      const box = { x1: clampedX - 2, y1: clampedY - 11, x2: clampedX + estW + 2, y2: clampedY + 4 };
+      const overlaps = placedBoxes.some((b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
+      if (!overlaps) {
+        chosen = { lx: clampedX, ly: clampedY, box };
+        break;
+      }
+    }
+    if (!chosen && isHl) {
+      chosen = { lx: baseLx, ly: baseLy, box: { x1: baseLx - 2, y1: baseLy - 11, x2: baseLx + estW + 2, y2: baseLy + 4 } };
+    }
+    if (!chosen) continue;
+    placedBoxes.push(chosen.box);
     labelSvg.push(`
-      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${isHl ? '12.5' : '11'}" font-weight="${isHl ? '800' : '700'}"
+      <text x="${chosen.lx.toFixed(1)}" y="${chosen.ly.toFixed(1)}" font-size="${isHl ? '12.5' : '11'}" font-weight="${isHl ? '800' : '700'}"
         fill="${isHl ? '#C8102E' : '#0D1526'}" paint-order="stroke" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round" style="pointer-events:none">
         ${esc(lbl)}
       </text>
@@ -336,7 +363,7 @@ export function renderArchiveView(container, state, cb) {
     bodyHtml = `
       <div class="sheet sheet-blue" style="margin-bottom:16px">
         <div class="sheet-head">
-          <h3>${L('Visual Query Builder ("Stathead Lite" · Zero SQL)', '可视化数据查询器（零 SQL · 覆盖 27,504 赛季）')}</h3>
+          <h3>${L('Visual Query Builder ("Stathead Lite" · Zero SQL)', `可视化数据查询器（零 SQL · 覆盖 ${state.data.allSeasons.length.toLocaleString()} 赛季）`)}</h3>
           <span class="sheet-sub num">${filtered.length.toLocaleString()} / ${state.data.allSeasons.length.toLocaleString()} ${L('matching seasons', '个匹配赛季')}</span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
@@ -435,11 +462,11 @@ export function renderArchiveView(container, state, cb) {
   container.innerHTML = `
     <div class="ed-hero">
       <div>
-        <div class="ed-kicker">${L('HISTORICAL ARCHIVE · 1947–2027 (27,504 SEASONS)', '历史全量图谱 · 1947–2027（27,504 个赛季）')}</div>
+        <div class="ed-kicker">${L(`HISTORICAL ARCHIVE · 1947–2027 (${state.data.allSeasons.length.toLocaleString()} SEASONS)`, `历史全量图谱 · 1947–2027（${state.data.allSeasons.length.toLocaleString()} 个赛季）`)}</div>
         <h1 class="ed-title">${L('2D Skill Map & Single-Season Query Lab', '二维能力图谱与单季查询器')}</h1>
         <p class="ed-lead">${L(
-          'Plot 80 years of basketball across Prime vs. Longevity, Offense vs. Defense, and Playoff Elevation—or filter all 27,504 individual seasons with zero SQL.',
-          '在二维坐标系中透视 80 年 NBA 历史（巅峰 vs 长青、攻防一体、季后赛硬汉），或零代码筛选全部 27,504 个独立赛季。'
+          `Plot 80 years of basketball across Prime vs. Longevity, Offense vs. Defense, and Playoff Elevation—or filter all ${state.data.allSeasons.length.toLocaleString()} individual seasons with zero SQL.`,
+          `在二维坐标系中透视 80 年 NBA 历史（巅峰 vs 长青、攻防一体、季后赛硬汉），或零代码筛选全部 ${state.data.allSeasons.length.toLocaleString()} 个独立赛季。`
         )}</p>
       </div>
     </div>

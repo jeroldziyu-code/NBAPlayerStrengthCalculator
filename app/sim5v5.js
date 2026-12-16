@@ -334,24 +334,38 @@ export function resolvePlayerInstance(entry, byId) {
     const sameYr = (p.s || []).filter((row) => row[0] === yr).sort((a, b) => (b[4] || 0) - (a[4] || 0));
     const s = sameYr[0] || (p.s || []).slice().sort((a, b) => b[12] - a[12])[0];
     if (s) {
-      const dims = Array.isArray(s[18]) && s[18].length === 5
+      const gp = s[3] || 70;
+      const mp = s[4] || 0;
+      const poMp = s[5] || 0;
+      const isLiveProvisional = (s[17] || 0) > 0;
+      const effMp = isLiveProvisional ? mp / Math.max(0.15, s[17]) : mp;
+      // Bayesian minutes shrinkage prevents tiny-sample cameos (e.g. 3G/8MP) from spiking to 100.0 PK
+      // while leaving legitimate full-season stars (~2,400–3,200 MP) untouched.
+      const mpTrust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
+      const poTrust = poMp > 0 ? Math.min(1.0, poMp / (poMp + 180)) : 0;
+
+      const rawDims = Array.isArray(s[18]) && s[18].length === 5
         ? s[18].map((v) => (v === null || v === undefined ? 0 : v / 10.0))
         : (p.pd || [0, 0, 0, 0, 0]);
-      const rsZ = s[12] || 0;
-      const poZ = s[5] > 0 ? (s[14] || rsZ * 0.85) : rsZ * 0.85;
+      const dims = mpTrust < 0.75
+        ? rawDims.map((v) => (v > 0 ? v * mpTrust : v))
+        : rawDims;
+
+      const rawRsZ = s[12] || 0;
+      const rsZ = rawRsZ >= 0 ? rawRsZ * mpTrust : rawRsZ * Math.max(0.55, mpTrust);
+      const rawPoZ = poMp > 0 ? (s[14] ?? rawRsZ * 0.85) : rsZ * 0.85;
+      const poZ = poMp > 0 ? (rawPoZ * poTrust + (rsZ * 0.85) * (1 - poTrust)) : rsZ * 0.85;
       const seasonStrength = 0.58 * rsZ + 0.42 * poZ;
       // Map single-season Z (-1.5 .. +4.6) cleanly onto 0..100 scale aligned with Prime-7
       const pkScore = Math.max(12, Math.min(100, 36 + seasonStrength * 14.5));
       const psiCost = Math.max(8, Math.min(100, 0.58 * pkScore + 0.42 * basePsi));
-      const gp = s[3] || 70;
-      const mp = s[4] || 2000;
-      const isLiveProvisional = (s[17] || 0) > 0;
       // For provisional live 2026-27 season, project durability over full 82-game pace
       const effGp = isLiveProvisional && s[17] > 0.05 ? Math.min(82, Math.round(gp / s[17])) : gp;
       const durFactor = Math.max(0.62, Math.min(1.0, effGp / 72.0));
-      const rts = s[16] !== undefined ? s[16] : 0;
+      const rawRts = s[16] !== undefined ? s[16] : 0;
+      const rts = mpTrust < 0.75 ? rawRts * mpTrust : rawRts;
       // Blend season-specific PO residual with career PO elevation so one-year samples don't overfit
-      const seasonPoLift = s[5] >= 180 ? Math.max(-1.0, Math.min(1.2, (poZ - rsZ) * 0.35 + poElev * 0.65)) : poElev * 0.7;
+      const seasonPoLift = poMp >= 180 ? Math.max(-1.0, Math.min(1.2, (poZ - rsZ) * 0.35 + poElev * 0.65)) : poElev * 0.7;
 
       return {
         id: p.id,

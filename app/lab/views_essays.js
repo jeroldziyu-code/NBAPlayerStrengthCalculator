@@ -16,11 +16,12 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-function renderMountainEssay(state) {
+let essayDebounceTimer = null;
+
+function computeMountainData(state) {
   const peakPct = state.essayPeakPct ?? 40;
   const cumPct = Math.max(10, 78 - peakPct);
   const meanPct = 22;
-
   const cw = cloneWeights(state.data.defaults);
   cw.peak_share = peakPct / 100;
   cw.cum_share = cumPct / 100;
@@ -30,22 +31,46 @@ function renderMountainEssay(state) {
   const mj = res.ranked.find((p) => p.id === 'jordami01');
   const lbj = res.ranked.find((p) => p.id === 'jamesle01');
   const diff = (mj?._psi || 0) - (lbj?._psi || 0);
+  return { peakPct, cumPct, top8, diff };
+}
+
+function renderMountainBarsHtml(top8) {
+  return top8.map((p) => {
+    const wPct = Math.max(20, Math.min(100, p._psi));
+    const isMj = p.id === 'jordami01';
+    const isLbj = p.id === 'jamesle01';
+    const barCol = isMj ? '#C8102E' : isLbj ? '#1D428A' : '#5C687E';
+    return `
+      <div style="display:grid;grid-template-columns:34px 160px 1fr 56px;align-items:center;gap:10px;font-size:13px">
+        <strong class="num" style="color:${p._rank === 1 ? 'var(--red)' : 'var(--muted)'}">#${p._rank}</strong>
+        <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(playerDisplayName(p))}</strong>
+        <div style="height:14px;background:var(--surface);border:1px solid var(--border);border-radius:3px;overflow:hidden">
+          <div style="height:100%;width:${wPct.toFixed(1)}%;background:${barCol};transition:width 0.16s ease"></div>
+        </div>
+        <strong class="num" style="text-align:right">${p._psi.toFixed(2)}</strong>
+      </div>`;
+  }).join('');
+}
+
+function renderMountainEssay(state) {
+  const { peakPct, cumPct, top8, diff } = computeMountainData(state);
+  const nPlayers = state.data.ranked.length.toLocaleString();
 
   return `
     <article class="essay-article">
       <div class="ed-kicker">${L('ESSAY 01 · INTERACTIVE VISUAL JOURNALISM', '数据专题 01 · 交互式视觉叙事')}</div>
       <h2>${L('The Highest Mountain vs. The Longest River', '最高的山 vs. 最长的河')}</h2>
       <div class="essay-byline">
-        ${L('NBA PSI Editorial Lab · Live data across 5,479 NBA/ABA careers (1947–2027) · Drag the live equation below', 'NBA PSI 数据编辑部 · 实时驱动自 5,479 位 NBA/ABA 历史球员（1947–2027）· 拖动下方滑块实时重算')}
+        ${L(`NBA PSI Editorial Lab · Live data across ${nPlayers} NBA/ABA careers (1947–2027) · Drag the live equation below`, `NBA PSI 数据编辑部 · 实时驱动自 ${nPlayers} 位 NBA/ABA 历史球员（1947–2027）· 拖动下方滑块实时重算`)}
       </div>
 
       <p class="essay-prose">${L(
-        'Every GOAT debate in basketball history ultimately collapses into a single philosophical tension: do we value an unassailable 7-year summit (Michael Jordan’s two three-peats, Shaquille O’Neal’s 2000–02 obliteration, Larry Bird’s 1984–86 peak), or two decades of sustained All-NBA brilliance (LeBron James, Kareem Abdul-Jabbar, Tim Duncan)?',
+        "Every GOAT debate in basketball history ultimately collapses into a single philosophical tension: do we value an unassailable 7-year summit (Michael Jordan's two three-peats, Shaquille O'Neal's 2000–02 obliteration, Larry Bird's 1984–86 peak), or two decades of sustained All-NBA brilliance (LeBron James, Kareem Abdul-Jabbar, Tim Duncan)?",
         '篮球史上几乎所有的历史第一（GOAT）之争，归根结底都指向同一组哲学张力：我们更推崇一座无人能及的七年高峰（乔丹的两度三连冠、奥尼尔千禧三连统治、伯德 84–86 巅峰），还是绵延二十载的漫长江河（詹姆斯、贾巴尔、邓肯）？'
       )}</p>
 
       <div class="essay-pull">${L(
-        'At PSI v1.4’s default 40% Prime / 38% Longevity balance, Jordan and LeBron sit within 0.21 PSI of each other—a statistical photo finish separated by less than a quarter of a percentage point.',
+        "At PSI v1.4's default 40% Prime / 38% Longevity balance, Jordan and LeBron sit within 0.21 PSI of each other—a statistical photo finish separated by less than a quarter of a percentage point.",
         '在 PSI v1.4 默认的 40% 巅峰 / 38% 长青平衡下，乔丹与詹姆斯的综合分差仅有 0.21 PSI——几乎是一场毫米级的历史终点线冲刺。'
       )}</div>
 
@@ -53,9 +78,9 @@ function renderMountainEssay(state) {
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
           <div>
             <strong style="font-family:var(--font-display);font-size:22px;color:var(--ink)">${L('LIVE EXPERIMENT: SHIFT PEAK VS. LONGEVITY', '实时交互实验：拖动巅峰与长青权重')}</strong>
-            <div class="sheet-sub num">${L('Prime-7 Kernel', '7年巅峰核')} <strong>${peakPct}%</strong> · ${L('Career Longevity', '生涯累积')} <strong>${cumPct}%</strong> · ${L('Bayesian Cons.', '稳定性')} 22%</div>
+            <div class="sheet-sub num" id="essay-peak-readout">${L('Prime-7 Kernel', '7年巅峰核')} <strong>${peakPct}%</strong> · ${L('Career Longevity', '生涯累积')} <strong>${cumPct}%</strong> · ${L('Bayesian Cons.', '稳定性')} 22%</div>
           </div>
-          <span class="pill ${diff >= 0 ? 'pill-red' : 'pill-blue'} num">
+          <span class="pill ${diff >= 0 ? 'pill-red' : 'pill-blue'} num" id="essay-peak-pill">
             ${diff >= 0
               ? `${L('Jordan leads by', '乔丹领先')} +${diff.toFixed(2)} PSI`
               : `${L('LeBron leads by', '詹姆斯领先')} +${Math.abs(diff).toFixed(2)} PSI`}
@@ -68,28 +93,14 @@ function renderMountainEssay(state) {
           <span class="sheet-sub">${L('Highest Mountain (68%)', '极致巅峰 68%')}</span>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:8px">
-          ${top8.map((p) => {
-            const wPct = Math.max(20, Math.min(100, p._psi));
-            const isMj = p.id === 'jordami01';
-            const isLbj = p.id === 'jamesle01';
-            const barCol = isMj ? '#C8102E' : isLbj ? '#1D428A' : '#5C687E';
-            return `
-              <div style="display:grid;grid-template-columns:34px 160px 1fr 56px;align-items:center;gap:10px;font-size:13px">
-                <strong class="num" style="color:${p._rank === 1 ? 'var(--red)' : 'var(--muted)'}">#${p._rank}</strong>
-                <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(playerDisplayName(p))}</strong>
-                <div style="height:14px;background:var(--surface);border:1px solid var(--border);border-radius:3px;overflow:hidden">
-                  <div style="height:100%;width:${wPct.toFixed(1)}%;background:${barCol};transition:width 0.16s ease"></div>
-                </div>
-                <strong class="num" style="text-align:right">${p._psi.toFixed(2)}</strong>
-              </div>`;
-          }).join('')}
+        <div id="essay-peak-bars" style="display:flex;flex-direction:column;gap:8px">
+          ${renderMountainBarsHtml(top8)}
         </div>
-        <div class="essay-fig-cap">${L('Live figure: Every slider movement runs the full 5,479-player PSI v1.4 Top-5 robust anchor recalculation in browser.', '实时交互图：每次拖动滑块均在浏览器内对全部 5,479 名球员重新执行完整的 PSI v1.4 稳健标尺计算。')}</div>
+        <div class="essay-fig-cap">${L(`Live figure: Every slider movement runs the full ${nPlayers}-player PSI v1.4 Top-5 robust anchor recalculation in browser.`, `实时交互图：每次拖动滑块均在浏览器内对全部 ${nPlayers} 名球员重新执行完整的 PSI v1.4 稳健标尺计算。`)}</div>
       </div>
 
       <p class="essay-prose">${L(
-        'Notice what happens as you push the slider past 50% Peak: Nikola Jokić, Larry Bird, and Shaquille O’Neal surge upward because their 7-year exponential prime kernels rival anyone who ever touched a basketball. Pull it below 30% toward Longevity, and LeBron James, Kareem Abdul-Jabbar, and Tim Duncan pull decisively clear of the pack.',
+        "Notice what happens as you push the slider past 50% Peak: Nikola Jokić, Larry Bird, and Shaquille O'Neal surge upward because their 7-year exponential prime kernels rival anyone who ever touched a basketball. Pull it below 30% toward Longevity, and LeBron James, Kareem Abdul-Jabbar, and Tim Duncan pull decisively clear of the pack.",
         '当你将滑块推向 50% 以上的「巅峰流」时，约基奇、伯德与奥尼尔迅速攀升——因为他们的 7 年指数巅峰核堪比历史上任何超巨；而当你拉向 30% 以下的「长青流」时，詹姆斯、贾巴尔与邓肯便会凭借史诗级的累积厚度拉开差距。'
       )}</p>
     </article>
@@ -165,7 +176,7 @@ function renderSoloCarryEssay(state) {
       )}</p>
 
       <div class="essay-pull">${L(
-        'PSI v1.4 classifies every title automatically using two objective axes: the star’s uncapped Playoff Value Share (Y-axis) and their Teammate Support Index (X-axis). Upper-left = Historic Solo Carry; Lower-right = Loaded Super-Team.',
+        "PSI v1.4 classifies every title automatically using two objective axes: the star's uncapped Playoff Value Share (Y-axis) and their Teammate Support Index (X-axis). Upper-left = Historic Solo Carry; Lower-right = Loaded Super-Team.",
         'PSI v1.4 通过两条客观坐标轴自动为每一座总冠军画像：球星季后赛无上限贡献占比（纵轴）与队友支援强度（横轴）。左上角 = 史诗级单核扛队；右下角 = 豪华超级战舰。'
       )}</div>
 
@@ -218,14 +229,30 @@ function renderSoloCarryEssay(state) {
   `;
 }
 
-function renderActivePrimeEssay(state) {
+function computePriorRows(state) {
   const priorK = state.essayPriorK ?? 6.0;
   const cw = cloneWeights(state.data.defaults);
   cw.bayes_prior = priorK;
   const res = state.data.recalculateCustom(cw);
-
   const watchIds = ['jokicni01', 'antetgi01', 'doncilu01', 'gilgesh01', 'wembavi01', 'jordami01', 'duncati01', 'bryanko01'];
-  const rows = watchIds.map((id) => res.ranked.find((p) => p.id === id)).filter(Boolean);
+  return { priorK, rows: watchIds.map((id) => res.ranked.find((p) => p.id === id)).filter(Boolean) };
+}
+
+function renderPriorRowsHtml(rows) {
+  return rows.map((p) => `
+    <tr>
+      <td><strong>${esc(playerDisplayName(p))}</strong></td>
+      <td><span class="pill ${p.act ? 'pill-red' : 'pill-blue'}">${p.act ? L('ACTIVE', '现役') : L('RETIRED', '退役')}</span></td>
+      <td class="r num">${p._sn || p.sn}</td>
+      <td class="r num"><strong>${p._mn.toFixed(1)}</strong></td>
+      <td class="r num" style="color:var(--blue);font-weight:800">#${p._rank}</td>
+      <td class="r num">${p._psi.toFixed(2)}</td>
+    </tr>
+  `).join('');
+}
+
+function renderActivePrimeEssay(state) {
+  const { priorK, rows } = computePriorRows(state);
 
   return `
     <article class="essay-article">
@@ -249,7 +276,7 @@ function renderActivePrimeEssay(state) {
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
           <div>
             <strong style="font-family:var(--font-display);font-size:22px;color:var(--ink)">${L('LIVE BAYESIAN PRIOR SANDBOX (k = 0 → 12)', '实时贝叶斯先验沙盒（k = 0 → 12 季）')}</strong>
-            <div class="sheet-sub num">${L('Current Prior', '当前先验')}: <strong>k = +${priorK.toFixed(1)} ${L('seasons', '季')}</strong> (${L('PSI v1.4 Default = 6.0', 'PSI v1.4 默认 = 6.0')})</div>
+            <div class="sheet-sub num" id="essay-prior-readout">${L('Current Prior', '当前先验')}: <strong>k = +${priorK.toFixed(1)} ${L('seasons', '季')}</strong> (${L('PSI v1.4 Default = 6.0', 'PSI v1.4 默认 = 6.0')})</div>
           </div>
           <button type="button" class="lab-btn lab-btn-sm" id="btn-essay-prior-reset">${L('Reset k = 6.0', '恢复默认 6.0')}</button>
         </div>
@@ -272,17 +299,8 @@ function renderActivePrimeEssay(state) {
                 <th class="r">PSI</th>
               </tr>
             </thead>
-            <tbody>
-              ${rows.map((p) => `
-                <tr>
-                  <td><strong>${esc(playerDisplayName(p))}</strong></td>
-                  <td><span class="pill ${p.act ? 'pill-red' : 'pill-blue'}">${p.act ? L('ACTIVE', '现役') : L('RETIRED', '退役')}</span></td>
-                  <td class="r num">${p._sn || p.sn}</td>
-                  <td class="r num"><strong>${p._mn.toFixed(1)}</strong></td>
-                  <td class="r num" style="color:var(--blue);font-weight:800">#${p._rank}</td>
-                  <td class="r num">${p._psi.toFixed(2)}</td>
-                </tr>
-              `).join('')}
+            <tbody id="essay-prior-tbody">
+              ${renderPriorRowsHtml(rows)}
             </tbody>
           </table>
         </div>
@@ -329,9 +347,26 @@ export function renderEssaysView(container, state, cb) {
     })
   );
 
+  // Non-destructive debounced sliders: keep <input type="range"> alive in DOM so pointer drag never drops!
   document.getElementById('essay-peak-slider')?.addEventListener('input', (e) => {
-    state.essayPeakPct = Number(e.target.value);
-    cb.rerender();
+    const peakPct = Number(e.target.value);
+    const cumPct = Math.max(10, 78 - peakPct);
+    state.essayPeakPct = peakPct;
+    const ro = document.getElementById('essay-peak-readout');
+    if (ro) ro.innerHTML = `${L('Prime-7 Kernel', '7年巅峰核')} <strong>${peakPct}%</strong> · ${L('Career Longevity', '生涯累积')} <strong>${cumPct}%</strong> · ${L('Bayesian Cons.', '稳定性')} 22%`;
+    if (essayDebounceTimer) clearTimeout(essayDebounceTimer);
+    essayDebounceTimer = setTimeout(() => {
+      const { top8, diff } = computeMountainData(state);
+      const pill = document.getElementById('essay-peak-pill');
+      if (pill) {
+        pill.className = `pill ${diff >= 0 ? 'pill-red' : 'pill-blue'} num`;
+        pill.textContent = diff >= 0
+          ? `${L('Jordan leads by', '乔丹领先')} +${diff.toFixed(2)} PSI`
+          : `${L('LeBron leads by', '詹姆斯领先')} +${Math.abs(diff).toFixed(2)} PSI`;
+      }
+      const bars = document.getElementById('essay-peak-bars');
+      if (bars) bars.innerHTML = renderMountainBarsHtml(top8);
+    }, 65);
   });
   container.querySelectorAll('[data-earch]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -349,11 +384,25 @@ export function renderEssaysView(container, state, cb) {
     });
   });
   document.getElementById('essay-prior-slider')?.addEventListener('input', (e) => {
-    state.essayPriorK = Number(e.target.value);
-    cb.rerender();
+    const priorK = Number(e.target.value);
+    state.essayPriorK = priorK;
+    const ro = document.getElementById('essay-prior-readout');
+    if (ro) ro.innerHTML = `${L('Current Prior', '当前先验')}: <strong>k = +${priorK.toFixed(1)} ${L('seasons', '季')}</strong> (${L('PSI v1.4 Default = 6.0', 'PSI v1.4 默认 = 6.0')})`;
+    if (essayDebounceTimer) clearTimeout(essayDebounceTimer);
+    essayDebounceTimer = setTimeout(() => {
+      const { rows } = computePriorRows(state);
+      const tb = document.getElementById('essay-prior-tbody');
+      if (tb) tb.innerHTML = renderPriorRowsHtml(rows);
+    }, 65);
   });
   document.getElementById('btn-essay-prior-reset')?.addEventListener('click', () => {
     state.essayPriorK = 6.0;
-    cb.rerender();
+    const sl = document.getElementById('essay-prior-slider');
+    if (sl) sl.value = '6';
+    const ro = document.getElementById('essay-prior-readout');
+    if (ro) ro.innerHTML = `${L('Current Prior', '当前先验')}: <strong>k = +6.0 ${L('seasons', '季')}</strong> (${L('PSI v1.4 Default = 6.0', 'PSI v1.4 默认 = 6.0')})`;
+    const { rows } = computePriorRows(state);
+    const tb = document.getElementById('essay-prior-tbody');
+    if (tb) tb.innerHTML = renderPriorRowsHtml(rows);
   });
 }

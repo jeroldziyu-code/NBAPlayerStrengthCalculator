@@ -417,6 +417,9 @@ class TestV21SpinDraftPkAndRoomApi(unittest.TestCase):
         self.assertIn("consistency: 'strong'", fn_txt)
         self.assertIn("path: '/api/room'", fn_txt)
         self.assertIn("onlyIfNew: true", fn_txt)
+        self.assertIn("onlyIfMatch", fn_txt)
+        self.assertIn("timingSafeEqual", fn_txt)
+        self.assertIn("psi-draft-rooms-preview", fn_txt)
         self.assertIn("409", fn_txt)
 
     def test_v21_local_room_api_full_lifecycle(self):
@@ -484,12 +487,135 @@ class TestV21SpinDraftPkAndRoomApi(unittest.TestCase):
         self.assertEqual(snap["room"]["sideA"]["roster"][1]["id"], "jordami01")
         self.assertEqual(snap["room"]["sideB"]["roster"][0]["id"], "curryst01")
 
-        # 7. Rematch resets both rosters & increments rematchCount
+        # 7. Mid-draft rematch blocked (409); after both complete 5/5 -> rematch succeeds (200)!
+        st, mid_rem = lc.handle_local_room_api("POST", "", {"action": "rematch", "code": code, "token": tok_a})
+        self.assertEqual(st, 409)
+        fill_a = [
+            {"id": "jordami01", "ver": 1996, "tm": "CHI"},
+            {"id": "pippesc01", "ver": 1996, "tm": "CHI"},
+            {"id": "rodmade01", "ver": 1996, "tm": "CHI"},
+            {"id": "kerrst01", "ver": 1996, "tm": "CHI"},
+            {"id": "harpero01", "ver": 1996, "tm": "CHI"},
+        ]
+        fill_b = [
+            {"id": "curryst01", "ver": 2016, "tm": "GSW"},
+            {"id": "thompkl01", "ver": 2016, "tm": "GSW"},
+            {"id": "greendr01", "ver": 2016, "tm": "GSW"},
+            {"id": "iguodan01", "ver": 2016, "tm": "GSW"},
+            {"id": "bogutan01", "ver": 2016, "tm": "GSW"},
+        ]
+        # Add remaining 4 slots monotonically one by one
+        cur_a = [None, {"id": "jordami01", "ver": 1996, "tm": "CHI"}, None, None, None]
+        cur_b = [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None]
+        for idx, pick in [(0, fill_a[1]), (2, fill_a[2]), (3, fill_a[3]), (4, fill_a[4])]:
+            cur_a[idx] = pick
+            st, _ = lc.handle_local_room_api("POST", "", {"action": "sync_side", "code": code, "token": tok_a, "roster": cur_a})
+            self.assertEqual(st, 200)
+        for idx, pick in [(1, fill_b[1]), (2, fill_b[2]), (3, fill_b[3]), (4, fill_b[4])]:
+            cur_b[idx] = pick
+            st, _ = lc.handle_local_room_api("POST", "", {"action": "sync_side", "code": code, "token": tok_b, "roster": cur_b})
+            self.assertEqual(st, 200)
+
         st, rem = lc.handle_local_room_api("POST", "", {"action": "rematch", "code": code, "token": tok_a})
         self.assertEqual(st, 200)
         self.assertEqual(rem["room"]["rematchCount"], 1)
         self.assertEqual(rem["room"]["sideA"]["roster"], [None, None, None, None, None])
         self.assertEqual(rem["room"]["sideB"]["roster"], [None, None, None, None, None])
+
+
+class TestV22HardeningAndAdversarialGuards(unittest.TestCase):
+    def test_v22_room_adversarial_bypasses_blocked(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import launch_calculator as lc
+
+        # 1. XSS nickname stripped + NaN fitWeight sanitized
+        st, created = lc.handle_local_room_api("POST", "", {
+            "action": "create",
+            "mode": "franchise",
+            "turnMode": "alternating",
+            "fitWeight": float("nan"),
+            "name": "<svg/onload=alert(1)>",
+        })
+        self.assertEqual(st, 200)
+        code, tok_a = created["code"], created["token"]
+        self.assertNotIn("<", created["room"]["sideA"]["name"])
+        self.assertNotIn(">", created["room"]["sideA"]["name"])
+        self.assertAlmostEqual(created["room"]["fitWeight"], 0.28, places=2)
+
+        st, joined = lc.handle_local_room_api("POST", "", {"action": "join", "code": code, "name": "<b>B</b>"})
+        self.assertEqual(st, 200)
+        tok_b = joined["token"]
+        self.assertNotIn("<", joined["room"]["sideB"]["name"])
+
+        # 2. Out-of-turn draft in alternating mode blocked (409)
+        st, bad_turn = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_b,
+            "roster": [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None],
+        })
+        self.assertEqual(st, 409)
+
+        # 3. 5x identical player intra-roster duplicate blocked (400)
+        st, dup_self = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "jamesle01", "ver": 2013, "tm": "MIA"}] * 5,
+        })
+        self.assertEqual(st, 400)
+
+        # 4. Forged rerollsLeft=3 clamped to <=1
+        st, ok_a = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "jamesle01", "ver": 2013, "tm": "MIA"}, None, None, None, None],
+            "rerollsLeft": 3,
+        })
+        self.assertEqual(st, 200)
+        self.assertLessEqual(ok_a["room"]["sideA"]["rerollsLeft"], 1)
+
+        # 5. Locked-slot overwrite blocked (409)
+        st, tamper = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "jordami01", "ver": 1996, "tm": "CHI"}, None, None, None, None],
+        })
+        self.assertEqual(st, 409)
+
+        # 6. update_meta syncs ruleset + GET ?since= fast-path returns unchanged=True
+        st, upd = lc.handle_local_room_api("POST", "", {
+            "action": "update_meta", "code": code, "token": tok_a,
+            "ruleset": "pace2020s", "fitWeight": "bad",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(upd["room"]["ruleset"], "pace2020s")
+        self.assertAlmostEqual(upd["room"]["fitWeight"], 0.28, places=2)
+        ts = upd["room"]["updatedAt"]
+        st, unch = lc.handle_local_room_api("GET", f"code={code}&since={ts}")
+        self.assertEqual(st, 200)
+        self.assertTrue(unch.get("unchanged"))
+
+    def test_v22_intelligence_midseason_slash_trade_and_packaging_hygiene(self):
+        from scripts.psi_core.intelligence import compute_live_pulse
+
+        franchises = [
+            {"id": "MIA", "name": "Miami Heat", "codes": ["MIA"], "conference": "E"},
+            {"id": "DET", "name": "Detroit Pistons", "codes": ["DET"], "conference": "E"},
+            {"id": "LAL", "name": "Los Angeles Lakers", "codes": ["LAL"], "conference": "W"},
+        ]
+        synth_players = [
+            {
+                "id": "trade01", "name": "Traded Star", "pos": "F", "act": 1,
+                "seasons": [{"y": 2027, "tm": "MIA/DET", "g": 45, "gs": 45, "mp": 1550, "ppg": 26.0, "rpg": 7.0, "apg": 6.0, "rts": 4.2, "rs_z": 2.4, "a": 2.4, "dims": [2.2, 1.1, 1.5, 2.0, 0.8]}],
+            },
+        ]
+        pulse = compute_live_pulse(synth_players, {"trade01": (30, 52.0)}, franchises, {"season": 2027, "completed_games": 500}, n_sims=20)
+        self.assertEqual(pulse["mvp_ladder"][0]["tm"], "DET")
+        det_row = [t for t in pulse["title_equity"] if t["tm"] == "DET"][0]
+        mia_row = [t for t in pulse["title_equity"] if t["tm"] == "MIA"][0]
+        self.assertGreater(det_row["net_rtg"], mia_row["net_rtg"])
+        self.assertEqual(det_row["stars"][0]["id"], "trade01")
+
+        self.assertIn("node_modules/", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+        self.assertIn('for = "/lab/index.html"', (ROOT / "netlify.toml").read_text(encoding="utf-8"))
+        self.assertIn("./lab/index.html", (ROOT / "app" / "sw.js").read_text(encoding="utf-8"))
+        self.assertIn("Content-Security-Policy", (ROOT / "launch_calculator.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

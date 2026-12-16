@@ -1,15 +1,21 @@
 /* Netlify Functions v2 — Real-Time 2-Player Spin-Draft 5v5 PK Room Relay (/api/room)
- * Storage: Strongly consistent Netlify Blobs with zero-contention per-side keys:
- *  - rooms/<CODE>/meta  (written once with onlyIfNew, 24h TTL)
- *  - rooms/<CODE>/sideA (written exclusively by Player A using tokenA)
- *  - rooms/<CODE>/sideB (written exclusively by Player B using tokenB)
+ * Storage: Strongly consistent Netlify Blobs using a SINGLE JSON blob per room (`rooms/<CODE>`)
+ * with ETag optimistic concurrency (`getWithMetadata` + `onlyIfMatch` retry loop):
+ *  - Eliminates lost-seat `join` races and cross-team duplicate TOCTOU deadlocks
+ *  - Cuts Netlify Blobs read operations 3x per poll (3 blobs -> 1 blob)
+ *  - Enforces server-side turn ownership, intra-roster uniqueness, monotonic locked slots,
+ *    non-forged reroll counts, `Number.isFinite` clamping, `timingSafeEqual` token auth,
+ *    deploy-context store isolation, and an 8 KB request body cap.
  */
 
 import { getStore } from '@netlify/blobs';
 import crypto from 'node:crypto';
 
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_BODY_BYTES = 8192;
+const MAX_CAS_RETRIES = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const VALID_RULESETS = new Set(['neutral', 'physical90s', 'pace2020s']);
 
 function jsonResp(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -19,6 +25,15 @@ function jsonResp(payload, status = 200) {
       'cache-control': 'no-store',
     },
   });
+}
+
+function getRoomStore() {
+  const ctx =
+    globalThis.Netlify?.context?.deploy?.context ||
+    (typeof process !== 'undefined' ? process.env?.CONTEXT : '') ||
+    'production';
+  const name = ctx === 'production' ? 'psi-draft-rooms' : 'psi-draft-rooms-preview';
+  return getStore({ name, consistency: 'strong' });
 }
 
 function genCode() {
@@ -32,14 +47,31 @@ function genToken() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+function safeTokenEq(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function cleanCode(raw) {
   const s = String(raw || '').trim().toUpperCase();
   return /^[A-Z0-9]{4,8}$/.test(s) ? s : '';
 }
 
 function sanitizeName(raw, fallback) {
-  const s = String(raw || '').trim().slice(0, 24);
+  const s = String(raw || '')
+    .replace(/[<>\x00-\x1f\x7f]/g, '')
+    .trim()
+    .slice(0, 24);
   return s || fallback;
+}
+
+function clampFinite(raw, lo, hi, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, n));
 }
 
 function sanitizeRoster(arr) {
@@ -48,10 +80,17 @@ function sanitizeRoster(arr) {
   for (let i = 0; i < 5; i++) {
     const x = arr[i];
     if (x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9_]+$/i.test(x.id)) {
-      const ver = typeof x.ver === 'number'
-        ? x.ver
-        : (x.ver === 'career' ? 'career' : (/^\d{4}$/.test(String(x.ver || '')) ? Number(x.ver) : 'prime'));
-      out[i] = { id: x.id, ver, tm: typeof x.tm === 'string' ? x.tm.slice(0, 6) : '' };
+      let ver = 'prime';
+      if (typeof x.ver === 'number' && Number.isInteger(x.ver) && x.ver >= 1947 && x.ver <= 2035) {
+        ver = x.ver;
+      } else if (x.ver === 'career') {
+        ver = 'career';
+      } else if (/^\d{4}$/.test(String(x.ver || ''))) {
+        const y = Number(x.ver);
+        if (y >= 1947 && y <= 2035) ver = y;
+      }
+      const tm = typeof x.tm === 'string' ? x.tm.replace(/[^A-Z0-9/]/gi, '').slice(0, 6).toUpperCase() : '';
+      out[i] = { id: x.id, ver, tm };
     }
   }
   return out;
@@ -61,7 +100,8 @@ function sanitizeSpin(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const tm = typeof raw.tm === 'string' && /^[A-Z]{2,4}$/i.test(raw.tm) ? raw.tm.toUpperCase() : '';
   if (!tm) return null;
-  const year = raw.year && Number.isInteger(Number(raw.year)) ? Number(raw.year) : null;
+  const yNum = Number(raw.year);
+  const year = Number.isInteger(yNum) && yNum >= 1947 && yNum <= 2035 ? yNum : null;
   return { tm, year, spinning: Boolean(raw.spinning) };
 }
 
@@ -79,71 +119,102 @@ function publicSide(side) {
   };
 }
 
-function computeRoomView(meta, sideA, sideB) {
-  const pubA = publicSide(sideA);
-  const pubB = publicSide(sideB);
-  const cntA = pubA.roster.filter(Boolean).length;
-  const cntB = pubB.roster.filter(Boolean).length;
-  let turn = 'both';
-  if (meta.turnMode === 'alternating') {
-    if (cntA >= 5 && cntB >= 5) turn = 'done';
-    else if (cntA <= cntB) turn = 'A';
-    else turn = 'B';
-  } else if (cntA >= 5 && cntB >= 5) {
-    turn = 'done';
+function computeTurn(turnMode, rosterA, rosterB) {
+  const cntA = (rosterA || []).filter(Boolean).length;
+  const cntB = (rosterB || []).filter(Boolean).length;
+  if (cntA >= 5 && cntB >= 5) return 'done';
+  if (turnMode === 'alternating') {
+    return cntA <= cntB ? 'A' : 'B';
   }
+  return 'both';
+}
+
+function computeRoomView(room) {
+  const pubA = publicSide(room.sideA);
+  const pubB = publicSide(room.sideB);
+  const turn = computeTurn(room.turnMode, pubA.roster, pubB.roster);
   return {
-    code: meta.code,
-    mode: meta.mode,
-    turnMode: meta.turnMode,
-    fitWeight: meta.fitWeight,
-    ruleset: meta.ruleset,
-    seed: meta.seed,
-    rematchCount: meta.rematchCount || 0,
+    code: room.code,
+    mode: room.mode,
+    turnMode: room.turnMode,
+    fitWeight: room.fitWeight,
+    ruleset: room.ruleset,
+    seed: room.seed,
+    rematchCount: room.rematchCount || 0,
     turn,
     sideA: pubA,
     sideB: pubB,
-    updatedAt: Math.max(meta.updatedAt || 0, pubA.updatedAt, pubB.updatedAt),
+    updatedAt: Math.max(room.updatedAt || 0, pubA.updatedAt, pubB.updatedAt),
   };
 }
 
-async function loadRoom(store, code) {
-  const [meta, sideA, sideB] = await Promise.all([
-    store.get(`rooms/${code}/meta`, { type: 'json' }),
-    store.get(`rooms/${code}/sideA`, { type: 'json' }),
-    store.get(`rooms/${code}/sideB`, { type: 'json' }),
-  ]);
-  if (!meta) return null;
-  if (meta.expiresAt && meta.expiresAt < Date.now()) {
-    await Promise.all([
-      store.delete(`rooms/${code}/meta`),
-      store.delete(`rooms/${code}/sideA`),
-      store.delete(`rooms/${code}/sideB`),
-    ]).catch(() => {});
+async function loadRoomEntry(store, code) {
+  const key = `rooms/${code}`;
+  const entry = await store.getWithMetadata(key, { type: 'json' });
+  if (!entry || !entry.data) return null;
+  if (entry.data.expiresAt && entry.data.expiresAt < Date.now()) {
+    await store.delete(key).catch(() => {});
     return null;
   }
-  return { meta, sideA, sideB };
+  return { key, room: entry.data, etag: entry.etag };
+}
+
+async function mutateRoomCas(store, code, mutator) {
+  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+    const loaded = await loadRoomEntry(store, code);
+    if (!loaded) return { status: 404, payload: { error: 'Room not found or expired' } };
+
+    const outcome = mutator(loaded.room);
+    if (!outcome.mutate) {
+      return { status: outcome.status || 200, payload: outcome.payload };
+    }
+    const writeRes = await store.setJSON(loaded.key, outcome.nextRoom, { onlyIfMatch: loaded.etag });
+    if (writeRes?.modified) {
+      return { status: outcome.status || 200, payload: outcome.payload };
+    }
+  }
+  return { status: 409, payload: { error: 'Concurrent room update conflict, please retry' } };
 }
 
 export default async (req) => {
-  const store = getStore({ name: 'psi-draft-rooms', consistency: 'strong' });
+  const store = getRoomStore();
   const url = new URL(req.url);
 
   if (req.method === 'GET') {
     const code = cleanCode(url.searchParams.get('code'));
-    if (!code) return jsonResp({ ok: true, available: true, provider: 'netlify-blobs' });
-    const loaded = await loadRoom(store, code);
+    if (!code) return jsonResp({ ok: true, available: true, provider: 'netlify-blobs-cas' });
+    const loaded = await loadRoomEntry(store, code);
     if (!loaded) return jsonResp({ error: 'Room not found or expired' }, 404);
-    return jsonResp({ ok: true, room: computeRoomView(loaded.meta, loaded.sideA, loaded.sideB) });
+    const view = computeRoomView(loaded.room);
+    const since = Number(url.searchParams.get('since') || 0);
+    if (Number.isFinite(since) && since > 0 && view.updatedAt <= since) {
+      return jsonResp({ ok: true, unchanged: true, updatedAt: view.updatedAt });
+    }
+    return jsonResp({ ok: true, room: view });
   }
 
   if (req.method !== 'POST') {
     return jsonResp({ error: 'Method not allowed' }, 405);
   }
 
+  const contentLen = Number(req.headers.get('content-length') || 0);
+  if (Number.isFinite(contentLen) && contentLen > MAX_BODY_BYTES) {
+    return jsonResp({ error: 'Payload too large (max 8 KB)' }, 413);
+  }
+
+  let rawText;
+  try {
+    rawText = await req.text();
+  } catch {
+    return jsonResp({ error: 'Could not read request body' }, 400);
+  }
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
+    return jsonResp({ error: 'Payload too large (max 8 KB)' }, 413);
+  }
+
   let body;
   try {
-    body = await req.json();
+    body = JSON.parse(rawText || '{}');
   } catch {
     return jsonResp({ error: 'Invalid JSON payload' }, 400);
   }
@@ -151,26 +222,21 @@ export default async (req) => {
 
   if (action === 'create') {
     const now = Date.now();
-    let code = '';
     for (let attempt = 0; attempt < 6; attempt++) {
-      const cand = genCode();
-      const meta = {
-        code: cand,
+      const code = genCode();
+      const tokenA = genToken();
+      const room = {
+        code,
         mode: body.mode === 'team_year' ? 'team_year' : 'franchise',
         turnMode: body.turnMode === 'alternating' ? 'alternating' : 'simultaneous',
-        fitWeight: Math.max(0.10, Math.min(0.45, Number(body.fitWeight ?? 0.28))),
-        ruleset: ['neutral', 'physical90s', 'pace2020s'].includes(body.ruleset) ? body.ruleset : 'neutral',
-        seed: Math.floor(Math.random() * 1e9),
+        fitWeight: clampFinite(body.fitWeight, 0.10, 0.45, 0.28),
+        ruleset: VALID_RULESETS.has(body.ruleset) ? body.ruleset : 'neutral',
+        seed: crypto.randomInt(1, 1_000_000_000),
         rematchCount: 0,
         createdAt: now,
         updatedAt: now,
         expiresAt: now + ROOM_TTL_MS,
-      };
-      const res = await store.setJSON(`rooms/${cand}/meta`, meta, { onlyIfNew: true });
-      if (res?.modified) {
-        code = cand;
-        const tokenA = genToken();
-        const sideA = {
+        sideA: {
           joined: true,
           token: tokenA,
           name: sanitizeName(body.name, 'Player A'),
@@ -178,8 +244,8 @@ export default async (req) => {
           spin: null,
           rerollsLeft: 1,
           updatedAt: now,
-        };
-        const sideB = {
+        },
+        sideB: {
           joined: false,
           token: '',
           name: '',
@@ -187,12 +253,11 @@ export default async (req) => {
           spin: null,
           rerollsLeft: 1,
           updatedAt: now,
-        };
-        await Promise.all([
-          store.setJSON(`rooms/${code}/sideA`, sideA),
-          store.setJSON(`rooms/${code}/sideB`, sideB),
-        ]);
-        return jsonResp({ ok: true, code, side: 'A', token: tokenA, room: computeRoomView(meta, sideA, sideB) });
+        },
+      };
+      const res = await store.setJSON(`rooms/${code}`, room, { onlyIfNew: true });
+      if (res?.modified) {
+        return jsonResp({ ok: true, code, side: 'A', token: tokenA, room: computeRoomView(room) });
       }
     }
     return jsonResp({ error: 'Could not allocate unique room code, retry' }, 503);
@@ -200,100 +265,190 @@ export default async (req) => {
 
   const code = cleanCode(body?.code);
   if (!code) return jsonResp({ error: 'Missing valid room code' }, 400);
-  const loaded = await loadRoom(store, code);
-  if (!loaded) return jsonResp({ error: 'Room not found or expired' }, 404);
-  const { meta, sideA, sideB } = loaded;
 
   if (action === 'join') {
     const reqTok = String(body.token || '');
-    if (reqTok && sideA?.token === reqTok) {
-      return jsonResp({ ok: true, code, side: 'A', token: reqTok, room: computeRoomView(meta, sideA, sideB) });
-    }
-    if (reqTok && sideB?.token === reqTok) {
-      return jsonResp({ ok: true, code, side: 'B', token: reqTok, room: computeRoomView(meta, sideA, sideB) });
-    }
-    if (!sideB?.joined) {
-      const tokenB = genToken();
-      const nextB = {
-        joined: true,
-        token: tokenB,
-        name: sanitizeName(body.name, 'Player B'),
-        roster: [null, null, null, null, null],
-        spin: null,
-        rerollsLeft: 1,
-        updatedAt: Date.now(),
-      };
-      await store.setJSON(`rooms/${code}/sideB`, nextB);
-      return jsonResp({ ok: true, code, side: 'B', token: tokenB, room: computeRoomView(meta, sideA, nextB) });
-    }
-    return jsonResp({ ok: true, code, side: 'spectator', token: '', room: computeRoomView(meta, sideA, sideB) });
+    const res = await mutateRoomCas(store, code, (room) => {
+      if (safeTokenEq(reqTok, room.sideA?.token)) {
+        return { mutate: false, payload: { ok: true, code, side: 'A', token: reqTok, room: computeRoomView(room) } };
+      }
+      if (safeTokenEq(reqTok, room.sideB?.token)) {
+        return { mutate: false, payload: { ok: true, code, side: 'B', token: reqTok, room: computeRoomView(room) } };
+      }
+      if (!room.sideB?.joined) {
+        const now = Date.now();
+        const tokenB = genToken();
+        const nextRoom = {
+          ...room,
+          updatedAt: now,
+          sideB: {
+            joined: true,
+            token: tokenB,
+            name: sanitizeName(body.name, 'Player B'),
+            roster: [null, null, null, null, null],
+            spin: null,
+            rerollsLeft: 1,
+            updatedAt: now,
+          },
+        };
+        return {
+          mutate: true,
+          nextRoom,
+          payload: { ok: true, code, side: 'B', token: tokenB, room: computeRoomView(nextRoom) },
+        };
+      }
+      return { mutate: false, payload: { ok: true, code, side: 'spectator', token: '', room: computeRoomView(room) } };
+    });
+    return jsonResp(res.payload, res.status);
   }
 
   if (action === 'sync_side') {
     const reqTok = String(body.token || '');
-    const isA = Boolean(reqTok && sideA?.token === reqTok);
-    const isB = Boolean(reqTok && sideB?.token === reqTok);
-    if (!isA && !isB) return jsonResp({ error: 'Unauthorized room token' }, 403);
+    const res = await mutateRoomCas(store, code, (room) => {
+      const isA = safeTokenEq(reqTok, room.sideA?.token);
+      const isB = safeTokenEq(reqTok, room.sideB?.token);
+      if (!isA && !isB) return { mutate: false, status: 403, payload: { error: 'Unauthorized room token' } };
 
-    const mine = isA ? sideA : sideB;
-    const opp = isA ? sideB : sideA;
-    const nextRoster = sanitizeRoster(body.roster);
+      const sideKey = isA ? 'sideA' : 'sideB';
+      const mine = room[sideKey];
+      const opp = isA ? room.sideB : room.sideA;
+      const prevRoster = sanitizeRoster(mine.roster);
+      const nextRoster = sanitizeRoster(body.roster);
 
-    // Prevent cross-team duplicate picks in live head-to-head rooms
-    const oppIds = new Set((opp?.roster || []).filter(Boolean).map((x) => x.id));
-    for (const pick of nextRoster) {
-      if (pick && oppIds.has(pick.id)) {
-        return jsonResp({
-          error: 'Player already drafted by opponent',
-          duplicateId: pick.id,
-          room: computeRoomView(meta, sideA, sideB),
-        }, 409);
+      // 1. Intra-roster uniqueness & monotonic locked-slot guard
+      const seenMine = new Set();
+      let newAdded = 0;
+      for (let i = 0; i < 5; i++) {
+        const prev = prevRoster[i];
+        const next = nextRoster[i];
+        if (prev) {
+          if (!next || next.id !== prev.id || next.ver !== prev.ver) {
+            return {
+              mutate: false,
+              status: 409,
+              payload: { error: 'Locked draft slot cannot be altered', room: computeRoomView(room) },
+            };
+          }
+        } else if (next) {
+          newAdded++;
+        }
+        if (next) {
+          if (seenMine.has(next.id)) {
+            return {
+              mutate: false,
+              status: 400,
+              payload: { error: 'Duplicate player within same roster', duplicateId: next.id, room: computeRoomView(room) },
+            };
+          }
+          seenMine.add(next.id);
+        }
       }
-    }
+      if (newAdded > 1) {
+        return {
+          mutate: false,
+          status: 400,
+          payload: { error: 'Only one player may be drafted per sync', room: computeRoomView(room) },
+        };
+      }
 
-    const updatedMine = {
-      ...mine,
-      name: body.name ? sanitizeName(body.name, mine.name) : mine.name,
-      roster: nextRoster,
-      spin: body.spin !== undefined ? sanitizeSpin(body.spin) : mine.spin,
-      rerollsLeft: body.rerollsLeft !== undefined ? Math.max(0, Math.min(3, Number(body.rerollsLeft))) : mine.rerollsLeft,
-      updatedAt: Date.now(),
-    };
-    const key = isA ? `rooms/${code}/sideA` : `rooms/${code}/sideB`;
-    await store.setJSON(key, updatedMine);
-    return jsonResp({
-      ok: true,
-      room: computeRoomView(meta, isA ? updatedMine : sideA, isB ? updatedMine : sideB),
+      // 2. Enforce alternating turn ownership when drafting a new player
+      if (newAdded > 0 && room.turnMode === 'alternating') {
+        const curTurn = computeTurn(room.turnMode, room.sideA?.roster, room.sideB?.roster);
+        const mySideLetter = isA ? 'A' : 'B';
+        if (curTurn !== mySideLetter) {
+          return {
+            mutate: false,
+            status: 409,
+            payload: { error: 'Not your turn to draft', turn: curTurn, room: computeRoomView(room) },
+          };
+        }
+      }
+
+      // 3. Atomic cross-team duplicate guard (inside single-blob CAS)
+      const oppIds = new Set((opp?.roster || []).filter(Boolean).map((x) => x.id));
+      for (const pick of nextRoster) {
+        if (pick && oppIds.has(pick.id)) {
+          return {
+            mutate: false,
+            status: 409,
+            payload: {
+              error: 'Player already drafted by opponent',
+              duplicateId: pick.id,
+              room: computeRoomView(room),
+            },
+          };
+        }
+      }
+
+      // 4. Non-increasing reroll count (server prevents forged rerolls)
+      const prevRerolls = Number.isFinite(mine.rerollsLeft) ? mine.rerollsLeft : 1;
+      const reqRerolls = body.rerollsLeft !== undefined
+        ? Math.floor(clampFinite(body.rerollsLeft, 0, prevRerolls, prevRerolls))
+        : prevRerolls;
+
+      const now = Date.now();
+      const updatedMine = {
+        ...mine,
+        name: body.name ? sanitizeName(body.name, mine.name) : mine.name,
+        roster: nextRoster,
+        spin: body.spin !== undefined ? sanitizeSpin(body.spin) : mine.spin,
+        rerollsLeft: reqRerolls,
+        updatedAt: now,
+      };
+      const nextRoom = {
+        ...room,
+        updatedAt: now,
+        [sideKey]: updatedMine,
+      };
+      return {
+        mutate: true,
+        nextRoom,
+        payload: { ok: true, room: computeRoomView(nextRoom) },
+      };
     });
+    return jsonResp(res.payload, res.status);
   }
 
   if (action === 'update_meta' || action === 'rematch') {
     const reqTok = String(body.token || '');
-    if (!reqTok || (sideA?.token !== reqTok && sideB?.token !== reqTok)) {
-      return jsonResp({ error: 'Unauthorized room token' }, 403);
-    }
-    const now = Date.now();
-    const nextMeta = {
-      ...meta,
-      fitWeight: body.fitWeight !== undefined ? Math.max(0.10, Math.min(0.45, Number(body.fitWeight))) : meta.fitWeight,
-      mode: body.mode === 'team_year' || body.mode === 'franchise' ? body.mode : meta.mode,
-      turnMode: body.turnMode === 'alternating' || body.turnMode === 'simultaneous' ? body.turnMode : meta.turnMode,
-      updatedAt: now,
-    };
-    if (action === 'rematch') {
-      nextMeta.seed = Math.floor(Math.random() * 1e9);
-      nextMeta.rematchCount = (meta.rematchCount || 0) + 1;
-      const resetA = { ...sideA, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
-      const resetB = { ...sideB, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
-      await Promise.all([
-        store.setJSON(`rooms/${code}/meta`, nextMeta),
-        store.setJSON(`rooms/${code}/sideA`, resetA),
-        store.setJSON(`rooms/${code}/sideB`, resetB),
-      ]);
-      return jsonResp({ ok: true, room: computeRoomView(nextMeta, resetA, resetB) });
-    }
-    await store.setJSON(`rooms/${code}/meta`, nextMeta);
-    return jsonResp({ ok: true, room: computeRoomView(nextMeta, sideA, sideB) });
+    const res = await mutateRoomCas(store, code, (room) => {
+      const isA = safeTokenEq(reqTok, room.sideA?.token);
+      const isB = safeTokenEq(reqTok, room.sideB?.token);
+      if (!isA && !isB) return { mutate: false, status: 403, payload: { error: 'Unauthorized room token' } };
+
+      const now = Date.now();
+      const nextRoom = {
+        ...room,
+        fitWeight: body.fitWeight !== undefined ? clampFinite(body.fitWeight, 0.10, 0.45, room.fitWeight) : room.fitWeight,
+        ruleset: VALID_RULESETS.has(body.ruleset) ? body.ruleset : room.ruleset,
+        mode: body.mode === 'team_year' || body.mode === 'franchise' ? body.mode : room.mode,
+        turnMode: body.turnMode === 'alternating' || body.turnMode === 'simultaneous' ? body.turnMode : room.turnMode,
+        updatedAt: now,
+      };
+      if (action === 'rematch') {
+        const cntA = (room.sideA?.roster || []).filter(Boolean).length;
+        const cntB = (room.sideB?.roster || []).filter(Boolean).length;
+        const bothDone = cntA >= 5 && cntB >= 5;
+        const soloHost = !room.sideB?.joined || (cntA === 0 && cntB === 0);
+        if (!bothDone && !soloHost) {
+          return {
+            mutate: false,
+            status: 409,
+            payload: { error: 'Rematch available once both 5-man lineups finish', room: computeRoomView(room) },
+          };
+        }
+        nextRoom.seed = crypto.randomInt(1, 1_000_000_000);
+        nextRoom.rematchCount = (room.rematchCount || 0) + 1;
+        nextRoom.sideA = { ...room.sideA, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
+        nextRoom.sideB = { ...room.sideB, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
+      }
+      return {
+        mutate: true,
+        nextRoom,
+        payload: { ok: true, room: computeRoomView(nextRoom) },
+      };
+    });
+    return jsonResp(res.payload, res.status);
   }
 
   return jsonResp({ error: 'Unknown action' }, 400);

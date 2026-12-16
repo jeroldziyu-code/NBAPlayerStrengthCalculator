@@ -402,6 +402,39 @@ function getDimDeltaRsZ(s, w, customDims, dimsChanged) {
   return adj < -4.5 ? -4.5 : (adj > 5.0 ? 5.0 : adj);
 }
 
+/**
+ * Canonical single-season PSI v1.4 Ability score `A` (shared by Main Calculator & /lab/ Archive).
+ * Incorporates availability weights (`s[13]`, `s[15]`), pre-1977 `est_po` 35% cap (`s[19]`),
+ * positive-only era competition multipliers (`s[1]`), and optional 5-skill slider overrides.
+ */
+export function computeOfficialSeasonA(s, w, hasLivePlayoffs = false, dimCtx = null) {
+  const rsW = w.rs_share;
+  const poW = w.po_share;
+  const lp = s[17] || 0;
+  const kLg = abilityPhaseMult(s[1], w);
+  const isLiveRsOnly = lp > 0 && s[5] <= 0 && !hasLivePlayoffs;
+  const estPo = s[19] || 0;
+  const rsZ = dimCtx ? getDimDeltaRsZ(s, w, dimCtx.cDims, dimCtx.dimsChanged) : s[12];
+  const dimsChanged = Boolean(dimCtx?.dimsChanged);
+  const rsContrib = s[13] * rsZ;
+
+  let rawA;
+  if (isLiveRsOnly) {
+    rawA = rsContrib * 0.85;
+  } else if (estPo === 1) {
+    // Pre-1977 estimated playoffs: cap estimated PO share at 35% (65% RS / 35% Est. PO)
+    const poWEff = Math.min(poW, 0.35);
+    const poZEff = dimsChanged ? Math.max(-4.5, Math.min(4.8, rsZ * 0.92)) : s[14];
+    rawA = (1.0 - poWEff) * rsContrib + poWEff * (s[15] * poZEff);
+  } else {
+    const poZEff = dimsChanged && s[5] > 0
+      ? Math.max(-4.5, Math.min(5.0, s[14] + (rsZ - s[12]) * 0.72))
+      : s[14];
+    rawA = rsW * rsContrib + poW * (s[15] * poZEff);
+  }
+  return rawA >= 0 ? kLg * rawA : rawA;
+}
+
 export function computeSeasonAbilityRaw(
   seasons,
   w,
@@ -410,8 +443,6 @@ export function computeSeasonAbilityRaw(
   hasLivePlayoffs = false,
   maxYear = null
 ) {
-  const rsW = w.rs_share;
-  const poW = w.po_share;
   const pDec = w.prime_decay ?? 0.72;
   const cDec = w.cum_decay ?? 0.92;
   const prior = w.bayes_prior ?? 6.0;
@@ -431,6 +462,7 @@ export function computeSeasonAbilityRaw(
     Math.abs(cDims[3] - BASE_DIM_WTS[3]) > 1e-4 ||
     Math.abs(cDims[4] - BASE_DIM_WTS[4]) > 1e-4 ||
     Math.abs((w.weakness_mult ?? BASE_WM) - BASE_WM) > 1e-4;
+  const dimCtx = { cDims, dimsChanged };
 
   const usedSeasons = [];
   const aVals = [];
@@ -445,29 +477,8 @@ export function computeSeasonAbilityRaw(
     const lp = s[17] || 0;
     if (!includeLive && lp > 0) continue;
 
-    const kLg = abilityPhaseMult(s[1], w);
     const isLiveRsOnly = lp > 0 && s[5] <= 0 && !hasLivePlayoffs;
-    const estPo = s[19] || 0;
-    const rsZ = getDimDeltaRsZ(s, w, cDims, dimsChanged);
-    const rsContrib = s[13] * rsZ;
-
-    let rawA;
-    if (isLiveRsOnly) {
-      rawA = rsContrib * 0.85;
-    } else if (estPo === 1) {
-      // Pre-1977 estimated playoffs: cap estimated PO share at 35% (65% RS / 35% Est. PO)
-      const poWEff = Math.min(poW, 0.35);
-      const poZEff = dimsChanged ? Math.max(-4.5, Math.min(4.8, rsZ * 0.92)) : s[14];
-      rawA = (1.0 - poWEff) * rsContrib + poWEff * (s[15] * poZEff);
-    } else {
-      // When custom 5-skill sliders are active, propagate the season's orthogonal skill delta conservatively onto observed playoffs too (zero drift at default weights!)
-      const poZEff = dimsChanged && s[5] > 0
-        ? Math.max(-4.5, Math.min(5.0, s[14] + (rsZ - s[12]) * 0.72))
-        : s[14];
-      rawA = rsW * rsContrib + poW * (s[15] * poZEff);
-    }
-    // Positive-only era competition discount (never softens poor early-era seasons!)
-    const a = rawA >= 0 ? kLg * rawA : rawA;
+    const a = computeOfficialSeasonA(s, w, hasLivePlayoffs, dimCtx);
 
     const sw = isLiveRsOnly
       ? lp * Math.max(0.25, Math.min(1.0, s[4] / Math.max(1000.0 * lp, 1.0)))

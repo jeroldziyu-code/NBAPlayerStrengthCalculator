@@ -123,7 +123,21 @@ export function decodeRouteHash(hashStr) {
   const clean = String(hashStr).replace(/^#/, '').trim();
   if (!clean) return null;
 
-  const params = new URLSearchParams(clean);
+  // Support bare section hash aliases (#compare, #sim5v5, #sim, #rules, #weightlab, #whatif, #franchises)
+  const BARE_ALIASES = {
+    leaderboard: 'v=leaderboard',
+    compare: 'v=compare',
+    sim5v5: 'v=sim',
+    sim: 'v=sim',
+    rules: 'v=rules',
+    weightlab: 'v=weightlab',
+    whatif: 'v=whatif',
+    franchises: 'v=franchise',
+    drafts: 'v=drafts',
+    decades: 'v=decades',
+  };
+  const normalized = BARE_ALIASES[clean.toLowerCase()] || clean;
+  const params = new URLSearchParams(normalized);
   const v = params.get('v') || '';
   const sc = params.get('sc');
   const yrRaw = params.get('yr');

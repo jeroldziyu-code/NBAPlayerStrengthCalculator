@@ -630,6 +630,15 @@ function rowMatchesCodes(row, codes) {
   return false;
 }
 
+function shrunkSeasonRsZ(row) {
+  const mp = row?.[4] || 0;
+  const lp = row?.[17] || 0;
+  const effMp = lp > 0 ? mp / Math.max(0.15, lp) : mp;
+  const trust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
+  const rawZ = row?.[12] || 0;
+  return rawZ >= 0 ? rawZ * trust : rawZ * Math.max(0.55, trust);
+}
+
 export function buildFranchiseCandidatePool(franchiseId, franchises, players, excludedIds = new Set()) {
   const fr = franchises.find((f) => f.id === franchiseId);
   const codes = new Set(fr ? [...(fr.codes || []), fr.id] : [franchiseId]);
@@ -638,18 +647,26 @@ export function buildFranchiseCandidatePool(franchiseId, franchises, players, ex
     if (excludedIds.has(p.id)) continue;
     const matchedSeasons = (p.s || []).filter((row) => rowMatchesCodes(row, codes));
     if (!matchedSeasons.length) continue;
-    const bestSeason = matchedSeasons.slice().sort((a, b) => (b[12] || 0) - (a[12] || 0))[0];
     const teamMp = matchedSeasons.reduce((acc, r) => acc + (r[4] || 0), 0);
     if (teamMp < 400 && matchedSeasons.length < 2) continue;
+    // Prefer legitimate rotation/star seasons (>=650 eff MP) so tiny-sample cameos never hijack default bestYear
+    const qualified = matchedSeasons.filter((r) => {
+      const lp = r[17] || 0;
+      const effMp = lp > 0 ? (r[4] || 0) / Math.max(0.15, lp) : (r[4] || 0);
+      return effMp >= 650;
+    });
+    const pickPool = qualified.length ? qualified : matchedSeasons;
+    const bestSeason = pickPool.slice().sort((a, b) => shrunkSeasonRsZ(b) - shrunkSeasonRsZ(a))[0];
+    const bestRsZ = shrunkSeasonRsZ(bestSeason);
     cands.push({
       player: p,
       matchedSeasons: matchedSeasons.slice().sort((a, b) => b[0] - a[0]),
       bestYear: bestSeason[0],
-      bestRsZ: bestSeason[12] || 0,
+      bestRsZ,
       teamMp,
     });
   }
-  cands.sort((a, b) => (b.bestRsZ * 12 + b.player._psi * 0.75) - (a.bestRsZ * 12 + a.player._psi * 0.75));
+  cands.sort((a, b) => (b.bestRsZ * 12 + b.player._psi * 0.82) - (a.bestRsZ * 12 + a.player._psi * 0.82));
   return cands;
 }
 
@@ -665,7 +682,7 @@ export function buildTeamYearCandidatePool(franchiseId, year, franchises, player
       player: p,
       matchedSeasons: [row],
       bestYear: year,
-      bestRsZ: row[12] || 0,
+      bestRsZ: shrunkSeasonRsZ(row),
       teamMp: row[4] || 0,
     });
   }
@@ -698,7 +715,7 @@ export function pickSmartAiDraftMove(currentRoster5, candidates, byId, { fitWeig
   const topCands = candidates.slice(0, 14);
 
   for (const cand of topCands) {
-    const ver = lockExactYear ? cand.bestYear : cand.bestYear;
+    const ver = cand.bestYear;
     for (const slotIdx of openSlots) {
       const trial = currentRoster5.slice();
       trial[slotIdx] = { id: cand.player.id, ver };

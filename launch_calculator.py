@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hmac
 import http.server
 import json
+import math
 import os
 import re
 import secrets
@@ -55,7 +57,10 @@ SYNC_STATE = {
 ROOMS_LOCK = threading.Lock()
 ROOMS_STORE: dict[str, dict] = {}
 ROOM_TTL_MS = 24 * 60 * 60 * 1000
+MAX_LOCAL_ROOMS = 500
+MAX_ROOM_BODY_BYTES = 8192
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+VALID_RULESETS = ("neutral", "physical90s", "pace2020s")
 
 
 def _room_clean_code(raw: str | None) -> str:
@@ -64,8 +69,24 @@ def _room_clean_code(raw: str | None) -> str:
 
 
 def _room_sanitize_name(raw: object, fallback: str) -> str:
-    s = str(raw or "").strip()[:24]
+    s = re.sub(r"[<>\x00-\x1f\x7f]", "", str(raw or "")).strip()[:24]
     return s or fallback
+
+
+def _room_clamp_finite(raw: object, lo: float, hi: float, fallback: float) -> float:
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(v):
+        return fallback
+    return max(lo, min(hi, v))
+
+
+def _room_safe_tok_eq(a: object, b: object) -> bool:
+    if not isinstance(a, str) or not isinstance(b, str) or not a or not b:
+        return False
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 def _room_sanitize_roster(arr: object) -> list:
@@ -76,16 +97,18 @@ def _room_sanitize_roster(arr: object) -> list:
         x = arr[i]
         if isinstance(x, dict) and isinstance(x.get("id"), str) and re.match(r"^[a-z0-9_]+$", x["id"], re.I):
             raw_ver = x.get("ver")
-            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool):
-                ver: object = raw_ver
+            ver: object = "prime"
+            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and 1947 <= raw_ver <= 2035:
+                ver = raw_ver
             elif raw_ver == "career":
                 ver = "career"
             elif re.match(r"^\d{4}$", str(raw_ver or "")):
-                ver = int(str(raw_ver))
-            else:
-                ver = "prime"
-            tm = x.get("tm")
-            out[i] = {"id": x["id"], "ver": ver, "tm": tm[:6] if isinstance(tm, str) else ""}
+                y = int(str(raw_ver))
+                if 1947 <= y <= 2035:
+                    ver = y
+            tm_raw = x.get("tm")
+            tm = re.sub(r"[^A-Z0-9/]", "", tm_raw.upper())[:6] if isinstance(tm_raw, str) else ""
+            out[i] = {"id": x["id"], "ver": ver, "tm": tm}
     return out
 
 
@@ -96,10 +119,14 @@ def _room_sanitize_spin(raw: object) -> dict | None:
     if not re.match(r"^[A-Z]{2,4}$", tm):
         return None
     yr_raw = raw.get("year")
-    try:
-        yr = int(yr_raw) if yr_raw is not None else None
-    except (TypeError, ValueError):
-        yr = None
+    yr = None
+    if yr_raw is not None:
+        try:
+            y = int(yr_raw)
+            if 1947 <= y <= 2035:
+                yr = y
+        except (TypeError, ValueError):
+            yr = None
     return {"tm": tm, "year": yr, "spinning": bool(raw.get("spinning"))}
 
 
@@ -116,22 +143,21 @@ def _room_public_side(side: dict | None) -> dict:
     }
 
 
+def _room_compute_turn(turn_mode: str, roster_a: list, roster_b: list) -> str:
+    cnt_a = sum(1 for x in roster_a if x)
+    cnt_b = sum(1 for x in roster_b if x)
+    if cnt_a >= 5 and cnt_b >= 5:
+        return "done"
+    if turn_mode == "alternating":
+        return "A" if cnt_a <= cnt_b else "B"
+    return "both"
+
+
 def _room_compute_view(entry: dict) -> dict:
     meta = entry["meta"]
     pub_a = _room_public_side(entry.get("sideA"))
     pub_b = _room_public_side(entry.get("sideB"))
-    cnt_a = sum(1 for x in pub_a["roster"] if x)
-    cnt_b = sum(1 for x in pub_b["roster"] if x)
-    turn = "both"
-    if meta["turnMode"] == "alternating":
-        if cnt_a >= 5 and cnt_b >= 5:
-            turn = "done"
-        elif cnt_a <= cnt_b:
-            turn = "A"
-        else:
-            turn = "B"
-    elif cnt_a >= 5 and cnt_b >= 5:
-        turn = "done"
+    turn = _room_compute_turn(meta["turnMode"], pub_a["roster"], pub_b["roster"])
     return {
         "code": meta["code"],
         "mode": meta["mode"],
@@ -164,7 +190,15 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
             entry = ROOMS_STORE.get(code)
             if not entry:
                 return 404, {"error": "Room not found or expired"}
-            return 200, {"ok": True, "room": _room_compute_view(entry)}
+            view = _room_compute_view(entry)
+            since_raw = (qs.get("since") or ["0"])[0]
+            try:
+                since = int(float(since_raw))
+            except (TypeError, ValueError):
+                since = 0
+            if since > 0 and view["updatedAt"] <= since:
+                return 200, {"ok": True, "unchanged": True, "updatedAt": view["updatedAt"]}
+            return 200, {"ok": True, "room": view}
 
         if method != "POST":
             return 405, {"error": "Method not allowed"}
@@ -173,6 +207,11 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
         action = str(payload.get("action") or "")
 
         if action == "create":
+            # Enforce bounded local room memory cap (evict oldest)
+            while len(ROOMS_STORE) >= MAX_LOCAL_ROOMS:
+                oldest_key = min(ROOMS_STORE.keys(), key=lambda k: ROOMS_STORE[k]["meta"].get("updatedAt", 0))
+                ROOMS_STORE.pop(oldest_key, None)
+
             code = ""
             for _ in range(8):
                 cand = "".join(secrets.choice(ROOM_CODE_ALPHABET) for _ in range(4))
@@ -181,19 +220,15 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                     break
             if not code:
                 return 503, {"error": "Could not allocate unique room code, retry"}
-            try:
-                fw = float(payload.get("fitWeight", 0.28))
-            except (TypeError, ValueError):
-                fw = 0.28
-            fw = max(0.10, min(0.45, fw))
+            fw = _room_clamp_finite(payload.get("fitWeight"), 0.10, 0.45, 0.28)
             token_a = secrets.token_hex(16)
             meta = {
                 "code": code,
                 "mode": "team_year" if payload.get("mode") == "team_year" else "franchise",
                 "turnMode": "alternating" if payload.get("turnMode") == "alternating" else "simultaneous",
                 "fitWeight": fw,
-                "ruleset": payload.get("ruleset") if payload.get("ruleset") in ("neutral", "physical90s", "pace2020s") else "neutral",
-                "seed": secrets.randbelow(1_000_000_000),
+                "ruleset": payload.get("ruleset") if payload.get("ruleset") in VALID_RULESETS else "neutral",
+                "seed": secrets.randbelow(999_999_999) + 1,
                 "rematchCount": 0,
                 "createdAt": now,
                 "updatedAt": now,
@@ -230,9 +265,9 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
 
         if action == "join":
             req_tok = str(payload.get("token") or "")
-            if req_tok and side_a.get("token") == req_tok:
+            if _room_safe_tok_eq(req_tok, side_a.get("token")):
                 return 200, {"ok": True, "code": code, "side": "A", "token": req_tok, "room": _room_compute_view(entry)}
-            if req_tok and side_b.get("token") == req_tok:
+            if _room_safe_tok_eq(req_tok, side_b.get("token")):
                 return 200, {"ok": True, "code": code, "side": "B", "token": req_tok, "room": _room_compute_view(entry)}
             if not side_b.get("joined"):
                 token_b = secrets.token_hex(16)
@@ -245,18 +280,51 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                     "rerollsLeft": 1,
                     "updatedAt": now,
                 }
+                meta["updatedAt"] = now
                 return 200, {"ok": True, "code": code, "side": "B", "token": token_b, "room": _room_compute_view(entry)}
             return 200, {"ok": True, "code": code, "side": "spectator", "token": "", "room": _room_compute_view(entry)}
 
         if action == "sync_side":
             req_tok = str(payload.get("token") or "")
-            is_a = bool(req_tok and side_a.get("token") == req_tok)
-            is_b = bool(req_tok and side_b.get("token") == req_tok)
+            is_a = _room_safe_tok_eq(req_tok, side_a.get("token"))
+            is_b = _room_safe_tok_eq(req_tok, side_b.get("token"))
             if not is_a and not is_b:
                 return 403, {"error": "Unauthorized room token"}
             mine = side_a if is_a else side_b
             opp = side_b if is_a else side_a
+            prev_roster = _room_sanitize_roster(mine.get("roster"))
             next_roster = _room_sanitize_roster(payload.get("roster"))
+
+            # 1. Intra-roster uniqueness & monotonic locked-slot guard
+            seen_mine: set[str] = set()
+            new_added = 0
+            for i in range(5):
+                prev_slot = prev_roster[i]
+                next_slot = next_roster[i]
+                if prev_slot is not None:
+                    if next_slot is None or next_slot["id"] != prev_slot["id"] or next_slot["ver"] != prev_slot["ver"]:
+                        return 409, {"error": "Locked draft slot cannot be altered", "room": _room_compute_view(entry)}
+                elif next_slot is not None:
+                    new_added += 1
+                if next_slot is not None:
+                    if next_slot["id"] in seen_mine:
+                        return 400, {
+                            "error": "Duplicate player within same roster",
+                            "duplicateId": next_slot["id"],
+                            "room": _room_compute_view(entry),
+                        }
+                    seen_mine.add(next_slot["id"])
+            if new_added > 1:
+                return 400, {"error": "Only one player may be drafted per sync", "room": _room_compute_view(entry)}
+
+            # 2. Enforce alternating turn ownership
+            if new_added > 0 and meta["turnMode"] == "alternating":
+                cur_turn = _room_compute_turn(meta["turnMode"], side_a.get("roster", []), side_b.get("roster", []))
+                my_side_letter = "A" if is_a else "B"
+                if cur_turn != my_side_letter:
+                    return 409, {"error": "Not your turn to draft", "turn": cur_turn, "room": _room_compute_view(entry)}
+
+            # 3. Cross-team duplicate guard
             opp_ids = {x["id"] for x in opp.get("roster", []) if isinstance(x, dict) and x.get("id")}
             for pick in next_roster:
                 if pick and pick["id"] in opp_ids:
@@ -265,41 +333,48 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                         "duplicateId": pick["id"],
                         "room": _room_compute_view(entry),
                     }
+
+            # 4. Non-increasing reroll counter (prevents forged rerolls)
+            prev_rerolls = int(mine.get("rerollsLeft", 1))
+            if "rerollsLeft" in payload:
+                req_rr = int(_room_clamp_finite(payload.get("rerollsLeft"), 0, prev_rerolls, prev_rerolls))
+                mine["rerollsLeft"] = req_rr
             if payload.get("name"):
                 mine["name"] = _room_sanitize_name(payload.get("name"), mine["name"])
             mine["roster"] = next_roster
             if "spin" in payload:
                 mine["spin"] = _room_sanitize_spin(payload.get("spin"))
-            if "rerollsLeft" in payload:
-                try:
-                    mine["rerollsLeft"] = max(0, min(3, int(payload.get("rerollsLeft"))))
-                except (TypeError, ValueError):
-                    pass
             mine["updatedAt"] = now
+            meta["updatedAt"] = now
             return 200, {"ok": True, "room": _room_compute_view(entry)}
 
         if action in ("update_meta", "rematch"):
             req_tok = str(payload.get("token") or "")
-            if not req_tok or (side_a.get("token") != req_tok and side_b.get("token") != req_tok):
+            if not (_room_safe_tok_eq(req_tok, side_a.get("token")) or _room_safe_tok_eq(req_tok, side_b.get("token"))):
                 return 403, {"error": "Unauthorized room token"}
             if "fitWeight" in payload:
-                try:
-                    meta["fitWeight"] = max(0.10, min(0.45, float(payload["fitWeight"])))
-                except (TypeError, ValueError):
-                    pass
+                meta["fitWeight"] = _room_clamp_finite(payload["fitWeight"], 0.10, 0.45, meta["fitWeight"])
+            if payload.get("ruleset") in VALID_RULESETS:
+                meta["ruleset"] = payload["ruleset"]
             if payload.get("mode") in ("franchise", "team_year"):
                 meta["mode"] = payload["mode"]
             if payload.get("turnMode") in ("simultaneous", "alternating"):
                 meta["turnMode"] = payload["turnMode"]
-            meta["updatedAt"] = now
             if action == "rematch":
-                meta["seed"] = secrets.randbelow(1_000_000_000)
+                cnt_a = sum(1 for x in side_a.get("roster", []) if x)
+                cnt_b = sum(1 for x in side_b.get("roster", []) if x)
+                both_done = cnt_a >= 5 and cnt_b >= 5
+                solo_host = (not side_b.get("joined")) or (cnt_a == 0 and cnt_b == 0)
+                if not both_done and not solo_host:
+                    return 409, {"error": "Rematch available once both 5-man lineups finish", "room": _room_compute_view(entry)}
+                meta["seed"] = secrets.randbelow(999_999_999) + 1
                 meta["rematchCount"] = int(meta.get("rematchCount", 0)) + 1
                 for s in (side_a, side_b):
                     s["roster"] = [None, None, None, None, None]
                     s["spin"] = None
                     s["rerollsLeft"] = 1
                     s["updatedAt"] = now
+            meta["updatedAt"] = now
             return 200, {"ok": True, "room": _room_compute_view(entry)}
 
         return 400, {"error": "Unknown action"}
@@ -402,6 +477,14 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-cache, must-revalidate")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; worker-src 'self' blob:; "
+            "style-src 'self' 'unsafe-inline'; media-src 'self' https://cdn.jsdelivr.net blob:; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
+        )
         super().end_headers()
 
     def _send_json(self, code: int, obj: dict) -> None:
@@ -478,8 +561,8 @@ class CalculatorHandler(http.server.SimpleHTTPRequestHandler):
                 return
             try:
                 clen = int(self.headers.get("Content-Length", "0"))
-                if clen > 65536:
-                    self._send_json(413, {"error": "Payload too large"})
+                if clen > MAX_ROOM_BODY_BYTES:
+                    self._send_json(413, {"error": "Payload too large (max 8 KB)"})
                     return
                 raw_body = self.rfile.read(clen) if clen > 0 else b"{}"
                 parsed_body = json.loads(raw_body.decode("utf-8"))

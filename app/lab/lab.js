@@ -1,7 +1,7 @@
 /* Main UI Controller for NBA PSI — Basketball Intelligence & Scenario Lab (/lab/) */
 
 import { L, getLang, isZh, setLang } from '../i18n.js';
-import { loadIntelligenceDataset } from './dataLab.js';
+import { loadIntelligenceDataset, loadPulseFast } from './dataLab.js';
 import { buildLabShareUrl, decodeLabHash, encodeLabHash } from './routerLab.js';
 import { renderPulseView } from './views_pulse.js';
 import { renderArchiveView } from './views_archive.js';
@@ -20,7 +20,9 @@ import {
 } from './shareLab.js';
 
 const STATE = {
+  pulse: null,
   data: null,
+  fullLoading: false,
   view: 'pulse',
   pulseTab: 'overview',
   archiveTab: 'scatter',
@@ -142,6 +144,11 @@ function syncChromeLabels() {
       `${p?.season_label || '2026-27'} · ${STATE.data.ranked.length.toLocaleString()} Players · ${STATE.data.allSeasons.length.toLocaleString()} Seasons`,
       `${p?.season_label || '2026-27'} · ${STATE.data.ranked.length.toLocaleString()} 球星 · ${STATE.data.allSeasons.length.toLocaleString()} 赛季`
     ));
+  } else if (STATE.pulse) {
+    setTxt('lab-meta-sub', L(
+      `${STATE.pulse.season_label || '2026-27'} · Live Pulse · ${STATE.pulse.completed_games || 0} Finals`,
+      `${STATE.pulse.season_label || '2026-27'} · 实时脉搏 · ${STATE.pulse.completed_games || 0} 场完赛`
+    ));
   }
 }
 
@@ -217,50 +224,87 @@ const callbacks = {
   },
   sharePulsePoster: () =>
     openShareModal(
-      () => generatePulsePosterDataUrl(STATE.data.pulse),
+      () => generatePulsePosterDataUrl(STATE.data?.pulse || STATE.pulse, getPosterMeta()),
       L('2026–27 Morning Pulse Poster', '2026–27 实时赛季早报海报'),
       'nba_psi_live_pulse.png'
     ),
   shareScatterPoster: (info) =>
     openShareModal(
-      () => generateScatterPosterDataUrl(info),
+      () => generateScatterPosterDataUrl(info, getPosterMeta()),
       L('2D Historical Skill Map Poster', '历史二维能力图谱海报'),
       `nba_psi_map_${info.spKey}.png`
     ),
   shareScoutPoster: (payload) =>
     openShareModal(
-      () => generateScoutPosterDataUrl(payload),
+      () => generateScoutPosterDataUrl(payload, getPosterMeta()),
       L(`${payload.player.n} — Scouting Forecast`, `${payload.player.n} — 球探预测海报`),
       `nba_psi_scout_${payload.player.id}.png`
     ),
   shareBlindPoster: (payload) =>
     openShareModal(
-      () => generateBlindPosterDataUrl(payload),
+      () => generateBlindPosterDataUrl(payload, getPosterMeta()),
       L('Blind Resume Bias Result', '匿名盲测结果海报'),
       'nba_psi_blind_resume.png'
     ),
   shareTradePoster: (tr, year) =>
     openShareModal(
-      () => generateTradePosterDataUrl(tr, year, STATE.data.byId),
+      () => generateTradePosterDataUrl(tr, year, STATE.data.byId, getPosterMeta()),
       L(`${year} Trade Verdict Poster`, `${year} 交易评估海报`),
       `nba_psi_trade_${year}_${tr.teamA.tm}_${tr.teamB.tm}.png`
     ),
   shareDynastyPoster: (dyn, startYear) =>
     openShareModal(
-      () => generateDynastyPosterDataUrl(dyn, startYear),
+      () => generateDynastyPosterDataUrl(dyn, startYear, getPosterMeta()),
       L(`${dyn.focusTm} 5-Year Dynasty Poster`, `${dyn.focusTm} 五年王朝海报`),
       `nba_psi_dynasty_${dyn.focusTm}_${startYear}.png`
     ),
   shareDraftPkPoster: (payload) =>
     openShareModal(
-      () => generateDraftPkPosterDataUrl(payload),
+      () => generateDraftPkPosterDataUrl(payload, getPosterMeta()),
       L('Spin-Draft 5v5 PK Verdict Poster', '转盘抽队 5v5 PK 裁决海报'),
       'nba_psi_spin_draft_pk.png'
     ),
 };
 
+function getPosterMeta() {
+  if (STATE.data) {
+    return {
+      players: STATE.data.ranked.length,
+      seasons: STATE.data.allSeasons.length,
+    };
+  }
+  return null;
+}
+
+let fullDatasetPromise = null;
+function ensureFullDataset() {
+  if (STATE.data) return Promise.resolve(STATE.data);
+  if (!fullDatasetPromise) {
+    STATE.fullLoading = true;
+    fullDatasetPromise = loadIntelligenceDataset(STATE.pulse)
+      .then((dataset) => {
+        STATE.data = dataset;
+        STATE.pulse = dataset.pulse;
+        STATE.fullLoading = false;
+        const liveYr = dataset.db.meta?.live?.season || 2027;
+        if (!STATE.gmLeague) {
+          STATE.gmYear = liveYr;
+          STATE.dynasty.curYear = liveYr;
+        }
+        applyRouteFromHash(true);
+        syncChromeLabels();
+        return dataset;
+      })
+      .catch((err) => {
+        STATE.fullLoading = false;
+        fullDatasetPromise = null;
+        throw err;
+      });
+  }
+  return fullDatasetPromise;
+}
+
 function renderActiveView() {
-  if (!STATE.data) return;
   hideTooltip();
   const v = STATE.view;
   if (v !== 'gm' || (STATE.gmTab || 'draft') !== 'draft') stopDraftTimers();
@@ -275,8 +319,31 @@ function renderActiveView() {
 
   const el = document.getElementById(`view-${v}`);
   if (!el) return;
-  if (v === 'pulse') renderPulseView(el, STATE, callbacks);
-  else if (v === 'archive') renderArchiveView(el, STATE, callbacks);
+
+  // Stage-1 Fast Boot: Live Pulse renders instantaneously from 22 KB live_pulse.json!
+  if (v === 'pulse') {
+    if (!STATE.data && !STATE.pulse) return;
+    renderPulseView(el, STATE, callbacks);
+    syncUrl();
+    return;
+  }
+
+  // Stage-2 views require historical chunks: show non-blocking skeleton until hydrated
+  if (!STATE.data) {
+    el.innerHTML = `
+      <div class="lab-loading" style="padding:28px 0">
+        <div class="lab-skel-bar" style="width:220px;height:14px"></div>
+        <div class="lab-skel-bar" style="width:360px;max-width:90%;height:30px;margin-top:10px"></div>
+        <div class="lab-loading-msg">${L('Hydrating 5,479 careers & full historical seasons…', '正在加载全历史 5,479 球星与完整赛季数据…')}</div>
+      </div>`;
+    ensureFullDataset()
+      .then(() => { if (STATE.view === v) renderActiveView(); })
+      .catch((err) => showToast(L(`Failed to load historical dataset (${err.message}).`, `历史数据加载失败（${err.message}）。`)));
+    syncUrl();
+    return;
+  }
+
+  if (v === 'archive') renderArchiveView(el, STATE, callbacks);
   else if (v === 'scout') renderScoutView(el, STATE, callbacks);
   else if (v === 'gm') renderGmView(el, STATE, callbacks);
   else if (v === 'essays') renderEssaysView(el, STATE, callbacks);
@@ -289,8 +356,7 @@ function switchView(viewId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function applyRouteFromHash() {
-  if (!STATE.data) return;
+function applyRouteFromHash(fullHydrated = Boolean(STATE.data)) {
   const route = decodeLabHash(window.location.hash);
   if (route.view) STATE.view = route.view;
   if (route.tab) {
@@ -301,11 +367,11 @@ function applyRouteFromHash() {
   }
   if (route.scatterPreset) STATE.scatterPreset = route.scatterPreset;
   if (route.seasonSort) STATE.seasonSort = route.seasonSort;
-  if (route.scoutId && STATE.data.byId.has(route.scoutId)) {
+  if (route.scoutId && (!fullHydrated || STATE.data?.byId.has(route.scoutId))) {
     STATE.scoutId = route.scoutId;
     if (!route.tab && STATE.view === 'scout') STATE.scoutTab = 'profile';
   }
-  if (route.multiIds?.length) {
+  if (route.multiIds?.length && fullHydrated && STATE.data) {
     STATE.multiSlots = route.multiIds.map((id) => ({ id, ver: 'career' }));
     while (STATE.multiSlots.length < 4) {
       STATE.multiSlots.push({ id: STATE.data.ranked[STATE.multiSlots.length].id, ver: 'career' });
@@ -347,13 +413,21 @@ async function init() {
   syncChromeLabels();
 
   try {
-    STATE.data = await loadIntelligenceDataset();
-    const liveYr = STATE.data.db.meta?.live?.season || 2027;
-    STATE.gmYear = liveYr;
-    STATE.dynasty.curYear = liveYr;
+    applyRouteFromHash(false);
+    // Stage 1: Fetch tiny 22 KB live_pulse.json first for instant Live Pulse FMP!
+    STATE.pulse = await loadPulseFast();
+    if (STATE.view === 'pulse') {
+      if (loadEl) loadEl.style.display = 'none';
+      syncChromeLabels();
+      routeReady = true;
+      renderActiveView();
+      // Stage 2: Hydrate full historical chunks lazily in the background without blocking Live Pulse!
+      setTimeout(() => { ensureFullDataset().catch(() => {}); }, 120);
+      return;
+    }
 
-    applyRouteFromHash();
-
+    // Direct deep-link to Archive / Scout / Arena & GM / Essays -> load full dataset now
+    await ensureFullDataset();
     if (loadEl) loadEl.style.display = 'none';
     syncChromeLabels();
     routeReady = true;

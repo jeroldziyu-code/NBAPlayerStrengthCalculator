@@ -43,14 +43,14 @@ TEST_HARNESS_HTML = """<!doctype html>
 <body>
 <script type="module">
 import {
-  cloneWeights, computeDecadeTeams, computeFranchiseRankings, computePlayoffElevation,
+  cloneWeights, computeDecadeTeams, computeFranchiseRankings, computeOfficialSeasonA, computePlayoffElevation,
   computeSeasonAbilityRaw, decodeWeightsFromHash, encodeWeightsToHash, evaluateCustomPlayer,
   hydratePrecomputedPool, recalculatePool, resolveComparePairInScope, sanitizeWeights
 } from '/app/engine.js';
 import {
   DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague, buildHistoricalYearLeague,
   buildPairedDuoMatchup, classifySimulatedRing, computeMatchupOdds, createPlayoffBracket,
-  evaluateTeam8Man, pickPrimarySlotIndex, simFullPlayoffs, simulateRegularSeason
+  evaluateTeam8Man, pickPrimarySlotIndex, resolvePlayerInstance, simFullPlayoffs, simulateRegularSeason
 } from '/app/sim5v5.js';
 import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
 import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
@@ -63,7 +63,7 @@ import {
 } from '/app/lab/dataLab.js';
 import { decodeLabHash, encodeLabHash } from '/app/lab/routerLab.js';
 import { advanceDynastyLeagueOneYear, evaluateTradeScenario } from '/app/lab/views_gm.js';
-import { SCATTER_PRESETS } from '/app/lab/views_archive.js';
+import { SCATTER_PRESETS, renderArchiveView } from '/app/lab/views_archive.js';
 import { renderEssaysView } from '/app/lab/views_essays.js';
 import {
   generateBlindPosterDataUrl, generateDraftPkPosterDataUrl, generateDynastyPosterDataUrl,
@@ -531,6 +531,100 @@ async function runTest(name, fn) {
     setLang('en');
     stopDraftTimers();
     dHost.remove();
+  });
+
+  await runTest('v2.2 P0/P1/P2 Security XSS, Shrinkage, Non-Destructive Sliders, Season A Parity & Aliases', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. P0-1 Tiny-Sample 100.0 PK Cameo Exploit fixed via Bayesian minutes shrinkage
+    const arm95 = resolvePlayerInstance({ id: 'armstda01', ver: 1995 }, byId);
+    const gp21 = resolvePlayerInstance({ id: 'paytoga02', ver: 2021 }, byId);
+    const kobe08 = resolvePlayerInstance({ id: 'bryanko01', ver: 2008 }, byId);
+    const lbj13 = resolvePlayerInstance({ id: 'jamesle01', ver: 2013 }, byId);
+    assert(arm95 && arm95.pkScore < 55, `Expected 1995 Darrell Armstrong cameo shrunk <55, got ${arm95?.pkScore}`);
+    assert(gp21 && gp21.pkScore < 55, `Expected 2021 GPII cameo shrunk <55, got ${gp21?.pkScore}`);
+    assert(kobe08 && kobe08.pkScore > 68, `Expected 2008 MVP Kobe >68, got ${kobe08?.pkScore}`);
+    assert(lbj13 && lbj13.pkScore > 85, `Expected 2013 LeBron >85, got ${lbj13?.pkScore}`);
+    const orlPool = buildFranchiseCandidatePool('ORL', db.meta.franchises, ranked);
+    assert(orlPool.slice(0, 5).every((c) => c.player.id !== 'armstda01'), '1995 Darrell Armstrong still hijacking ORL top-5');
+
+    // 2. P0-V1 DOM XSS Neutralization + P1-V4 Non-Destructive Slider & Bo7 Monotonic Seed
+    const xssHost = document.createElement('div');
+    document.body.appendChild(xssHost);
+    const xssDraft = createInitialDraftState();
+    xssDraft.nameA = '<svg/onload=alert(1)>';
+    xssDraft.nameB = '<img src=x onerror=alert(1)>';
+    xssDraft.challengeInfo = { fromName: '<svg/onload=alert(1)>', lockedSide: 'A', seed: 1234 };
+    xssDraft.rosterA = [
+      { id: 'curryst01', ver: 2016, tm: 'GSW' }, { id: 'thompkl01', ver: 2016, tm: 'GSW' },
+      { id: 'leonaka01', ver: 2019, tm: 'TOR' }, { id: 'garneke01', ver: 2004, tm: 'MIN' },
+      { id: 'jokicni01', ver: 2023, tm: 'DEN' },
+    ];
+    xssDraft.rosterB = [
+      { id: 'paulch01', ver: 2008, tm: 'NOP' }, { id: 'jordami01', ver: 1996, tm: 'CHI' },
+      { id: 'pippesc01', ver: 1996, tm: 'CHI' }, { id: 'duncati01', ver: 2003, tm: 'SAS' },
+      { id: 'olajuha01', ver: 1994, tm: 'HOU' },
+    ];
+    const xState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: xssDraft };
+    const xCb = { rerender: () => renderDraftArena(xssHost, xState, xCb), showToast: () => {} };
+    renderDraftArena(xssHost, xState, xCb);
+    assert(xssHost.querySelectorAll('svg, img').length === 0, 'XSS HTML element injected into Draft Arena!');
+
+    // Non-destructive slider: DOM element identity must remain identical after `input`
+    const slBefore = xssHost.querySelector('#draft-fit-slider');
+    slBefore.value = '40';
+    slBefore.dispatchEvent(new Event('input', { bubbles: true }));
+    assert(xssHost.querySelector('#draft-fit-slider') === slBefore, '#draft-fit-slider destroyed mid-drag!');
+    assert(xssHost.querySelector('#draft-fit-weight-readout').textContent.includes('40%'), 'Readout failed live update');
+
+    // Bo7 Re-Simulate monotonic seriesRunIdx
+    xssHost.querySelector('#btn-sim-pk-series').click();
+    assert(xssDraft.seriesRunIdx === 1, 'Expected seriesRunIdx=1');
+    xssHost.querySelector('#btn-sim-pk-series').click();
+    xssHost.querySelector('#btn-sim-pk-series').click();
+    assert(xssDraft.seriesRunIdx === 3, 'Expected seriesRunIdx=3 on 3rd click');
+    stopDraftTimers();
+    xssHost.remove();
+
+    // 3. P1-V4 Essay Peak Slider non-destructive drag
+    const eHost = document.createElement('div');
+    document.body.appendChild(eHost);
+    const eState = {
+      data: { players: db.players, ranked, defaults: db.defaults, recalculateCustom: (cw) => recalculatePool(db.players, cw, 'alltime', true, hasLivePo, optsBase) },
+      essayId: 'mountain', essayPeakPct: 40, essayArchFilter: 'all', essayPriorK: 6.0,
+    };
+    renderEssaysView(eHost, eState, { rerender: () => {}, showTooltip: () => {}, moveTooltip: () => {}, hideTooltip: () => {}, openScout: () => {} });
+    const eSl = eHost.querySelector('#essay-peak-slider');
+    eSl.value = '55';
+    eSl.dispatchEvent(new Event('input', { bubbles: true }));
+    assert(eHost.querySelector('#essay-peak-slider') === eSl, '#essay-peak-slider destroyed mid-drag!');
+    eHost.remove();
+
+    // 4. P1-V5 Official Season A parity (pre-1977 est_po + modern)
+    const wilt = byId.get('chambwi01');
+    const wiltAb = computeSeasonAbilityRaw(wilt.s, w, false, true, hasLivePo);
+    for (let i = 0; i < wilt.s.length; i++) {
+      const aOff = computeOfficialSeasonA(wilt.s[i], w, hasLivePo);
+      assert(Math.abs(aOff - wiltAb.aVals[i]) < 1e-9, `Season A drift on Wilt season ${i}: ${aOff} vs ${wiltAb.aVals[i]}`);
+    }
+
+    // 5. P2-3 2D Skill Map Top-5 label collision guarantee (Jordan AND LeBron explicitly labeled!)
+    const aHost = document.createElement('div');
+    document.body.appendChild(aHost);
+    const aState = {
+      data: { players: db.players, ranked, byId, allSeasons: [{ y: 2027 }] },
+      archiveTab: 'scatter', scatterPreset: 'mountain_river', scatterTopN: 200, scatterEra: 'all', scatterPos: 'all', scatterHighlightId: null,
+    };
+    renderArchiveView(aHost, aState, { rerender: () => {}, showTooltip: () => {}, moveTooltip: () => {}, hideTooltip: () => {}, openScout: () => {}, shareScatterPoster: () => {} });
+    const svgTexts = Array.from(aHost.querySelectorAll('svg.scatter-svg text')).map((el) => el.textContent.trim());
+    assert(svgTexts.some((t) => t.includes('Jordan')), '2D Map missing Jordan label');
+    assert(svgTexts.some((t) => t.includes('James')), `2D Map missing #2 LeBron label: ${svgTexts.join(', ')}`);
+    aHost.remove();
+
+    // 6. P2-5 Legacy bare hash aliases in main router
+    assert(decodeRouteHash('#compare')?.view === 'compare', 'Alias #compare failed');
+    assert(decodeRouteHash('#sim5v5')?.view === 'sim5v5', 'Alias #sim5v5 failed');
+    assert(decodeRouteHash('#rules')?.view === 'rules', 'Alias #rules failed');
   });
 
   window.__TEST_RESULTS__ = results;

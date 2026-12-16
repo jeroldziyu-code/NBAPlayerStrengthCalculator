@@ -316,8 +316,8 @@ function renderMatchupMode(container, state, cb) {
         </div>
         ${(evalA.overCap || evalB.overCap) ? `<div style="font-size:12px;color:var(--nba-red);font-weight:700;margin-bottom:6px">${L(`Warning: One or both 8-man rosters exceed the ${sim.cap} PSI Salary Cap.`, `提示：当前有一方或双方 8 人总 PSI 超过 ${sim.cap} 工资帽。`)}</div>` : ''}
         <div class="prob-bar-wrap">
-          <div class="prob-bar-a" style="width:${Math.max(14, Math.min(86, pA)).toFixed(1)}%" title="${esc(nameA)} · ${pA.toFixed(1)}%">${esc(nameA)} · ${pA.toFixed(1)}%</div>
-          <div class="prob-bar-b" style="width:${Math.max(14, Math.min(86, pB)).toFixed(1)}%" title="${esc(nameB)} · ${pB.toFixed(1)}%">${pB.toFixed(1)}% · ${esc(nameB)}</div>
+          <div class="prob-bar-a" style="width:${Math.max(14, Math.min(86, pA)).toFixed(1)}%" title="${esc(nameA)} · ${pA.toFixed(1)}%"><span class="prob-bar-name">${esc(nameA)} · </span>${pA.toFixed(1)}%</div>
+          <div class="prob-bar-b" style="width:${Math.max(14, Math.min(86, pB)).toFixed(1)}%" title="${esc(nameB)} · ${pB.toFixed(1)}%">${pB.toFixed(1)}%<span class="prob-bar-name"> · ${esc(nameB)}</span></div>
         </div>
         <div class="compare-grid" style="margin-bottom:0;align-items:center">
           <div class="sim-metric-scroll">

@@ -73,7 +73,7 @@ function clipText(ctx, text, x, y, maxW, align = 'left') {
   ctx.fillText(str + '…', x, y);
 }
 
-function drawFrame(ctx, tagText, subDate = '') {
+function drawFrame(ctx, tagText, subDate = '', meta = null) {
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = C.blue;
@@ -98,13 +98,16 @@ function drawFrame(ctx, tagText, subDate = '') {
   ctx.fillText('LAB', 96, 102);
   ctx.textBaseline = 'alphabetic';
 
+  const plStr = meta?.players ? Number(meta.players).toLocaleString() : '5,479';
+  const snStr = meta?.seasons ? Number(meta.seasons).toLocaleString() : '27,500+';
+
   ctx.textAlign = 'left';
   ctx.fillStyle = C.ink;
   ctx.font = `800 32px ${FONT_DISPLAY}`;
   ctx.fillText(L('NBA PSI INTELLIGENCE LAB', 'NBA PSI 篮球智能与推演实验室'), 140, 98);
   ctx.fillStyle = C.subtle;
   ctx.font = `600 15px ${FONT_MONO}`;
-  ctx.fillText(L('OPEN PSI v1.4 ENGINE · 1947–2027 (5,479 PLAYERS · 27,504 SEASONS)', '开源 PSI v1.4 引擎 · 1947–2027（5,479 球星 · 27,504 赛季）'), 140, 124);
+  ctx.fillText(L(`OPEN PSI v1.4 ENGINE · 1947–2027 (${plStr} PLAYERS · ${snStr} SEASONS)`, `开源 PSI v1.4 引擎 · 1947–2027（${plStr} 球星 · ${snStr} 赛季）`), 140, 124);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = C.blue;
@@ -133,12 +136,12 @@ function drawFrame(ctx, tagText, subDate = '') {
 }
 
 /* 1. MORNING PULSE POSTER */
-export async function generatePulsePosterDataUrl(pulse) {
+export async function generatePulsePosterDataUrl(pulse, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, L(`${pulse.season_label} LIVE PULSE`, `${pulse.season_label} 实时早报`), `${pulse.completed_games || 0} Finals · ${pulse.latest_game_date || ''}`);
+  drawFrame(ctx, L(`${pulse.season_label} LIVE PULSE`, `${pulse.season_label} 实时早报`), `${pulse.completed_games || 0} Finals · ${pulse.latest_game_date || ''}`, meta);
 
   // Section 1: MVP Ladder Top 5
   const y1 = 176;
@@ -205,13 +208,13 @@ export async function generatePulsePosterDataUrl(pulse) {
 }
 
 /* 2. 2D SKILL MAP POSTER */
-export async function generateScatterPosterDataUrl(info) {
+export async function generateScatterPosterDataUrl(info, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   const { spec, pts } = info;
-  drawFrame(ctx, L('2D HISTORICAL MAP', '历史二维图谱'), `${pts.length} ${L('Players', '位球星')}`);
+  drawFrame(ctx, L('2D HISTORICAL MAP', '历史二维图谱'), `${pts.length} ${L('Players', '位球星')}`, meta);
 
   ctx.textAlign = 'left';
   ctx.fillStyle = C.ink;
@@ -279,12 +282,12 @@ export async function generateScatterPosterDataUrl(info) {
 }
 
 /* 3. SCOUT & CAREER FORECAST POSTER */
-export async function generateScoutPosterDataUrl({ player, arch, pcts, twins, fc }) {
+export async function generateScoutPosterDataUrl({ player, arch, pcts, twins, fc }, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, L('SCOUTING REPORT', '深度球探报告'), `#${player._rank} · ${player.fr}–${player._to || player.to}`);
+  drawFrame(ctx, L('SCOUTING REPORT', '深度球探报告'), `#${player._rank} · ${player.fr}–${player._to || player.to}`, meta);
 
   ctx.textAlign = 'left';
   ctx.fillStyle = C.blue; ctx.font = `800 84px ${FONT_DISPLAY}`;
@@ -368,12 +371,12 @@ export async function generateScoutPosterDataUrl({ player, arch, pcts, twins, fc
 }
 
 /* 4. BLIND RESUME BIAS POSTER */
-export async function generateBlindPosterDataUrl({ pA, pB, choice, history }) {
+export async function generateBlindPosterDataUrl({ pA, pB, choice, history }, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, L('BLIND RESUME TEST', '球星盲测报告'), `${(history || []).length} ${L('Rounds', '轮')}`);
+  drawFrame(ctx, L('BLIND RESUME TEST', '球星盲测报告'), `${(history || []).length} ${L('Rounds', '轮')}`, meta);
 
   const picked = choice === 'A' ? pA : pB;
   const other = choice === 'A' ? pB : pA;
@@ -452,12 +455,12 @@ export async function generateBlindPosterDataUrl({ pA, pB, choice, history }) {
 }
 
 /* 5. GM TRADE VERDICT POSTER */
-export async function generateTradePosterDataUrl(tr, year, byId) {
+export async function generateTradePosterDataUrl(tr, year, byId, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, L(`${year} TRADE VERDICT`, `${year} 交易评估`), L('GM SCENARIO STUDIO', '总经理推演室'));
+  drawFrame(ctx, L(`${year} TRADE VERDICT`, `${year} 交易评估`), L('GM SCENARIO STUDIO', '总经理推演室'), meta);
 
   const colW = (W - 136 - 24) / 2;
   [
@@ -500,12 +503,12 @@ export async function generateTradePosterDataUrl(tr, year, byId) {
 }
 
 /* 6. 5-YEAR DYNASTY LEDGER POSTER */
-export async function generateDynastyPosterDataUrl(dyn, startYear) {
+export async function generateDynastyPosterDataUrl(dyn, startYear, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, L('5-YEAR DYNASTY LEDGER', '五年王朝编年史'), `${startYear}–${startYear + Math.max(0, dyn.log.length - 1)}`);
+  drawFrame(ctx, L('5-YEAR DYNASTY LEDGER', '五年王朝编年史'), `${startYear}–${startYear + Math.max(0, dyn.log.length - 1)}`, meta);
 
   const rings = dyn.log.filter((r) => r.champTm === dyn.focusTm).length;
   const totW = dyn.log.reduce((s, r) => s + r.focusW, 0);
@@ -558,7 +561,7 @@ export async function generateDraftPkPosterDataUrl({
   seriesResult,
   spinRule = 'franchise',
   fitWeight = 0.28,
-}) {
+}, meta = null) {
   try { await document.fonts.ready; } catch { /* ignore */ }
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
@@ -567,7 +570,7 @@ export async function generateDraftPkPosterDataUrl({
   const modeSub = spinRule === 'team_year'
     ? L(`Team × Year · ${fitPct}% Fit Weight`, `球队×年份 · ${fitPct}% 适配权重`)
     : L(`Franchise Wheel · ${fitPct}% Fit Weight`, `队史转盘 · ${fitPct}% 适配权重`);
-  drawFrame(ctx, L('SPIN-DRAFT 5V5 PK', '转盘抽队 5v5 PK'), modeSub);
+  drawFrame(ctx, L('SPIN-DRAFT 5V5 PK', '转盘抽队 5v5 PK'), modeSub, meta);
 
   const pctA = (matchup.seriesProbA * 100).toFixed(1);
   const pctB = (matchup.seriesProbB * 100).toFixed(1);
@@ -586,8 +589,11 @@ export async function generateDraftPkPosterDataUrl({
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = isZh() ? `800 42px ${FONT_SANS}` : `800 50px ${FONT_DISPLAY}`;
+  const winScore = seriesResult
+    ? (seriesResult.winner === 'A' ? `${seriesResult.wA}–${seriesResult.wB}` : `${seriesResult.wB}–${seriesResult.wA}`)
+    : '';
   const headline = seriesResult
-    ? `🏆 ${seriesResult.winner === 'A' ? labelA : labelB}  ${seriesResult.wA}–${seriesResult.wB}`
+    ? `🏆 ${seriesResult.winner === 'A' ? labelA : labelB}  ${winScore}`
     : `${favSide === 'A' ? labelA : labelB}  ${L('FAVORED', '占优')}  (${favSide === 'A' ? pctA : pctB}%)`;
   clipText(ctx, headline, W / 2, 276, W - 180, 'center');
 

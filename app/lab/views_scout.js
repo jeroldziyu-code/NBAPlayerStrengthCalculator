@@ -160,12 +160,12 @@ function renderScoutProfileSub(state) {
   ], 255);
 
   return `
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px">
-      <div class="ac-wrap" style="flex:1 1 250px;max-width:320px">
-        <input id="scout-search-input" class="lab-input" style="width:100%" value="${esc(playerDisplayName(p))}" placeholder="${L('Search any of 5,479 NBA/ABA players…', '搜索 5,479 位 NBA/ABA 球员…')}" />
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px;min-width:0;max-width:100%">
+      <div class="ac-wrap" style="flex:1 1 220px;max-width:300px;min-width:0">
+        <input id="scout-search-input" class="lab-input" style="width:100%" value="${esc(playerDisplayName(p))}" placeholder="${L(`Search any of ${state.data.ranked.length.toLocaleString()} NBA/ABA players…`, `搜索 ${state.data.ranked.length.toLocaleString()} 位 NBA/ABA 球员…`)}" />
         <div id="scout-search-list" class="ac-list"></div>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%">
         ${quickStars.map(([id, en, zh]) => `
           <button type="button" class="subtab ${p.id === id ? 'active' : ''}" data-qscout="${id}">${esc(L(en, zh))}</button>
         `).join('')}
@@ -260,7 +260,7 @@ function renderScoutProfileSub(state) {
             <h3>${p.act
               ? L(`Empirical Aging-Curve Career Forecaster (P10 / P50 / P90 Cone)`, `实证衰老曲线生涯预测（P10 / P50 / P90 置信锥）`)
               : L(`Career Trajectory & Post-Retirement Benchmark Curve`, `完整生涯轨迹与实证曲线对照`)}</h3>
-            <span class="sheet-sub">${L(`Calibrated from 27,504 completed NBA/ABA seasons (Tier: ${fc.tier.toUpperCase()})`, `基于 27,504 个完结 NBA/ABA 赛季实证拟合（档位：${fc.tier.toUpperCase()}）`)}</span>
+            <span class="sheet-sub">${L(`Calibrated from ${state.data.allSeasons.length.toLocaleString()} NBA/ABA seasons (Tier: ${fc.tier.toUpperCase()})`, `基于 ${state.data.allSeasons.length.toLocaleString()} 个 NBA/ABA 赛季实证拟合（档位：${fc.tier.toUpperCase()}）`)}</span>
           </div>
           <a class="lab-btn lab-btn-sm" href="../#v=whatif&clone=${esc(p.id)}">${L('Fork into Calculator What-If ↗', '导入计算器假设推演 ↗')}</a>
         </div>
@@ -271,6 +271,7 @@ function renderScoutProfileSub(state) {
             <span><strong style="color:var(--blue)">P50 (${L('Median Path', '中位预期')}):</strong> <span class="num"><strong>#${fc.rankP50} (${fc.psiP50.toFixed(2)} PSI)</strong></span></span>
             <span><strong style="color:var(--green)">P90 (${L('Ceiling / Healthy Peak', '上限巅峰')}):</strong> <span class="num">#${fc.rankP90} (${fc.psiP90.toFixed(2)} PSI)</span></span>
           </div>
+          <div class="sheet-sub" style="margin-top:6px">${L('Note: NOW → +1 anchors on career-prime baseline rather than partial-season 2026–27 live noise.', '注：NOW → +1 预测锚定于生涯巅峰基线，以平滑当前 2026–27 进行中赛季的小样本波动。')}</div>
         ` : ''}
       </div>
     ` : ''}

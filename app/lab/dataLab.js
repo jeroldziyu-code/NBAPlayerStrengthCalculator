@@ -3,7 +3,7 @@
  * with zero data duplication and 100% parity with the flagship Calculator.
  */
 
-import { cloneWeights, hydratePrecomputedPool, recalculatePool } from '../engine.js';
+import { cloneWeights, computeOfficialSeasonA, hydratePrecomputedPool, recalculatePool } from '../engine.js';
 
 async function fetchJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -17,11 +17,16 @@ async function fetchImmutableJson(url) {
   return r.json();
 }
 
-export async function loadIntelligenceDataset() {
+export async function loadPulseFast() {
+  const bust = Date.now();
+  return fetchJson(`../data/live_pulse.json?v=${bust}`);
+}
+
+export async function loadIntelligenceDataset(preloadedPulse = null) {
   const bust = Date.now();
   const [manifest, pulse, aging] = await Promise.all([
     fetchJson(`../data/manifest.json?v=${bust}`),
-    fetchJson(`../data/live_pulse.json?v=${bust}`),
+    preloadedPulse ? Promise.resolve(preloadedPulse) : fetchJson(`../data/live_pulse.json?v=${bust}`),
     fetchJson(`../data/aging_curves.json?v=${bust}`),
   ]);
 
@@ -43,8 +48,9 @@ export async function loadIntelligenceDataset() {
 
   const fast = hydratePrecomputedPool(players, 'alltime', lbDb.benchmarks);
   const weights = cloneWeights(lbDb.defaults);
+  const hasLivePo = Boolean(lbDb.meta?.live?.has_live_playoffs);
 
-  // Build flat 27,504-season index once (fast ~15ms) for Single Seasons & Query Builder
+  // Build flat all-seasons index once (fast ~15ms) using canonical PSI v1.4 Season A (zero drift vs. /)
   const allSeasons = [];
   for (const p of fast.ranked) {
     const ringYears = new Set((p.rm || []).map((r) => r[0]));
@@ -59,7 +65,7 @@ export async function loadIntelligenceDataset() {
         : (p.cd || [0, 0, 0, 0, 0]);
       const rsZ = s[12] || 0;
       const poZ = s[5] > 0 ? (s[14] || 0) : null;
-      const seasonA = poZ !== null ? (0.42 * rsZ + 0.58 * poZ) : rsZ * 0.85;
+      const seasonA = computeOfficialSeasonA(s, weights, hasLivePo);
       const twoWay = 0.52 * (dims[0] + dims[3]) / 2 + 0.48 * dims[1];
       allSeasons.push({
         pid: p.id,

@@ -542,11 +542,13 @@ function renderLiveStrip() {
   dot.className = 'live-dot' + (isSyncing ? ' syncing' : (!STATE.includeLive ? ' off' : ''));
   const triggerLbl = document.getElementById('live-trigger-label');
   if (triggerLbl) {
-    triggerLbl.textContent = isSyncing
-      ? L('Syncing…', '同步中…')
-      : STATE.includeLive
-        ? `${seasonLbl} · ${completed}`
-        : L('2025–26', '截至 25–26');
+    if (isSyncing) {
+      triggerLbl.textContent = L('Syncing…', '同步中…');
+    } else if (STATE.includeLive) {
+      triggerLbl.innerHTML = `<span class="live-yr-prefix">${esc(seasonLbl)} · </span>${Number(completed) || 0}`;
+    } else {
+      triggerLbl.textContent = L('25–26', '截至25–26');
+    }
   }
   const hubPanel = document.getElementById('live-hub-panel');
   const hubBd = document.getElementById('live-hub-backdrop');

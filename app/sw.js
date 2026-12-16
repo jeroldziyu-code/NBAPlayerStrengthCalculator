@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v21-2';
+const CACHE_VERSION = 'psi-v14-v22-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -32,6 +32,17 @@ const APP_SHELL_URLS = [
   './workers/compute.worker.js',
   './manifest.webmanifest',
   './favicon.svg',
+  './lab/',
+  './lab/index.html',
+  './lab/lab.css',
+  './lab/lab.js',
+  './lab/dataLab.js',
+  './lab/routerLab.js',
+  './lab/fitEngine.js',
+  './lab/views_pulse.js',
+  './lab/views_draft.js',
+  './lab/views_gm.js',
+  './lab/shareLab.js',
 ];
 
 self.addEventListener('install', (event) => {

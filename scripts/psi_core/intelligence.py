@@ -179,10 +179,20 @@ def compute_live_pulse(
             continue
         # Pick highest-minute live row for player
         s = max(live_rows, key=lambda x: x.get("mp", 0))
-        tm_raw = str(s.get("tm") or "").upper()
+        tm_raw = str(s.get("tm") or "").upper().strip()
+        if "/" in tm_raw:
+            # Mid-season traded player (e.g. "MIA/DET") belongs to their closing/current franchise
+            tm_parts = [part.strip() for part in tm_raw.split("/") if part.strip() and part.strip() not in ("TOT", "2TM", "3TM", "4TM")]
+            tm_raw = tm_parts[-1] if tm_parts else ""
         if tm_raw in ("TOT", "2TM", "3TM", "4TM", ""):
             # Fallback to last non-TOT team in career if needed
-            non_tot = [r["tm"] for r in p.get("seasons", []) if r.get("tm") not in ("TOT", "2TM", "3TM", "4TM", "")]
+            non_tot = []
+            for r in p.get("seasons", []):
+                rtm = str(r.get("tm") or "").upper().strip()
+                if "/" in rtm:
+                    rtm = [pt.strip() for pt in rtm.split("/") if pt.strip()][-1]
+                if rtm not in ("TOT", "2TM", "3TM", "4TM", ""):
+                    non_tot.append(rtm)
             tm_raw = non_tot[-1] if non_tot else tm_raw
         canon_tm = alias_to_id.get(tm_raw, tm_raw)
         rk_tuple = all_rank_map.get(p["id"])
