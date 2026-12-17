@@ -804,6 +804,37 @@ class TestV30PlatformUnification(unittest.TestCase):
         })
         self.assertEqual(st, 409)
 
+    def test_v40_room_8man_roster_and_bench_swap(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import launch_calculator as lc
+
+        st, created = lc.handle_local_room_api("POST", "", {
+            "action": "create",
+            "mode": "franchise",
+            "rosterSize": 8,
+            "turnMode": "simultaneous",
+            "name": "CoachA",
+        })
+        self.assertEqual(st, 200)
+        code, tok_a = created["code"], created["token"]
+        self.assertEqual(created["room"]["rosterSize"], 8)
+        self.assertEqual(len(created["room"]["sideA"]["roster"]), 8)
+        self.assertEqual(created["room"]["sideA"]["rerollsLeft"], 2)
+
+        # Draft PG (slot 0) and 6TH bench (slot 5), then swap starter <-> bench (0 <-> 5) -> 200!
+        r1 = [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None, None, None, None]
+        st, _ = lc.handle_local_room_api("POST", "", {"action": "sync_side", "code": code, "token": tok_a, "roster": r1})
+        self.assertEqual(st, 200)
+        r2 = [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, None, {"id": "ginobma01", "ver": 2008, "tm": "SAS"}, None, None]
+        st, _ = lc.handle_local_room_api("POST", "", {"action": "sync_side", "code": code, "token": tok_a, "roster": r2})
+        self.assertEqual(st, 200)
+        r_swapped = [{"id": "ginobma01", "ver": 2008, "tm": "SAS"}, None, None, None, None, {"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None]
+        st, sw = lc.handle_local_room_api("POST", "", {"action": "sync_side", "code": code, "token": tok_a, "roster": r_swapped})
+        self.assertEqual(st, 200)
+        self.assertEqual(sw["room"]["sideA"]["roster"][0]["id"], "ginobma01")
+        self.assertEqual(sw["room"]["sideA"]["roster"][5]["id"], "curryst01")
+
 
 if __name__ == "__main__":
     unittest.main()

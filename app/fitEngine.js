@@ -918,9 +918,10 @@ export function buildTeamYearTierBuckets(franchises, players) {
   return buckets;
 }
 
-export function createTierSchedule(seed) {
+export function createTierSchedule(seed, count = 5) {
   const rng = seededRng(seed);
-  const arr = [0, 1, 2, 3, 4];
+  // 5-man: exact 1 each of tiers 0..4; 8-man: balanced 2×T1, 2×T2, 2×T3, 1×T4, 1×T5 for 5 starters + 3 bench!
+  const arr = count === 8 ? [0, 0, 1, 1, 2, 2, 3, 4] : [0, 1, 2, 3, 4];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -945,9 +946,9 @@ export function pickTieredSpin(spinRule, tierIdx, franchises, players, rng = Mat
   return { tm: picked.tm, year: picked.year, tier: picked.tier };
 }
 
-export function createSharedSnakeSchedule(spinRule, franchises, players, seed) {
+export function createSharedSnakeSchedule(spinRule, franchises, players, seed, count = 5) {
   const rng = seededRng((seed ^ 0x51a7e) >>> 0);
-  const tiers = createTierSchedule(seed);
+  const tiers = createTierSchedule(seed, count);
   const used = new Set();
   return tiers.map((ti) => {
     const spin = pickTieredSpin(spinRule, ti, franchises, players, rng, used);
@@ -957,54 +958,117 @@ export function createSharedSnakeSchedule(spinRule, franchises, players, seed) {
 }
 
 /**
- * Smart Fit-Aware AI GM Bot: evaluates top 25 candidates + best natural player per open slot
- * across open slots by incremental `wTal * Talent + wFit * FitIndex` so AI builds authentic lineups!
+ * Evaluate 3-man bench unit (slots 5..7) for talent depth and positional versatility (Guard + Wing + Big).
  */
-export function pickSmartAiDraftMove(currentRoster5, candidates, byId, { fitWeight = 0.28, ruleset = 'neutral', lockExactYear = false } = {}) {
-  const openSlots = [];
-  for (let i = 0; i < 5; i++) if (!currentRoster5[i]) openSlots.push(i);
-  if (!openSlots.length || !candidates.length) return null;
-
-  // Top 25 candidates + best natural-fit candidate for each open slot (eliminates MIA/NOP zero-SF blind spots!)
-  const poolMap = new Map();
-  for (const c of candidates.slice(0, 25)) poolMap.set(c.player.id, c);
-  for (const slotIdx of openSlots) {
-    const slotName = SLOTS_5V5[slotIdx];
-    const natHit = candidates.find((c) => {
-      const inst = resolvePlayerInstance({ id: c.player.id, ver: c.bestYear }, byId, { officialBaseline: true });
-      return inst && evaluateSlotPositionFit(inst, slotName).tier === 'natural';
-    });
-    if (natHit) poolMap.set(natHit.player.id, natHit);
+export function evaluateBenchDepth(bench3, byId) {
+  const insts = (bench3 || []).slice(0, 3).map((x) => resolvePlayerInstance(x, byId, { officialBaseline: true })).filter(Boolean);
+  if (!insts.length) {
+    return { count: 0, benchTalent: 0, hasGuard: false, hasWing: false, hasBig: false, versatilityBonus: 0, benchScore: 0 };
   }
-  const searchList = [...poolMap.values()];
+  let hasGuard = false;
+  let hasWing = false;
+  let hasBig = false;
+  let sumPk = 0;
+  for (const inst of insts) {
+    sumPk += inst.pkScore || 45;
+    if (evaluateSlotPositionFit(inst, 'PG').tier === 'natural' || evaluateSlotPositionFit(inst, 'SG').tier === 'natural') hasGuard = true;
+    if (evaluateSlotPositionFit(inst, 'SG').tier === 'natural' || evaluateSlotPositionFit(inst, 'SF').tier === 'natural') hasWing = true;
+    if (evaluateSlotPositionFit(inst, 'PF').tier === 'natural' || evaluateSlotPositionFit(inst, 'C').tier === 'natural') hasBig = true;
+  }
+  const benchTalent = sumPk / insts.length;
+  const rolesCovered = (hasGuard ? 1 : 0) + (hasWing ? 1 : 0) + (hasBig ? 1 : 0);
+  const versatilityBonus = rolesCovered === 3 ? 4.5 : rolesCovered === 2 ? 2.0 : 0;
+  return {
+    count: insts.length,
+    benchTalent: Number(benchTalent.toFixed(1)),
+    hasGuard,
+    hasWing,
+    hasBig,
+    versatilityBonus,
+    benchScore: Number((benchTalent + versatilityBonus).toFixed(1)),
+  };
+}
+
+/**
+ * Smart Fit-Aware AI GM Bot: supports both 5-man and 8-man (5 Starters + 3 Bench) rosters!
+ * Evaluates top 25 candidates + best natural player per open starter slot by `wTal * Talent + wFit * FitIndex`,
+ * and drafts positionally balanced high-impact 6th/7th/8th men (Guard + Wing + Big) once starters lock!
+ */
+export function pickSmartAiDraftMove(currentRoster, candidates, byId, { fitWeight = 0.28, ruleset = 'neutral', lockExactYear = false } = {}) {
+  const rosterLen = currentRoster.length >= 8 ? 8 : 5;
+  const openStarters = [];
+  for (let i = 0; i < 5; i++) if (!currentRoster[i]) openStarters.push(i);
+  const openBench = [];
+  for (let i = 5; i < rosterLen; i++) if (!currentRoster[i]) openBench.push(i);
+
+  if (!candidates.length || (!openStarters.length && !openBench.length)) return null;
+
+  // Fill starting 5 first (slots 0..4), then build a versatile 3-man bench (slots 5..7)!
+  if (openStarters.length) {
+    const poolMap = new Map();
+    for (const c of candidates.slice(0, 25)) poolMap.set(c.player.id, c);
+    for (const slotIdx of openStarters) {
+      const slotName = SLOTS_5V5[slotIdx];
+      const natHit = candidates.find((c) => {
+        const inst = resolvePlayerInstance({ id: c.player.id, ver: c.bestYear }, byId, { officialBaseline: true });
+        return inst && evaluateSlotPositionFit(inst, slotName).tier === 'natural';
+      });
+      if (natHit) poolMap.set(natHit.player.id, natHit);
+    }
+    const searchList = [...poolMap.values()];
+
+    let bestMove = null;
+    let bestScore = -Infinity;
+    for (const cand of searchList) {
+      const ver = cand.bestYear;
+      for (const slotIdx of openStarters) {
+        const trial = currentRoster.slice(0, 5);
+        trial[slotIdx] = { id: cand.player.id, ver };
+        const ev = evaluateLineupFit5v5(trial, byId, ruleset);
+        const val = (1 - fitWeight) * ev.rawTalent + fitWeight * ev.fitIndex;
+        if (val > bestScore) {
+          bestScore = val;
+          bestMove = { slotIdx, id: cand.player.id, ver, cand, previewEval: ev };
+        }
+      }
+    }
+    return bestMove;
+  }
+
+  // Bench phase (slots 5..7): maximize talent + positional coverage (Guard + Wing + Big)
+  const targetSlot = openBench[0];
+  const curBench = currentRoster.slice(5, 8);
+  const curBenchEv = evaluateBenchDepth(curBench, byId);
+  const starterEv = evaluateLineupFit5v5(currentRoster.slice(0, 5), byId, ruleset);
 
   let bestMove = null;
   let bestScore = -Infinity;
-
-  for (const cand of searchList) {
+  for (const cand of candidates.slice(0, 25)) {
     const ver = cand.bestYear;
-    for (const slotIdx of openSlots) {
-      const trial = currentRoster5.slice();
-      trial[slotIdx] = { id: cand.player.id, ver };
-      const ev = evaluateLineupFit5v5(trial, byId, ruleset);
-      const val = (1 - fitWeight) * ev.rawTalent + fitWeight * ev.fitIndex;
-      if (val > bestScore) {
-        bestScore = val;
-        bestMove = { slotIdx, id: cand.player.id, ver, cand, previewEval: ev };
-      }
+    const inst = resolvePlayerInstance({ id: cand.player.id, ver }, byId, { officialBaseline: true });
+    if (!inst) continue;
+    const trialBench = curBench.slice();
+    trialBench[targetSlot - 5] = { id: cand.player.id, ver };
+    const nextBenchEv = evaluateBenchDepth(trialBench, byId);
+    const covGain = (nextBenchEv.versatilityBonus - curBenchEv.versatilityBonus) * 2.8;
+    const score = inst.pkScore + covGain + Math.max(0, inst.dims?.[1] || 0) * 1.4;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMove = { slotIdx: targetSlot, id: cand.player.id, ver, cand, previewEval: starterEv };
     }
   }
   return bestMove;
 }
 
 /**
- * Tactical AI Reroll check: if AI is on Pick #4/#5 and every available pick forces a new Hard OOP,
+ * Tactical AI Reroll check: if AI is on Starter Pick #4/#5 and every available pick forces a new Hard OOP,
  * burn 1 tactical reroll to hunt a natural positional fit.
  */
-export function shouldAiReroll(currentRoster5, bestMove, byId, ruleset = 'neutral') {
+export function shouldAiReroll(currentRoster, bestMove, byId, ruleset = 'neutral') {
   if (!bestMove) return true;
-  const filled = currentRoster5.filter(Boolean).length;
-  if (filled < 3) return false;
-  const curEv = evaluateLineupFit5v5(currentRoster5, byId, ruleset);
+  if (bestMove.slotIdx >= 5) return false; // Bench slots accept any natural role without OOP
+  const filledStarters = currentRoster.slice(0, 5).filter(Boolean).length;
+  if (filledStarters < 3) return false;
+  const curEv = evaluateLineupFit5v5(currentRoster.slice(0, 5), byId, ruleset);
   return (bestMove.previewEval?.hardOopCount || 0) > (curEv.hardOopCount || 0);
 }

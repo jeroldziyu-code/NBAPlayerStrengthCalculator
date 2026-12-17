@@ -89,11 +89,12 @@ def _room_safe_tok_eq(a: object, b: object) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
-def _room_sanitize_roster(arr: object) -> list:
-    out: list = [None, None, None, None, None]
+def _room_sanitize_roster(arr: object, roster_size: int = 5) -> list:
+    n = 8 if roster_size == 8 else 5
+    out: list = [None] * n
     if not isinstance(arr, list):
         return out
-    for i in range(min(5, len(arr))):
+    for i in range(min(n, len(arr))):
         x = arr[i]
         if isinstance(x, dict) and isinstance(x.get("id"), str) and re.match(r"^[a-z0-9_]+$", x["id"], re.I):
             raw_ver = x.get("ver")
@@ -110,6 +111,11 @@ def _room_sanitize_roster(arr: object) -> list:
             tm = re.sub(r"[^A-Z0-9/]", "", tm_raw.upper())[:6] if isinstance(tm_raw, str) else ""
             out[i] = {"id": x["id"], "ver": ver, "tm": tm}
     return out
+
+
+def _room_default_rerolls(mode: str, roster_size: int = 5) -> int:
+    base = 2 if mode == "team_year" else 1
+    return base + 1 if roster_size == 8 else base
 
 
 def _room_sanitize_spin(raw: object) -> dict | None:
@@ -130,23 +136,25 @@ def _room_sanitize_spin(raw: object) -> dict | None:
     return {"tm": tm, "year": yr, "spinning": bool(raw.get("spinning"))}
 
 
-def _room_public_side(side: dict | None) -> dict:
+def _room_public_side(side: dict | None, roster_size: int = 5) -> dict:
+    n = 8 if roster_size == 8 else 5
     if not side:
-        return {"joined": False, "name": "", "roster": [None, None, None, None, None], "spin": None, "rerollsLeft": 1, "updatedAt": 0}
+        return {"joined": False, "name": "", "roster": [None] * n, "spin": None, "rerollsLeft": 1, "updatedAt": 0}
     return {
         "joined": bool(side.get("joined")),
         "name": side.get("name", ""),
-        "roster": _room_sanitize_roster(side.get("roster")),
+        "roster": _room_sanitize_roster(side.get("roster"), n),
         "spin": side.get("spin"),
         "rerollsLeft": side.get("rerollsLeft", 1),
         "updatedAt": side.get("updatedAt", 0),
     }
 
 
-def _room_compute_turn(turn_mode: str, roster_a: list, roster_b: list) -> str:
+def _room_compute_turn(turn_mode: str, roster_a: list, roster_b: list, roster_size: int = 5) -> str:
+    n = 8 if roster_size == 8 else 5
     cnt_a = sum(1 for x in roster_a if x)
     cnt_b = sum(1 for x in roster_b if x)
-    if cnt_a >= 5 and cnt_b >= 5:
+    if cnt_a >= n and cnt_b >= n:
         return "done"
     if turn_mode == "alternating":
         return "A" if cnt_a <= cnt_b else "B"
@@ -155,12 +163,14 @@ def _room_compute_turn(turn_mode: str, roster_a: list, roster_b: list) -> str:
 
 def _room_compute_view(entry: dict) -> dict:
     meta = entry["meta"]
-    pub_a = _room_public_side(entry.get("sideA"))
-    pub_b = _room_public_side(entry.get("sideB"))
-    turn = _room_compute_turn(meta["turnMode"], pub_a["roster"], pub_b["roster"])
+    r_size = 8 if meta.get("rosterSize") == 8 else 5
+    pub_a = _room_public_side(entry.get("sideA"), r_size)
+    pub_b = _room_public_side(entry.get("sideB"), r_size)
+    turn = _room_compute_turn(meta["turnMode"], pub_a["roster"], pub_b["roster"], r_size)
     return {
         "code": meta["code"],
         "mode": meta["mode"],
+        "rosterSize": r_size,
         "turnMode": meta["turnMode"],
         "fitWeight": meta["fitWeight"],
         "ruleset": meta["ruleset"],
@@ -222,9 +232,11 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 return 503, {"error": "Could not allocate unique room code, retry"}
             fw = _room_clamp_finite(payload.get("fitWeight"), 0.10, 0.45, 0.28)
             token_a = secrets.token_hex(16)
+            r_size = 8 if payload.get("rosterSize") == 8 else 5
             meta = {
                 "code": code,
                 "mode": "team_year" if payload.get("mode") == "team_year" else "franchise",
+                "rosterSize": r_size,
                 "turnMode": "alternating" if payload.get("turnMode") == "alternating" else "simultaneous",
                 "fitWeight": fw,
                 "ruleset": payload.get("ruleset") if payload.get("ruleset") in VALID_RULESETS else "neutral",
@@ -234,12 +246,12 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 "updatedAt": now,
                 "expiresAt": now + ROOM_TTL_MS,
             }
-            init_rr = 2 if meta["mode"] == "team_year" else 1
+            init_rr = _room_default_rerolls(meta["mode"], r_size)
             side_a = {
                 "joined": True,
                 "token": token_a,
                 "name": _room_sanitize_name(payload.get("name"), "Player A"),
-                "roster": [None, None, None, None, None],
+                "roster": [None] * r_size,
                 "spin": None,
                 "rerollsLeft": init_rr,
                 "updatedAt": now,
@@ -248,7 +260,7 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 "joined": False,
                 "token": "",
                 "name": "",
-                "roster": [None, None, None, None, None],
+                "roster": [None] * r_size,
                 "spin": None,
                 "rerollsLeft": init_rr,
                 "updatedAt": now,
@@ -272,13 +284,14 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 return 200, {"ok": True, "code": code, "side": "B", "token": req_tok, "room": _room_compute_view(entry)}
             if not side_b.get("joined"):
                 token_b = secrets.token_hex(16)
+                r_size = 8 if meta.get("rosterSize") == 8 else 5
                 entry["sideB"] = {
                     "joined": True,
                     "token": token_b,
                     "name": _room_sanitize_name(payload.get("name"), "Player B"),
-                    "roster": [None, None, None, None, None],
+                    "roster": [None] * r_size,
                     "spin": None,
-                    "rerollsLeft": 2 if meta["mode"] == "team_year" else 1,
+                    "rerollsLeft": _room_default_rerolls(meta["mode"], r_size),
                     "updatedAt": now,
                 }
                 meta["updatedAt"] = now
@@ -293,8 +306,9 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 return 403, {"error": "Unauthorized room token"}
             mine = side_a if is_a else side_b
             opp = side_b if is_a else side_a
-            prev_roster = _room_sanitize_roster(mine.get("roster"))
-            next_roster = _room_sanitize_roster(payload.get("roster"))
+            r_size = 8 if meta.get("rosterSize") == 8 else 5
+            prev_roster = _room_sanitize_roster(mine.get("roster"), r_size)
+            next_roster = _room_sanitize_roster(payload.get("roster"), r_size)
 
             # 1. Intra-roster uniqueness & monotonic player-set guard (allows PG-C slot swaps, forbids removals/edits!)
             seen_mine: set[str] = set()
@@ -320,7 +334,7 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
 
             # 2. Enforce alternating turn ownership
             if new_added > 0 and meta["turnMode"] == "alternating":
-                cur_turn = _room_compute_turn(meta["turnMode"], side_a.get("roster", []), side_b.get("roster", []))
+                cur_turn = _room_compute_turn(meta["turnMode"], side_a.get("roster", []), side_b.get("roster", []), r_size)
                 my_side_letter = "A" if is_a else "B"
                 if cur_turn != my_side_letter:
                     return 409, {"error": "Not your turn to draft", "turn": cur_turn, "room": _room_compute_view(entry)}
@@ -362,17 +376,18 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
             if payload.get("turnMode") in ("simultaneous", "alternating"):
                 meta["turnMode"] = payload["turnMode"]
             if action == "rematch":
+                r_size = 8 if meta.get("rosterSize") == 8 else 5
                 cnt_a = sum(1 for x in side_a.get("roster", []) if x)
                 cnt_b = sum(1 for x in side_b.get("roster", []) if x)
-                both_done = cnt_a >= 5 and cnt_b >= 5
+                both_done = cnt_a >= r_size and cnt_b >= r_size
                 solo_host = (not side_b.get("joined")) or (cnt_a == 0 and cnt_b == 0)
                 if not both_done and not solo_host:
-                    return 409, {"error": "Rematch available once both 5-man lineups finish", "room": _room_compute_view(entry)}
+                    return 409, {"error": f"Rematch available once both {r_size}-man lineups finish", "room": _room_compute_view(entry)}
                 meta["seed"] = secrets.randbelow(999_999_999) + 1
                 meta["rematchCount"] = int(meta.get("rematchCount", 0)) + 1
-                rem_rr = 2 if meta["mode"] == "team_year" else 1
+                rem_rr = _room_default_rerolls(meta["mode"], r_size)
                 for s in (side_a, side_b):
-                    s["roster"] = [None, None, None, None, None]
+                    s["roster"] = [None] * r_size
                     s["spin"] = None
                     s["rerollsLeft"] = rem_rr
                     s["updatedAt"] = now

@@ -44,12 +44,24 @@ import {
   buildTeamYearTierBuckets,
   createSharedSnakeSchedule,
   createTierSchedule,
+  evaluateBenchDepth,
   evaluateDraftMatchup,
   evaluateLineupFit5v5,
   findRealTeammatePairs,
   pickSmartAiDraftMove,
   shouldAiReroll,
 } from '../app/fitEngine.js';
+import {
+  adaptAiCoachBetweenGames,
+  applyCoachPlanUpdate,
+  callCoachTimeout,
+  createCoachSeriesState,
+  createLiveGameState,
+  makeManualSubstitution,
+  recordCompletedSeriesGame,
+  simQuarter,
+  simRestOfGame,
+} from '../app/pbpEngine.js';
 import { computeMoversDiffs } from '../app/views_extra.js';
 import { decodeRouteHash, encodeRouteHash } from '../app/router.js';
 import {
@@ -501,4 +513,51 @@ test('v3.1 Spin-Draft 5v5 fairness overhaul: 3-tier positions, Usage/Prime/Provi
   const move = pickSmartAiDraftMove(needSf, miaPool, byId, { fitWeight: 0.28, ruleset: 'neutral' });
   assert.ok(move && move.slotIdx === 2 && move.previewEval.hardOopCount === 0);
   assert.equal(shouldAiReroll(needSf, { previewEval: { hardOopCount: 1 } }, byId, 'neutral'), true);
+});
+
+test('v4.0 Possession-by-Possession Broadcast Engine, 8-Man Bench Rotation & Adaptive Coaching Tactics', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+  recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+  const preset = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17');
+  const g1 = createLiveGameState({
+    rosterA: preset.teamA, rosterB: preset.teamB, labelA: '1996 Bulls', labelB: '2017 Warriors',
+    byId, ruleset: 'neutral', fitWeight: 0.28, seed: 424242, gameNumber: 1,
+  });
+  simRestOfGame(g1);
+  assert.equal(g1.finished, true);
+  assert.notEqual(g1.scoreA, g1.scoreB);
+  assert.equal(g1.playersA.reduce((s, p) => s + p.stats.pts, 0), g1.scoreA);
+  assert.equal(g1.playersB.reduce((s, p) => s + p.stats.pts, 0), g1.scoreB);
+  assert.equal(g1.quarterScoresA.reduce((s, x) => s + x, 0), g1.scoreA);
+  assert.ok(g1.playersA.filter((p) => !p.isStarter).reduce((s, p) => s + p.secPlayed, 0) > 600);
+
+  // Pace setting moves possession counts; Timeout & Manual Sub mutate live game state
+  const gSlow = createLiveGameState({ rosterA: preset.teamA, rosterB: preset.teamB, byId, coachA: { pace: 'slow' }, coachB: { pace: 'slow' }, seed: 7711 });
+  const gFast = createLiveGameState({ rosterA: preset.teamA, rosterB: preset.teamB, byId, coachA: { pace: 'fast' }, coachB: { pace: 'fast' }, seed: 7711 });
+  simRestOfGame(gSlow); simRestOfGame(gFast);
+  assert.ok(gFast.possCount > gSlow.possCount + 10);
+
+  const gLive = createLiveGameState({ rosterA: preset.teamA, rosterB: preset.teamB, byId, seed: 5522 });
+  simQuarter(gLive);
+  assert.equal(callCoachTimeout(gLive, 'A'), true);
+  assert.equal(gLive.timeoutsA, 6);
+  applyCoachPlanUpdate(gLive, 'A', { defense: 'blitz', focusTargetId: 'curryst01' });
+  assert.equal(gLive.coachA.defense, 'blitz');
+  const benchP = gLive.playersA.find((p) => p.onCourtSlot < 0);
+  assert.equal(makeManualSubstitution(gLive, 'A', 0, benchP.id), true);
+  assert.equal(benchP.onCourtSlot, 0);
+
+  // AI Coach adapts between games + Best-of-7 Series completes cleanly
+  g1.playersA[1].stats.pts = 39;
+  const adapt = adaptAiCoachBetweenGames(g1, g1.coachB);
+  assert.equal(adapt.nextPlan.defense, 'blitz');
+  assert.equal(adapt.nextPlan.focusTargetId, g1.playersA[1].id);
+
+  const series = createCoachSeriesState();
+  recordCompletedSeriesGame(series, g1);
+  assert.equal(series.games.length, 1);
+  assert.equal(createTierSchedule(123, 8).length, 8);
+  assert.equal(evaluateBenchDepth(preset.teamA.slice(5, 8), byId).count, 3);
 });

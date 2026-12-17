@@ -17,6 +17,8 @@ import {
 } from './sim5v5.js';
 import { renderCourt8ManSVG, renderRadarSVG } from './charts.js';
 import { renderAvatarHtml } from './headshots.js';
+import { createCoachSeriesState } from './pbpEngine.js';
+import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broadcast.js';
 import {
   L,
   isZh,
@@ -451,7 +453,7 @@ function renderMatchupMode(container, state, cb) {
         const pA = odds.seriesWinProbA * 100;
         const pB = odds.seriesWinProbB * 100;
         return `
-          <div id="sim-odds-ribbon" class="sim-odds-ribbon" role="region" aria-label="${L('Live Matchup Odds', '实时系列赛胜率')}">
+          <div id="sim-odds-ribbon" class="sim-odds-ribbon ${sim.liveBroadcastOpen ? 'is-unstick' : ''}" role="region" aria-label="${L('Live Matchup Odds', '实时系列赛胜率')}">
             <div class="sim-odds-side is-a">
               <span class="sim-odds-name" title="${esc(nameA)}">${esc(nameA)}</span>
               <strong class="num">${pA.toFixed(1)}%</strong>
@@ -465,7 +467,8 @@ function renderMatchupMode(container, state, cb) {
               <span class="sim-odds-name" title="${esc(nameB)}">${esc(nameB)}</span>
             </div>
             <div class="sim-odds-cta">
-              <button id="btn-ribbon-series" class="btn btn-sm btn-primary" type="button">${L('Sim 7-Game', '模拟7场')}</button>
+              <button id="btn-ribbon-live-pbp" class="btn btn-sm btn-primary" type="button" title="${L('Launch possession-by-possession live play-by-play & Head Coach mode', '启动实时文字直播与教练临场战术指挥')}">🎬 ${L('Live Coach PBP', '文字直播执教')}</button>
+              <button id="btn-ribbon-series" class="btn btn-sm" type="button">${L('Sim 7-Game', '模拟7场')}</button>
               <button id="btn-ribbon-mc" class="btn btn-sm btn-red" type="button">${L('1,000× MC', '千轮模拟')}</button>
             </div>
           </div>`;
@@ -496,6 +499,7 @@ function renderMatchupMode(container, state, cb) {
     </div>
 
     ${oddsRibbonHtml}
+    <div id="sim-broadcast-mount"></div>
 
     <div class="sim-mobile-switcher" id="sim-mobile-switcher" role="tablist">
       <button type="button" class="sim-msw-btn ${mPane === 'teamA' ? 'active' : ''}" data-mpane="teamA">${L('Team A (Blue)', '蓝队阵容')}</button>
@@ -515,6 +519,53 @@ function renderMatchupMode(container, state, cb) {
   `;
 
   // Wire Mode 1 events
+  const simRosterSig = [...(sim.teamA || []), ...(sim.teamB || [])].map((x) => `${x?.id || ''}:${x?.ver || ''}`).join('|');
+  if (sim.liveBroadcastOpen && sim._broadcastSig && sim._broadcastSig !== simRosterSig) {
+    sim.coachSeries = createCoachSeriesState();
+    sim._broadcastSig = simRosterSig;
+  }
+  const mountSimBroadcast = () => {
+    const bMount = document.getElementById('sim-broadcast-mount');
+    if (!bMount) return;
+    if (!sim.liveBroadcastOpen || !bothComplete) {
+      stopBroadcastPlayback();
+      bMount.innerHTML = '';
+      return;
+    }
+    if (!sim.coachSeries) sim.coachSeries = createCoachSeriesState();
+    sim._broadcastSig = simRosterSig;
+    renderCoachBroadcastStudio(bMount, {
+      series: sim.coachSeries,
+      rosterA: sim.teamA,
+      rosterB: sim.teamB,
+      labelA: nameA,
+      labelB: nameB,
+      byId: state.byId,
+      ruleset,
+      fitWeight: 0.28,
+      seed: sim.broadcastSeed || 20270501,
+      userSide: 'A',
+    }, {
+      showToast: cb.showToast,
+    });
+  };
+  mountSimBroadcast();
+
+  document.getElementById('btn-ribbon-live-pbp')?.addEventListener('click', () => {
+    if (!bothComplete) return;
+    sim.liveBroadcastOpen = !sim.liveBroadcastOpen;
+    if (sim.liveBroadcastOpen) {
+      sim.broadcastSeed = Math.floor(Math.random() * 1e9);
+      sim.coachSeries = createCoachSeriesState();
+      sim._broadcastSig = simRosterSig;
+    }
+    mountSimBroadcast();
+    document.getElementById('sim-odds-ribbon')?.classList.toggle('is-unstick', Boolean(sim.liveBroadcastOpen));
+    if (sim.liveBroadcastOpen) {
+      setTimeout(() => document.getElementById('sim-broadcast-mount')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+    }
+  });
+
   container.querySelectorAll('#sim-mobile-switcher .sim-msw-btn').forEach((btn) =>
     btn.addEventListener('click', () => {
       sim.mobilePane = btn.dataset.mpane;

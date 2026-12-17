@@ -80,9 +80,14 @@ import {
 import {
   buildFranchiseCandidatePool, buildFranchiseTierBuckets, buildTeamYearCandidatePool,
   buildTeamYearTierBuckets, createSharedSnakeSchedule, createTierSchedule,
-  evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
+  evaluateBenchDepth, evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
   pickSmartAiDraftMove, pickTieredSpin, pickValidTeamYearSpin, shouldAiReroll, simulateDraftPkSeries
 } from '/app/fitEngine.js';
+import {
+  adaptAiCoachBetweenGames, applyCoachPlanUpdate, callCoachTimeout, createCoachSeriesState,
+  createLiveGameState, makeManualSubstitution, recordCompletedSeriesGame, simQuarter, simRestOfGame,
+  stepNextPossession
+} from '/app/pbpEngine.js';
 import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/views_draft.js';
 import {
   generateBracketChampShareCardDataUrl,
@@ -1080,6 +1085,109 @@ async function runTest(name, fn) {
     assert(vDraft.fairMode === 'snake', 'Fair-Spin mode switch to Snake failed');
     stopDraftTimers();
     vHost.remove();
+  });
+
+  await runTest('v4.0 Possession-by-Possession Broadcast Engine, 8-Man Spin-Draft, Head Coach Tactics & Live DOM Studio', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const frs = db.meta.franchises || [];
+    const bulls96 = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17').teamA;
+    const gsw17 = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17').teamB;
+
+    // 1. Exact Box-Score Accounting, Shot-Zone Realism & 8-Man Substitutions ('96 Bulls vs '17 Warriors)
+    const g1 = createLiveGameState({
+      rosterA: bulls96, rosterB: gsw17, labelA: '1996 Bulls', labelB: '2017 Warriors',
+      byId, ruleset: 'neutral', fitWeight: 0.28, seed: 424242, gameNumber: 1,
+    });
+    simRestOfGame(g1);
+    assert(g1.finished && (g1.winner === 'A' || g1.winner === 'B') && g1.scoreA !== g1.scoreB, 'Game did not finish with a valid winner');
+    assert(g1.scoreA >= 70 && g1.scoreA <= 165 && g1.scoreB >= 70 && g1.scoreB <= 165, `Unrealistic score: ${g1.scoreA}-${g1.scoreB}`);
+    assert(g1.possCount >= 145 && g1.possCount <= 265, `Unrealistic possession count: ${g1.possCount}`);
+
+    // Exact point accounting: sum(player.pts) === teamScore, sum(quarterScores) === teamScore, 2*FGM + 3PM + FTM === PTS!
+    const sumPtsA = g1.playersA.reduce((s, p) => s + p.stats.pts, 0);
+    const sumPtsB = g1.playersB.reduce((s, p) => s + p.stats.pts, 0);
+    const sumQA = g1.quarterScoresA.reduce((s, x) => s + x, 0);
+    const sumQB = g1.quarterScoresB.reduce((s, x) => s + x, 0);
+    assert(sumPtsA === g1.scoreA && sumQA === g1.scoreA, `Blue accounting mismatch: pts=${sumPtsA}, q=${sumQA}, score=${g1.scoreA}`);
+    assert(sumPtsB === g1.scoreB && sumQB === g1.scoreB, `Red accounting mismatch: pts=${sumPtsB}, q=${sumQB}, score=${g1.scoreB}`);
+    for (const p of [...g1.playersA, ...g1.playersB]) {
+      const checkPts = (p.stats.fgm - p.stats.tpm) * 2 + p.stats.tpm * 3 + p.stats.ftm;
+      assert(checkPts === p.stats.pts, `Player ${p.id} math error: ${checkPts} !== ${p.stats.pts}`);
+    }
+    // Bench players (6TH/7TH/8TH) actually got subbed in & played minutes!
+    const benchSecA = g1.playersA.filter((p) => !p.isStarter).reduce((s, p) => s + p.secPlayed, 0);
+    assert(benchSecA > 600, `Bench rotation did not play meaningful minutes: ${benchSecA}s`);
+
+    // Shot-zone realism: Shaq takes ZERO 3PTs while Curry takes real 3PT volume!
+    const shaqVsCurry = createLiveGameState({
+      rosterA: SIM_PRESETS[0].teamA, rosterB: SIM_PRESETS[0].teamB,
+      labelA: 'Curry+Shaq', labelB: 'MJ+Jokic', byId, ruleset: 'neutral', seed: 9911, gameNumber: 1,
+    });
+    simRestOfGame(shaqVsCurry);
+    const shaqP = shaqVsCurry.playersA.find((p) => p.id === 'onealsh01');
+    const curryP = shaqVsCurry.playersA.find((p) => p.id === 'curryst01');
+    assert(shaqP && shaqP.stats.tpa <= 1, `Shaq shot too many 3s: ${shaqP?.stats?.tpa}`);
+    assert(curryP && curryP.stats.tpa >= 3, `Curry shot too few 3s: ${curryP?.stats?.tpa}`);
+
+    // 2. Real Coaching Levers: Pace changes possession volume, Timeout restores stamina, Manual Sub works, AI Coach adapts!
+    const gSlow = createLiveGameState({ rosterA: bulls96, rosterB: gsw17, byId, coachA: { pace: 'slow' }, coachB: { pace: 'slow' }, seed: 7711 });
+    const gFast = createLiveGameState({ rosterA: bulls96, rosterB: gsw17, byId, coachA: { pace: 'fast' }, coachB: { pace: 'fast' }, seed: 7711 });
+    simRestOfGame(gSlow); simRestOfGame(gFast);
+    assert(gFast.possCount > gSlow.possCount + 10, `Pace setting had no effect: fast=${gFast.possCount} vs slow=${gSlow.possCount}`);
+
+    const gLive = createLiveGameState({ rosterA: bulls96, rosterB: gsw17, byId, seed: 5522 });
+    simQuarter(gLive);
+    const staBefore = gLive.playersA[0].stamina;
+    const toOk = callCoachTimeout(gLive, 'A');
+    assert(toOk && gLive.timeoutsA === 6 && gLive.playersA[0].stamina >= staBefore, 'Timeout failed to decrement or boost stamina');
+    applyCoachPlanUpdate(gLive, 'A', { defense: 'blitz', focusTargetId: 'curryst01' });
+    assert(gLive.coachA.defense === 'blitz' && gLive.coachA.focusTargetId === 'curryst01', 'Live coach tactic update failed');
+    const benchG = gLive.playersA.find((p) => p.onCourtSlot < 0);
+    const subOk = makeManualSubstitution(gLive, 'A', 0, benchG.id);
+    assert(subOk && benchG.onCourtSlot === 0, 'Manual live substitution failed');
+
+    // Adaptive AI Coach switches to Blitz if user's star explodes for 36+ pts
+    g1.playersA[1].stats.pts = 38;
+    const adapt = adaptAiCoachBetweenGames(g1, g1.coachB);
+    assert(adapt.nextPlan.defense === 'blitz' && adapt.nextPlan.focusTargetId === g1.playersA[1].id && adapt.notesEn.length >= 1,
+      `AI Coach failed to adapt to 38-pt explosion: ${JSON.stringify(adapt)}`);
+
+    // 3. 8-Man Spin-Draft Engine & 8-Man Challenge Codec
+    const init8 = createInitialDraftState();
+    assert(init8.rosterSize === 8 && init8.rosterA.length === 8 && init8.rerollsA === 2, 'Default Spin-Draft should be 8-Man with 2 rerolls');
+    assert(createTierSchedule(123, 8).length === 8, '8-Man tier schedule length mismatch');
+    const benchEv = evaluateBenchDepth(bulls96.slice(5, 8), byId);
+    assert(benchEv.count === 3 && benchEv.benchScore > 35, `Bench depth eval invalid: ${JSON.stringify(benchEv)}`);
+    const ai8Roster = [...bulls96.slice(0, 5), null, null, null];
+    const miaPool8 = buildFranchiseCandidatePool('MIA', frs, db.players, new Set(ai8Roster.filter(Boolean).map((x) => x.id)));
+    const aiBenchMove = pickSmartAiDraftMove(ai8Roster, miaPool8, byId, { fitWeight: 0.28, ruleset: 'neutral' });
+    assert(aiBenchMove && aiBenchMove.slotIdx === 5, `AI failed to draft 6TH bench slot: ${aiBenchMove?.slotIdx}`);
+    const chal8 = encodeChallengePayload({ nameA: 'CoachZ', spinRule: 'franchise', fitWeight: 0.28, ruleset: 'neutral', seed: 888, rosterA: bulls96 });
+    const dec8 = decodeChallengePayload(chal8);
+    assert(dec8 && dec8.rosterSize === 8 && dec8.rosterA.length === 8, '8-Man challenge codec roundtrip failed');
+
+    // 4. Live Broadcast & Head Coach DOM Lifecycle inside Spin-Draft Arena
+    const bHost = document.createElement('div');
+    document.body.appendChild(bHost);
+    const bDraft = createInitialDraftState(8);
+    bDraft.rosterA = bulls96.map((x) => ({ ...x, tm: 'CHI' }));
+    bDraft.rosterB = gsw17.map((x) => ({ ...x, tm: 'GSW' }));
+    const bState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: bDraft };
+    const bCb = { rerender: () => renderDraftArena(bHost, bState, bCb), showToast: () => {} };
+    renderDraftArena(bHost, bState, bCb);
+    assert(Boolean(bHost.querySelector('#pbp-locker-room')) && Boolean(bHost.querySelector('#btn-pbp-tipoff')), 'Head Coach Locker Room did not mount for complete 8-man draft');
+
+    // Tip-off Game 1 -> live broadcast mounts -> call timeout -> finish game -> advance to Game 2 Locker Room!
+    bHost.querySelector('#btn-pbp-tipoff').click();
+    assert(Boolean(bHost.querySelector('#pbp-live-arena')) && Boolean(bHost.querySelector('#pbp-feed-scroll')), 'Live Broadcast Arena did not launch on Tip-Off');
+    bHost.querySelector('#btn-pbp-timeout').click();
+    assert(Boolean(bHost.querySelector('#pbp-huddle-drawer')) && bDraft.coachSeries.activeGame.timeoutsA === 6, 'Live Timeout Huddle failed');
+    bHost.querySelector('#btn-pbp-finish').click();
+    assert(bDraft.coachSeries.games.length === 1 && Boolean(bHost.querySelector('#pbp-boxscore-panel')), 'Finish Game 1 did not record game or render Box Score');
+    bHost.querySelector('#btn-pbp-next-locker').click();
+    assert(Boolean(bHost.querySelector('#pbp-locker-room')) && bHost.textContent.includes('Game 2'), 'Next Locker Room failed to advance to Game 2');
+    stopDraftTimers();
+    bHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

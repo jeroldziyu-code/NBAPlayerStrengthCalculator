@@ -74,10 +74,11 @@ function clampFinite(raw, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function sanitizeRoster(arr) {
-  const out = [null, null, null, null, null];
+function sanitizeRoster(arr, rosterSize = 5) {
+  const n = rosterSize === 8 ? 8 : 5;
+  const out = Array.from({ length: n }, () => null);
   if (!Array.isArray(arr)) return out;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < n; i++) {
     const x = arr[i];
     if (x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9_]+$/i.test(x.id)) {
       let ver = 'prime';
@@ -96,6 +97,11 @@ function sanitizeRoster(arr) {
   return out;
 }
 
+function defaultRerolls(mode, rosterSize = 5) {
+  const base = mode === 'team_year' ? 2 : 1;
+  return rosterSize === 8 ? base + 1 : base;
+}
+
 function sanitizeSpin(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const tm = typeof raw.tm === 'string' && /^[A-Z]{2,4}$/i.test(raw.tm) ? raw.tm.toUpperCase() : '';
@@ -105,24 +111,26 @@ function sanitizeSpin(raw) {
   return { tm, year, spinning: Boolean(raw.spinning) };
 }
 
-function publicSide(side) {
+function publicSide(side, rosterSize = 5) {
+  const n = rosterSize === 8 ? 8 : 5;
   if (!side) {
-    return { joined: false, name: '', roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: 0 };
+    return { joined: false, name: '', roster: Array.from({ length: n }, () => null), spin: null, rerollsLeft: 1, updatedAt: 0 };
   }
   return {
     joined: Boolean(side.joined),
     name: side.name || '',
-    roster: sanitizeRoster(side.roster),
+    roster: sanitizeRoster(side.roster, n),
     spin: side.spin || null,
     rerollsLeft: Number.isFinite(side.rerollsLeft) ? side.rerollsLeft : 1,
     updatedAt: side.updatedAt || 0,
   };
 }
 
-function computeTurn(turnMode, rosterA, rosterB) {
+function computeTurn(turnMode, rosterA, rosterB, rosterSize = 5) {
+  const n = rosterSize === 8 ? 8 : 5;
   const cntA = (rosterA || []).filter(Boolean).length;
   const cntB = (rosterB || []).filter(Boolean).length;
-  if (cntA >= 5 && cntB >= 5) return 'done';
+  if (cntA >= n && cntB >= n) return 'done';
   if (turnMode === 'alternating') {
     return cntA <= cntB ? 'A' : 'B';
   }
@@ -130,12 +138,14 @@ function computeTurn(turnMode, rosterA, rosterB) {
 }
 
 function computeRoomView(room) {
-  const pubA = publicSide(room.sideA);
-  const pubB = publicSide(room.sideB);
-  const turn = computeTurn(room.turnMode, pubA.roster, pubB.roster);
+  const rSize = room.rosterSize === 8 ? 8 : 5;
+  const pubA = publicSide(room.sideA, rSize);
+  const pubB = publicSide(room.sideB, rSize);
+  const turn = computeTurn(room.turnMode, pubA.roster, pubB.roster, rSize);
   return {
     code: room.code,
     mode: room.mode,
+    rosterSize: rSize,
     turnMode: room.turnMode,
     fitWeight: room.fitWeight,
     ruleset: room.ruleset,
@@ -225,10 +235,13 @@ export default async (req) => {
     for (let attempt = 0; attempt < 6; attempt++) {
       const code = genCode();
       const tokenA = genToken();
-      const initRerolls = body.mode === 'team_year' ? 2 : 1;
+      const rSize = Number(body.rosterSize) === 8 ? 8 : 5;
+      const initRerolls = defaultRerolls(body.mode, rSize);
+      const emptyRoster = Array.from({ length: rSize }, () => null);
       const room = {
         code,
         mode: body.mode === 'team_year' ? 'team_year' : 'franchise',
+        rosterSize: rSize,
         turnMode: body.turnMode === 'alternating' ? 'alternating' : 'simultaneous',
         fitWeight: clampFinite(body.fitWeight, 0.10, 0.45, 0.28),
         ruleset: VALID_RULESETS.has(body.ruleset) ? body.ruleset : 'neutral',
@@ -241,7 +254,7 @@ export default async (req) => {
           joined: true,
           token: tokenA,
           name: sanitizeName(body.name, 'Player A'),
-          roster: [null, null, null, null, null],
+          roster: emptyRoster.slice(),
           spin: null,
           rerollsLeft: initRerolls,
           updatedAt: now,
@@ -250,7 +263,7 @@ export default async (req) => {
           joined: false,
           token: '',
           name: '',
-          roster: [null, null, null, null, null],
+          roster: emptyRoster.slice(),
           spin: null,
           rerollsLeft: initRerolls,
           updatedAt: now,
@@ -279,6 +292,7 @@ export default async (req) => {
       if (!room.sideB?.joined) {
         const now = Date.now();
         const tokenB = genToken();
+        const rSize = room.rosterSize === 8 ? 8 : 5;
         const nextRoom = {
           ...room,
           updatedAt: now,
@@ -286,9 +300,9 @@ export default async (req) => {
             joined: true,
             token: tokenB,
             name: sanitizeName(body.name, 'Player B'),
-            roster: [null, null, null, null, null],
+            roster: Array.from({ length: rSize }, () => null),
             spin: null,
-            rerollsLeft: room.mode === 'team_year' ? 2 : 1,
+            rerollsLeft: defaultRerolls(room.mode, rSize),
             updatedAt: now,
           },
         };
@@ -313,8 +327,9 @@ export default async (req) => {
       const sideKey = isA ? 'sideA' : 'sideB';
       const mine = room[sideKey];
       const opp = isA ? room.sideB : room.sideA;
-      const prevRoster = sanitizeRoster(mine.roster);
-      const nextRoster = sanitizeRoster(body.roster);
+      const rSize = room.rosterSize === 8 ? 8 : 5;
+      const prevRoster = sanitizeRoster(mine.roster, rSize);
+      const nextRoster = sanitizeRoster(body.roster, rSize);
 
       // 1. Intra-roster uniqueness & monotonic player-set guard (allows PG-C slot swaps, forbids removals/edits!)
       const seenMine = new Set();
@@ -358,7 +373,7 @@ export default async (req) => {
 
       // 2. Enforce alternating turn ownership when drafting a new player
       if (newAdded > 0 && room.turnMode === 'alternating') {
-        const curTurn = computeTurn(room.turnMode, room.sideA?.roster, room.sideB?.roster);
+        const curTurn = computeTurn(room.turnMode, room.sideA?.roster, room.sideB?.roster, rSize);
         const mySideLetter = isA ? 'A' : 'B';
         if (curTurn !== mySideLetter) {
           return {
@@ -431,22 +446,24 @@ export default async (req) => {
         updatedAt: now,
       };
       if (action === 'rematch') {
+        const rSize = room.rosterSize === 8 ? 8 : 5;
         const cntA = (room.sideA?.roster || []).filter(Boolean).length;
         const cntB = (room.sideB?.roster || []).filter(Boolean).length;
-        const bothDone = cntA >= 5 && cntB >= 5;
+        const bothDone = cntA >= rSize && cntB >= rSize;
         const soloHost = !room.sideB?.joined || (cntA === 0 && cntB === 0);
         if (!bothDone && !soloHost) {
           return {
             mutate: false,
             status: 409,
-            payload: { error: 'Rematch available once both 5-man lineups finish', room: computeRoomView(room) },
+            payload: { error: `Rematch available once both ${rSize}-man lineups finish`, room: computeRoomView(room) },
           };
         }
-        const remRerolls = nextRoom.mode === 'team_year' ? 2 : 1;
+        const remRerolls = defaultRerolls(nextRoom.mode, rSize);
+        const emptyR = Array.from({ length: rSize }, () => null);
         nextRoom.seed = crypto.randomInt(1, 1_000_000_000);
         nextRoom.rematchCount = (room.rematchCount || 0) + 1;
-        nextRoom.sideA = { ...room.sideA, roster: [null, null, null, null, null], spin: null, rerollsLeft: remRerolls, updatedAt: now };
-        nextRoom.sideB = { ...room.sideB, roster: [null, null, null, null, null], spin: null, rerollsLeft: remRerolls, updatedAt: now };
+        nextRoom.sideA = { ...room.sideA, roster: emptyR.slice(), spin: null, rerollsLeft: remRerolls, updatedAt: now };
+        nextRoom.sideB = { ...room.sideB, roster: emptyR.slice(), spin: null, rerollsLeft: remRerolls, updatedAt: now };
       }
       return {
         mutate: true,

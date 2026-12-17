@@ -4334,16 +4334,18 @@ async function init() {
         const decoded = draftMod.decodeChallengePayload(initRoute.draftChal);
         if (decoded) {
           const cRule = decoded.spinRule || 'franchise';
-          const cRr = cRule === 'team_year' ? 2 : 1;
+          const cSize = decoded.rosterSize === 8 ? 8 : 5;
+          const cRr = (cRule === 'team_year' ? 2 : 1) + (cSize === 8 ? 1 : 0);
           STATE.draft.opponentMode = 'ai';
           STATE.draft.spinRule = cRule;
+          STATE.draft.rosterSize = cSize;
           STATE.draft.fairMode = decoded.fairMode === 'random' ? 'random' : 'tiered';
           STATE.draft.ruleset = decoded.ruleset || 'neutral';
           STATE.draft.fitWeight = decoded.fitWeight ?? 0.28;
           STATE.draft.seed = decoded.seed || STATE.draft.seed;
           STATE.draft.nameA = decoded.fromName || '';
           STATE.draft.rosterA = decoded.rosterA;
-          STATE.draft.rosterB = [null, null, null, null, null];
+          STATE.draft.rosterB = Array.from({ length: cSize }, () => null);
           STATE.draft.rerollsA = cRr;
           STATE.draft.rerollsB = cRr;
           STATE.draft.rerollUsedA = 0;
@@ -4354,6 +4356,7 @@ async function init() {
           STATE.draft.tierScheduleA = null;
           STATE.draft.tierScheduleB = null;
           STATE.draft.swapSource = null;
+          STATE.draft.coachSeries = null;
           STATE.draft.activeSide = 'B';
           STATE.draft.challengeInfo = {
             fromName: decoded.fromName || L('Challenger', '挑战者'),
@@ -4361,7 +4364,7 @@ async function init() {
             seed: decoded.seed,
           };
           renderDraftPanel();
-          showToast(L(`Challenge loaded from ${STATE.draft.challengeInfo.fromName} — draft your 5v5 squad to beat them!`, `已载入来自 ${STATE.draft.challengeInfo.fromName} 的 5v5 挑战 — 立即抽队应战！`));
+          showToast(L(`Challenge loaded from ${STATE.draft.challengeInfo.fromName} — draft your ${cSize}-man squad to beat them!`, `已载入来自 ${STATE.draft.challengeInfo.fromName} 的 ${cSize} 人挑战 — 立即抽队应战！`));
         }
       }
     }
