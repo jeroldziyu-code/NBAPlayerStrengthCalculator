@@ -234,13 +234,14 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 "updatedAt": now,
                 "expiresAt": now + ROOM_TTL_MS,
             }
+            init_rr = 2 if meta["mode"] == "team_year" else 1
             side_a = {
                 "joined": True,
                 "token": token_a,
                 "name": _room_sanitize_name(payload.get("name"), "Player A"),
                 "roster": [None, None, None, None, None],
                 "spin": None,
-                "rerollsLeft": 1,
+                "rerollsLeft": init_rr,
                 "updatedAt": now,
             }
             side_b = {
@@ -249,7 +250,7 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 "name": "",
                 "roster": [None, None, None, None, None],
                 "spin": None,
-                "rerollsLeft": 1,
+                "rerollsLeft": init_rr,
                 "updatedAt": now,
             }
             ROOMS_STORE[code] = {"meta": meta, "sideA": side_a, "sideB": side_b}
@@ -277,7 +278,7 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                     "name": _room_sanitize_name(payload.get("name"), "Player B"),
                     "roster": [None, None, None, None, None],
                     "spin": None,
-                    "rerollsLeft": 1,
+                    "rerollsLeft": 2 if meta["mode"] == "team_year" else 1,
                     "updatedAt": now,
                 }
                 meta["updatedAt"] = now
@@ -295,25 +296,25 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
             prev_roster = _room_sanitize_roster(mine.get("roster"))
             next_roster = _room_sanitize_roster(payload.get("roster"))
 
-            # 1. Intra-roster uniqueness & monotonic locked-slot guard
+            # 1. Intra-roster uniqueness & monotonic player-set guard (allows PG-C slot swaps, forbids removals/edits!)
             seen_mine: set[str] = set()
-            new_added = 0
-            for i in range(5):
-                prev_slot = prev_roster[i]
-                next_slot = next_roster[i]
-                if prev_slot is not None:
-                    if next_slot is None or next_slot["id"] != prev_slot["id"] or next_slot["ver"] != prev_slot["ver"]:
-                        return 409, {"error": "Locked draft slot cannot be altered", "room": _room_compute_view(entry)}
-                elif next_slot is not None:
-                    new_added += 1
-                if next_slot is not None:
-                    if next_slot["id"] in seen_mine:
-                        return 400, {
-                            "error": "Duplicate player within same roster",
-                            "duplicateId": next_slot["id"],
-                            "room": _room_compute_view(entry),
-                        }
-                    seen_mine.add(next_slot["id"])
+            prev_map = {p["id"]: p["ver"] for p in prev_roster if p is not None}
+            next_map: dict[str, object] = {}
+            for next_slot in next_roster:
+                if next_slot is None:
+                    continue
+                if next_slot["id"] in seen_mine:
+                    return 400, {
+                        "error": "Duplicate player within same roster",
+                        "duplicateId": next_slot["id"],
+                        "room": _room_compute_view(entry),
+                    }
+                seen_mine.add(next_slot["id"])
+                next_map[next_slot["id"]] = next_slot["ver"]
+            for pid, pver in prev_map.items():
+                if pid not in next_map or next_map[pid] != pver:
+                    return 409, {"error": "Locked draft player cannot be altered or removed", "room": _room_compute_view(entry)}
+            new_added = sum(1 for pid in next_map if pid not in prev_map)
             if new_added > 1:
                 return 400, {"error": "Only one player may be drafted per sync", "room": _room_compute_view(entry)}
 
@@ -369,10 +370,11 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                     return 409, {"error": "Rematch available once both 5-man lineups finish", "room": _room_compute_view(entry)}
                 meta["seed"] = secrets.randbelow(999_999_999) + 1
                 meta["rematchCount"] = int(meta.get("rematchCount", 0)) + 1
+                rem_rr = 2 if meta["mode"] == "team_year" else 1
                 for s in (side_a, side_b):
                     s["roster"] = [None, None, None, None, None]
                     s["spin"] = None
-                    s["rerollsLeft"] = 1
+                    s["rerollsLeft"] = rem_rr
                     s["updatedAt"] = now
             meta["updatedAt"] = now
             return 200, {"ok": True, "room": _room_compute_view(entry)}

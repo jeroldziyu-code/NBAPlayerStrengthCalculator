@@ -6,17 +6,21 @@
  *  - Interactive Fit Weight Calibration Slider (10%–45%, default 28%) + Deterministic Best-of-7 PK Series Simulator
  */
 
-import { SLOTS_5V5, RULESETS, isNaturalForSlot, resolvePlayerInstance } from './sim5v5.js';
+import { SLOTS_5V5, RULESETS, evaluateSlotPositionFit, resolvePlayerInstance } from './sim5v5.js';
 import { FRANCHISE_ZH, L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
 import {
   buildFranchiseCandidatePool,
   buildTeamYearCandidatePool,
+  createSharedSnakeSchedule,
+  createTierSchedule,
   evaluateDraftMatchup,
   evaluateLineupFit5v5,
   pickSmartAiDraftMove,
+  pickTieredSpin,
   pickValidTeamYearSpin,
   seededRng,
+  shouldAiReroll,
   simulateDraftPkSeries,
 } from './fitEngine.js';
 
@@ -81,23 +85,36 @@ function loadRoomToken(code) {
 }
 
 export function createInitialDraftState() {
+  const seed = Math.floor(Math.random() * 1e9);
   return {
     opponentMode: 'ai',        // 'ai' | 'hotseat' | 'online'
     spinRule: 'franchise',     // 'franchise' | 'team_year'
+    fairMode: 'tiered',        // 'tiered' (5 power buckets) | 'snake' (A-B-B-A-A shared wheel) | 'random' (classic chaos)
     turnMode: 'simultaneous',  // 'simultaneous' | 'alternating' (for online mode)
     ruleset: 'neutral',
     fitWeight: 0.28,
-    seed: Math.floor(Math.random() * 1e9),
+    seed,
     nameA: '',
     nameB: '',
     rosterA: [null, null, null, null, null],
     rosterB: [null, null, null, null, null],
     rerollsA: 1,
     rerollsB: 1,
+    rerollUsedA: 0,
+    rerollUsedB: 0,
+    usedSpinsA: [],
+    usedSpinsB: [],
+    lastRerolledKey: '',
+    tierScheduleA: null,
+    tierScheduleB: null,
+    snakeSpins: null,
+    snakeRound: 0,
+    snakeRoundDoneFirst: false,
+    swapSource: null,          // { side, idx } for pre-lock PG-C slot rearranging
     activeSide: 'A',           // whose turn in hotseat ('A' | 'B')
     spinning: false,
     decelerating: false,
-    currentSpin: null,         // { tm, year, side }
+    currentSpin: null,         // { tm, year, side, tier? }
     selectedSlotIdx: null,     // target open slot index 0..4
     searchQuery: '',
     posFilter: 'all',
@@ -177,15 +194,25 @@ function firstOpenSlot(roster) {
   return roster.findIndex((x) => !x);
 }
 
-function bestOpenSlotForPlayer(player, roster) {
+function bestOpenSlotForPlayer(instOrPlayer, roster) {
   const open = [];
   for (let i = 0; i < 5; i++) if (!roster[i]) open.push(i);
   if (!open.length) return -1;
+  // Prefer Tier 1 'natural' first, then Tier 2 'flex', then first open slot (100% unified with Fit Engine!)
   for (const idx of open) {
-    if (isNaturalForSlot(player.pos, SLOTS_5V5[idx], player)) return idx;
+    if (evaluateSlotPositionFit(instOrPlayer, SLOTS_5V5[idx]).tier === 'natural') return idx;
+  }
+  for (const idx of open) {
+    if (evaluateSlotPositionFit(instOrPlayer, SLOTS_5V5[idx]).tier === 'flex') return idx;
   }
   return open[0];
 }
+
+function defaultRerollsForRule(spinRule) {
+  return spinRule === 'team_year' ? 2 : 1;
+}
+
+const SNAKE_FIRST_ORDER = ['A', 'B', 'B', 'A', 'A'];
 
 function canLocalSideActNow(d) {
   const side = getControllableSide(d);
@@ -458,9 +485,10 @@ function ensureOnlineRoomPolling(state, cb) {
    =================================================== */
 export function encodeChallengePayload(d) {
   const payload = {
-    v: 1,
+    v: 2,
     n: (d.nameA || 'Host GM').slice(0, 20),
     m: d.spinRule === 'team_year' ? 'ty' : 'fr',
+    fm: d.fairMode || 'tiered',
     fw: Math.round((d.fitWeight || 0.28) * 100),
     rs: d.ruleset || 'neutral',
     sd: d.seed || 20270501,
@@ -490,6 +518,7 @@ export function decodeChallengePayload(b64) {
     return {
       fromName: String(obj.n || 'Challenger').replace(/[<>\x00-\x1f\x7f]/g, '').trim().slice(0, 20) || 'Challenger',
       spinRule: obj.m === 'ty' ? 'team_year' : 'franchise',
+      fairMode: ['tiered', 'random'].includes(obj.fm) ? obj.fm : 'tiered',
       fitWeight: Number.isFinite(Number(obj.fw)) ? Math.max(0.10, Math.min(0.45, Number(obj.fw) / 100)) : 0.28,
       ruleset: ['neutral', 'physical90s', 'pace2020s'].includes(obj.rs) ? obj.rs : 'neutral',
       seed: Number.isFinite(Number(obj.sd)) ? Number(obj.sd) : 20270501,
@@ -526,11 +555,12 @@ function renderFitAxisBars(ev) {
   `;
 }
 
-function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLockedByChallenge, spinMeta, franchises }) {
+function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLockedByChallenge, canSwap, swapSource, spinMeta, franchises }) {
   const isB = side === 'B';
   const count = roster.filter(Boolean).length;
   const accent = isB ? 'sheet-red' : 'sheet-blue';
   const titleColor = isB ? 'var(--red)' : 'var(--blue)';
+  const swapActiveHere = Boolean(canSwap && count >= 1 && !isLockedByChallenge);
 
   const fitBadgeStyle = count
     ? `background:${ev.grade.bg};color:${ev.grade.color};border-color:${ev.grade.color}`
@@ -546,7 +576,10 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
             ${isLockedByChallenge ? `<span class="pill pill-gold">${L('CHALLENGE LINEUP', '擂主阵容')}</span>` : ''}
             ${spinMeta?.tm ? `<span class="pill num" style="background:${franchiseColor(spinMeta.tm)};color:#fff">${esc(spinMeta.tm)}${spinMeta.year ? ` '${String(spinMeta.year).slice(-2)}` : ''}</span>` : ''}
           </div>
-          <div class="sheet-sub num">${count}/5 ${L('Locked', '已锁定')} · ${L('Talent', '硬实力')} <strong>${count ? ev.rawTalent.toFixed(1) : '—'}</strong> · ${L('Fit', '适配度')} <strong style="color:${count ? ev.grade.color : 'var(--subtle)'}">${count ? ev.fitIndex.toFixed(1) : '—'}</strong></div>
+          <div class="sheet-sub num">
+            ${count}/5 ${L('Drafted', '已选')} · ${L('Talent', '硬实力')} <strong>${count ? ev.rawTalent.toFixed(1) : '—'}</strong> · ${L('Fit', '适配度')} <strong style="color:${count ? ev.grade.color : 'var(--subtle)'}">${count ? ev.fitIndex.toFixed(1) : '—'}</strong>
+            ${swapActiveHere ? ` · <span style="color:var(--blue);font-weight:700">⇄ ${swapSource && swapSource.side === side ? L('Tap target slot to swap', '点击目标槽位互换') : L('Click 2 slots to swap', '点两槽互换位置')}</span>` : ''}
+          </div>
         </div>
         <div class="fit-grade-badge" style="${fitBadgeStyle}">
           <span class="fit-grade-k">${L('FIT', '适配')}</span>
@@ -559,25 +592,34 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
           const entry = roster[idx];
           const inst = ev.starters[idx];
           const prof = ev.profiled[idx];
+          const isSwapSrc = Boolean(swapSource && swapSource.side === side && swapSource.idx === idx);
+          const swapAttrs = swapActiveHere
+            ? `data-swap-side="${side}" data-swap-idx="${idx}" role="button" tabindex="0" title="${L('Click two slots to swap positions', '点击任意两个槽位互换 PG–C 位置')}"`
+            : '';
           if (!inst) {
             return `
-              <div class="draft-slot-row is-empty">
+              <div class="draft-slot-row is-empty ${swapActiveHere && swapSource?.side === side ? 'is-swappable' : ''}" ${swapAttrs}>
                 <span class="draft-slot-pos">${slotName}</span>
-                <span class="draft-slot-placeholder">${L(`Open ${slotName} slot`, `待选 ${slotName} 位置`)}</span>
+                <span class="draft-slot-placeholder">${swapSource?.side === side ? L(`Move ${SLOTS_5V5[swapSource.idx]} player here ⇄`, `点此移至 ${slotName} 位 ⇄`) : L(`Open ${slotName} slot`, `待选 ${slotName} 位置`)}</span>
                 <span class="sheet-sub">—</span>
               </div>`;
           }
-          const oop = prof && prof.posFit < 0.7;
+          const tier = prof?.posTier || 'natural';
+          const posBadge = tier === 'hard_oop'
+            ? `<span class="pill pill-red" title="${L('Severe out-of-position mismatch (−18 Structure, 0.82× in-slot impact, Fit cap)', '严重错位（结构 −18、该位置战力 0.82×、封顶适配评级）')}">${L('HARD OOP', '严重错位')}</span>`
+            : tier === 'flex'
+              ? `<span class="pill pill-gold" title="${L('Adjacent 1-position stretch (−3 Structure, mild adaptation)', '相邻位置客串（轻微适应成本 −3）')}">${L('FLEX', '客串')}</span>`
+              : '';
           const tmBadge = entry?.tm || '';
           return `
-            <div class="draft-slot-row is-filled">
+            <div class="draft-slot-row is-filled ${swapActiveHere ? 'is-swappable' : ''} ${isSwapSrc ? 'is-swap-src' : ''}" ${swapAttrs}>
               <span class="draft-slot-pos ${isB ? 'is-b' : 'is-a'}">${slotName}</span>
               ${renderAvatarHtml(inst.player, { size: 'sm', ver: entry?.ver, tm: entry?.tm, accent: isB ? 'red' : 'blue' })}
               <div class="draft-slot-main">
                 <div class="draft-slot-name">
                   <strong>${esc(playerDisplayName(inst.player))}</strong>
                   <span class="pill">${esc(inst.verLabel || '')}${tmBadge ? ` · ${esc(tmBadge)}` : ''}</span>
-                  ${oop ? `<span class="pill pill-red" title="${L('Out-of-position penalty', '错位惩罚')}">${L('OOP', '错位')}</span>` : ''}
+                  ${posBadge}
                 </div>
                 <div class="draft-slot-meta num">
                   ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}%
@@ -585,7 +627,7 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
               </div>
               <div class="draft-slot-score num">
                 <strong style="color:${titleColor}">${inst.pkScore.toFixed(1)}</strong>
-                <span>${L('PK', '战力')}</span>
+                <span>${swapActiveHere ? '⇄ PK' : L('PK', '战力')}</span>
               </div>
             </div>`;
         }).join('')}
@@ -707,6 +749,12 @@ export function renderDraftArena(container, state, cb) {
       ? L('Local 2P', '双人同屏')
       : (d.roomCode ? `${L('Room', '房间')} ${d.roomCode}` : L('Online 2P', '在线房间'));
   const ruleShortLbl = d.spinRule === 'team_year' ? L('Team×Year', '球队×年份') : L('Franchise', '队史转盘');
+  const fairShortLbl = d.fairMode === 'snake'
+    ? L('Snake', '蛇形同池')
+    : d.fairMode === 'random'
+      ? L('Chaos', '纯随机')
+      : L('Tier-Fair', '分层均衡');
+  const fairDisabledOnline = Boolean(d.opponentMode === 'online' && d.roomCode);
 
   const controlsHtml = `
     <div class="sheet draft-controls-sheet ${d.mobileControlsOpen ? 'is-mobile-open' : ''}">
@@ -714,6 +762,7 @@ export function renderDraftArena(container, state, cb) {
         <div class="draft-mb-pills">
           <span class="pill pill-blue">${esc(modeShortLbl)}</span>
           <span class="pill">${esc(ruleShortLbl)}</span>
+          <span class="pill pill-gold">${esc(fairShortLbl)}</span>
           <span class="pill num" id="draft-mb-fit-chip">${fitPct}% ${L('Fit', '适配')}</span>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
@@ -736,8 +785,17 @@ export function renderDraftArena(container, state, cb) {
         <div class="draft-ctrl-group">
           <span class="kpi-k">${L('WHEEL RULE', '抽签规则')}</span>
           <div class="draft-seg" role="group">
-            <button type="button" class="draft-seg-btn ${d.spinRule === 'franchise' ? 'active' : ''}" data-spinrule="franchise" ${d.opponentMode === 'online' && d.roomCode ? 'disabled' : ''}>${L('Franchise Wheel', '队史全明星转盘')}</button>
-            <button type="button" class="draft-seg-btn ${d.spinRule === 'team_year' ? 'active' : ''}" data-spinrule="team_year" ${d.opponentMode === 'online' && d.roomCode ? 'disabled' : ''}>${L('Team × Year Dual', '球队 × 年份双转盘')}</button>
+            <button type="button" class="draft-seg-btn ${d.spinRule === 'franchise' ? 'active' : ''}" data-spinrule="franchise" ${fairDisabledOnline ? 'disabled' : ''}>${L('Franchise Wheel', '队史全明星转盘')}</button>
+            <button type="button" class="draft-seg-btn ${d.spinRule === 'team_year' ? 'active' : ''}" data-spinrule="team_year" ${fairDisabledOnline ? 'disabled' : ''}>${L('Team × Year Dual', '球队 × 年份双转盘')}</button>
+          </div>
+        </div>
+
+        <div class="draft-ctrl-group">
+          <span class="kpi-k">${L('SPIN PARITY', '公平机制')}</span>
+          <div class="draft-seg" role="group">
+            <button type="button" class="draft-seg-btn ${d.fairMode === 'tiered' ? 'active' : ''}" data-fairmode="tiered" ${fairDisabledOnline ? 'disabled' : ''} title="${L('Both sides draw 1 random spin from each of 5 balanced power tiers', '双方各自从 5 档战力池各抽 1 队，大幅减少纯运气碾压局')}">${L('Tier-Matched', '分层均衡')}</button>
+            ${d.opponentMode !== 'online' && !d.challengeInfo ? `<button type="button" class="draft-seg-btn ${d.fairMode === 'snake' ? 'active' : ''}" data-fairmode="snake" title="${L('Both sides draft from the same 5 spun pools in A-B-B-A-A snake order', '双方共用同一批 5 次转盘结果，按 A-B-B-A-A 蛇形先手轮选')}">${L('Snake Shared', '蛇形同池')}</button>` : ''}
+            <button type="button" class="draft-seg-btn ${d.fairMode === 'random' ? 'active' : ''}" data-fairmode="random" ${fairDisabledOnline ? 'disabled' : ''} title="${L('Unconstrained classic arcade randomness', '无分层限制的经典纯随机抽签')}">${L('Chaos Random', '纯随机')}</button>
           </div>
         </div>
 
@@ -796,7 +854,7 @@ export function renderDraftArena(container, state, cb) {
         <div class="draft-how-block">
           <div class="kpi-k">${L('1. MASTER 5V5 MATCH POWER FORMULA', '1. 5v5 终局总战力与胜率公式')}</div>
           <div class="draft-formula-box num" id="draft-how-formula-live">
-            Power = <strong>${talPct}%</strong> × RawTalent + <strong>${fitPct}%</strong> × FitIndex + 2.8 × PO_Elev + CounterEdge
+            Power = <strong>${talPct}%</strong> × RawTalent + <strong>${fitPct}%</strong> × FitIndex + clamp(2.8 × PO_Elev, ±1.5) + CounterEdge
           </div>
           <ul class="draft-how-list">
             <li><strong>${L(`Raw Talent (${talPct}% current):`, `个人硬实力（当前占比 ${talPct}%）：`)}</strong> ${L('Blends 46% single-season PK Score, 22% career PSI value, and 32% era-adjusted 5-skill profile (Scoring, Defense, Playmaking, Offense, Rebounding).', '由 46% 单季实战 PK 分、22% 生涯 PSI 含金量、以及 32% 时代修正五维能力（得分/防守/组织/进攻影响/篮板）加权构成。')}</li>
@@ -833,8 +891,8 @@ export function renderDraftArena(container, state, cb) {
           </table>
           <p class="draft-how-prose" style="margin-top:8px;margin-bottom:0">
             ${L(
-              'Tip: In Franchise Wheel mode, switch the season dropdown to Peak/Prime or a championship year. In Team × Year mode, knowing who peaked in that exact year is the real GM skill!',
-              '小技巧：在「队史全明星转盘」中，可用下拉框切换至「生涯巅峰」或夺冠年份；在「球队 × 年份」硬核模式里，辨别当季真正处于巅峰的球星（而非只看名气）正是考验篮球懂球度的核心乐趣！'
+              'Tip: Career Prime is calibrated on the exact same top-5 peak ruler as single seasons (balanced consistency vs. 1-year apex). And you can click any 2 slots on your board anytime to rearrange PG–C ⇄!',
+              '小技巧：「生涯巅峰」已按同一把前 5 巅峰季标尺校准（稳健持久 vs 单季极致），且选入后随时可点击己方任意两槽互换 PG–C 位置 ⇄！'
             )}
           </p>
         </div>
@@ -872,9 +930,9 @@ export function renderDraftArena(container, state, cb) {
                   <td>${L('Rewards primary floor generals, Point-Wing / Point-Center hubs (LeBron, Bird, Jokić), and Playmaker × Interior Finisher P&R combos; heavily penalizes rosters with no half-court creator.', '奖励阵地战核心组织大脑、锋线/中锋策应轴心（詹姆斯/伯德/约基奇）及顶级挡拆组合；缺少组织核心将遭大幅扣分。')}</td>
                 </tr>
                 <tr>
-                  <td><strong>${L('5. Positional Fit & Glass', '5. 位置契合与篮板保护')}</strong></td>
+                  <td><strong>${L('5. 3-Tier Positional Fit & Glass', '5. 三档位置契合与篮板保护')}</strong></td>
                   <td class="c num"><span class="pill pill-blue">14%</span></td>
-                  <td>${L('Every locked PG–C slot must fit naturally (out-of-position slots lose −10 each) alongside sufficient frontcourt defensive rebounding.', '五个锁定位置（PG–C）需符合真实场上定位（强行错位每位置扣 10 分），同时确保后场篮板下限。')}</td>
+                  <td>${L('Uses career minutes-weighted eligibility + exact season position: Natural (0 penalty, incl. KD @ SF/PF, Ben Wallace @ C, Draymond small-ball C), Flex (−3 Structure), and Hard OOP (−18 Structure, 0.82× in-slot impact & Fit cap ≤68 B / ≤55 C).', '融合生涯分钟占比与当季位置：自然位（零惩罚，如杜兰特打 SF/PF、大本打 C、追梦五小 C）、相邻客串（仅 −3 结构）、严重错位（−18 结构、该位置战力 0.82× 且适配封顶 B/C 级）。')}</td>
                 </tr>
                 <tr>
                   <td><strong>${L('6. Real-Life Teammate Bonus', '6. 现实同队默契加成')}</strong></td>
@@ -927,7 +985,14 @@ export function renderDraftArena(container, state, cb) {
     buildFilteredCandidates = () => {
       const q = (d.searchQuery || '').trim().toLowerCase();
       return activeRawPool.filter((c) => {
-        if (d.posFilter !== 'all' && !isNaturalForSlot(c.player.pos, d.posFilter, c.player)) return false;
+        if (d.posFilter !== 'all') {
+          const chosenVer = d.spinRule === 'team_year'
+            ? d.currentSpin.year
+            : (d.selectedVerMap[c.player.id] ?? c.bestYear);
+          const inst = resolvePlayerInstance({ id: c.player.id, ver: chosenVer }, byId, { officialBaseline: true });
+          const fit = evaluateSlotPositionFit(inst || c.player, d.posFilter);
+          if (fit.tier !== 'natural') return false;
+        }
         if (q) {
           const en = (c.player.n || '').toLowerCase();
           const disp = playerDisplayName(c.player).toLowerCase();
@@ -942,18 +1007,29 @@ export function renderDraftArena(container, state, cb) {
       const chosenVer = d.spinRule === 'team_year'
         ? d.currentSpin.year
         : (d.selectedVerMap[p.id] ?? c.bestYear);
-      const inst = resolvePlayerInstance({ id: p.id, ver: chosenVer }, byId);
+      const inst = resolvePlayerInstance({ id: p.id, ver: chosenVer }, byId, { officialBaseline: true });
       if (!inst) return '';
       const trial = myRoster.slice();
       trial[activeTargetSlotIdx] = { id: p.id, ver: chosenVer, tm: d.currentSpin.tm };
       const prevEv = evaluateLineupFit5v5(trial, byId, d.ruleset);
-      const natFit = isNaturalForSlot(p.pos, activeTargetSlotName, p);
+      // 100% unified 3-tier position evaluation matching Fit Engine & Locked Board (zero Bait-and-Switch!)
+      const posFitInfo = evaluateSlotPositionFit(inst, activeTargetSlotName);
+      const posPillHtml = posFitInfo.tier === 'hard_oop'
+        ? `<span class="pill pill-red">${L(`HARD OOP @ ${activeTargetSlotName}`, `严重错位 ${activeTargetSlotName}`)}</span>`
+        : posFitInfo.tier === 'flex'
+          ? `<span class="pill pill-gold">${L(`FLEX @ ${activeTargetSlotName}`, `客串 ${activeTargetSlotName}`)}</span>`
+          : '';
+      const seasonPosLbl = String(inst.pos || p.pos || '').toUpperCase();
+      const careerPosLbl = String(p.pos || '').toUpperCase();
+      const posDisplay = (inst.isSingleSeason && seasonPosLbl && seasonPosLbl !== careerPosLbl)
+        ? `${seasonPosLbl} · ${L('Car', '生涯')} ${careerPosLbl}`
+        : careerPosLbl;
 
       const verControl = d.spinRule === 'team_year'
         ? `<span class="pill num">'${String(d.currentSpin.year).slice(-2)} ${esc(d.currentSpin.tm)}</span>`
         : `<select class="lab-select draft-ver-sel" data-pid="${esc(p.id)}" style="height:28px;font-size:11.5px;padding:0 6px">
-            <option value="prime" ${chosenVer === 'prime' ? 'selected' : ''}>${L('Career Prime', '生涯巅峰')}</option>
-            ${c.matchedSeasons.slice(0, 12).map((s) => `<option value="${s[0]}" ${Number(chosenVer) === s[0] ? 'selected' : ''}>${s[0]} (${s[6].toFixed(1)}p/${s[7].toFixed(1)}r/${s[8].toFixed(1)}a)</option>`).join('')}
+            <option value="prime" ${chosenVer === 'prime' ? 'selected' : ''}>${L('Career Prime (5-Yr Peak)', '生涯巅峰（5季核）')}</option>
+            ${c.matchedSeasons.map((s) => `<option value="${s[0]}" ${Number(chosenVer) === s[0] ? 'selected' : ''}>${s[0]}${s[0] === c.bestYear ? ' ★' : ''} (${s[6].toFixed(1)}p/${s[7].toFixed(1)}r/${s[8].toFixed(1)}a)</option>`).join('')}
           </select>`;
 
       return `
@@ -963,9 +1039,9 @@ export function renderDraftArena(container, state, cb) {
             <div class="draft-cand-info" style="min-width:0">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <strong>${esc(playerDisplayName(p))}</strong>
-                <span class="pill">${esc(p.pos)}</span>
+                <span class="pill">${esc(posDisplay)}</span>
                 <span class="sheet-sub num">#${p._rank}</span>
-                ${!natFit ? `<span class="pill pill-red">${L(`OOP @ ${activeTargetSlotName}`, `错位打 ${activeTargetSlotName}`)}</span>` : ''}
+                ${posPillHtml}
               </div>
               <div class="sheet-sub num">
                 ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}% · PK <strong>${inst.pkScore.toFixed(1)}</strong>
@@ -1028,7 +1104,7 @@ export function renderDraftArena(container, state, cb) {
                   ${locked ? `🔒 ${sl}: ${esc(lockedName)}` : `${sl}`}
                 </button>`;
             }).join('')}
-            <span class="sheet-sub" style="margin-left:auto">${L('Locked once drafted — position fit matters!', '选定后位置锁定不可调换，请注意位置契合！')}</span>
+            <span class="sheet-sub" style="margin-left:auto">${L('Tip: Click any 2 slots on your board anytime to rearrange PG–C ⇄', '提示：选入后仍可点击战队任意两槽互换 PG–C 位置 ⇄')}</span>
           </div>
 
           <div class="draft-cand-list" id="draft-cand-list-mount">
@@ -1059,21 +1135,28 @@ export function renderDraftArena(container, state, cb) {
       const spinStr = entry.year ? `${entry.year} ${entry.tm}` : entry.tm;
       const pName = playerShortName(entry.player || byId.get(entry.pid) || entry.name || '');
       const slot = SLOTS_5V5[entry.slotIdx] || '';
+      const rrTag = entry.rerolled ? L(' [Reroll]', ' [重抽]') : '';
       return L(
-        `AI spun ${spinStr} → drafted ${pName} (${slot}, Fit ${entry.grade})`,
-        `AI 抽中 ${spinStr} → 选走 ${pName}（${slot}，适配 ${entry.grade}）`
+        `AI spun ${spinStr}${rrTag} → drafted ${pName} (${slot}, Fit ${entry.grade})`,
+        `AI 抽中 ${spinStr}${rrTag} → 选走 ${pName}（${slot}，适配 ${entry.grade}）`
       );
     };
+
+    const dotSideCls = canAct ? (mySide === 'B' ? 'is-live is-live-b' : 'is-live is-live-a') : '';
+    const spinTierBadge = d.currentSpin?.tier
+      ? `<span class="pill pill-gold num" style="font-size:10.5px">${d.fairMode === 'snake' ? L(`SNAKE R${(d.snakeRound || 0) + 1}/5 · T${d.currentSpin.tier}`, `蛇形 R${(d.snakeRound || 0) + 1}/5 · 第${d.currentSpin.tier}档`) : L(`TIER ${d.currentSpin.tier}/5`, `第 ${d.currentSpin.tier}/5 档`)}</span>`
+      : '';
 
     wheelStageHtml = `
       <div class="sheet sheet-ink draft-wheel-stage">
         <div class="draft-turn-bar">
-          <span class="draft-turn-dot ${canAct ? 'is-live' : ''}"></span>
+          <span class="draft-turn-dot ${dotSideCls}"></span>
           <strong>${turnBannerText}</strong>
+          ${spinTierBadge}
           ${d.aiLog.length && d.opponentMode === 'ai' ? `<span class="draft-ai-ticker">${esc(formatAiLogEntry(d.aiLog[d.aiLog.length - 1]))}</span>` : ''}
         </div>
 
-        <div class="draft-drum-arena">
+        <div class="draft-drum-arena ${hasLanded ? 'is-landed' : ''}">
           <div class="draft-drum-bezel ${isSingleDrum ? 'is-centered' : ''}" id="draft-drum-bezel" style="--team-accent:${wheelColor}">
             <div class="draft-drum-pointer-top" aria-hidden="true">▼</div>
             <div class="draft-drum-stripe" id="draft-drum-stripe" style="background:${wheelColor}"></div>
@@ -1105,7 +1188,7 @@ export function renderDraftArena(container, state, cb) {
                 ▶ ${d.decelerating ? L('Landing…', '减速定格中…') : hasLanded ? L('Pick a Player Below ↓', '请在下方选择球星 ↓') : L('SPIN WHEEL', '开始抽签')}
               </button>
             `}
-            ${hasLanded && canAct ? `
+            ${hasLanded && canAct && d.fairMode !== 'snake' ? `
               <button type="button" class="lab-btn" id="btn-wheel-reroll" ${myRerolls <= 0 ? 'disabled' : ''}>
                 ↻ ${L(`Reroll (${myRerolls} left)`, `重抽一次（剩 ${myRerolls} 次）`)}
               </button>
@@ -1179,8 +1262,19 @@ export function renderDraftArena(container, state, cb) {
               <tbody>
                 <tr><td>${L(`Raw Individual Talent (${curTalPct}%)`, `球星个人硬实力 (${curTalPct}%)`)}</td><td class="r num"><strong>${evalA.rawTalent.toFixed(1)}</strong></td><td class="r num"><strong>${evalB.rawTalent.toFixed(1)}</strong></td></tr>
                 <tr><td>${L(`7-Axis Lineup Fit (${curFitPct}%)`, `七维阵容适配度 (${curFitPct}%)`)}</td><td class="r num" style="color:${evalA.grade.color}"><strong>${evalA.fitIndex.toFixed(1)} (${evalA.grade.grade})</strong></td><td class="r num" style="color:${evalB.grade.color}"><strong>${evalB.fitIndex.toFixed(1)} (${evalB.grade.grade})</strong></td></tr>
-                <tr><td>${L('Real Teammate Bonus', '现实同队默契加成')}</td><td class="r num">+${evalA.teammateBonus.toFixed(1)}</td><td class="r num">+${evalB.teammateBonus.toFixed(1)}</td></tr>
-                <tr><td>${L('Axis 7 Tactical Counter', '第七维对手克制修正')}</td><td class="r num" style="color:${curMatchup.counterDeltaA > 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterDeltaA > 0 ? `+${curMatchup.counterDeltaA.toFixed(1)}` : '—'}</td><td class="r num" style="color:${curMatchup.counterDeltaA < 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterDeltaA < 0 ? `+${(-curMatchup.counterDeltaA).toFixed(1)}` : '—'}</td></tr>
+                <tr style="color:var(--muted);font-size:12px"><td style="padding-left:18px">↳ ${L('Real Teammate Bonus (incl. in Fit)', '现实同队默契（已计入适配度）')}</td><td class="r num">+${evalA.teammateBonus.toFixed(1)}</td><td class="r num">+${evalB.teammateBonus.toFixed(1)}</td></tr>
+                <tr><td>${L('Playoff Elevation (2.8× PO_Elev, ±1.5 cap)', '季后赛跃升修正 (2.8× 残差, ±1.5 封顶)')}</td><td class="r num" style="color:${curMatchup.poElevContribA > 0 ? 'var(--green)' : curMatchup.poElevContribA < 0 ? 'var(--red)' : 'var(--muted)'}">${curMatchup.poElevContribA >= 0 ? '+' : ''}${curMatchup.poElevContribA.toFixed(1)}</td><td class="r num" style="color:${curMatchup.poElevContribB > 0 ? 'var(--green)' : curMatchup.poElevContribB < 0 ? 'var(--red)' : 'var(--muted)'}">${curMatchup.poElevContribB >= 0 ? '+' : ''}${curMatchup.poElevContribB.toFixed(1)}</td></tr>
+                <tr><td>${L(`Axis 7 Tactical Counter (×${curMatchup.counterScale})`, `第七维对手克制修正 (×${curMatchup.counterScale})`)}</td>${(() => {
+                  const isOffsetTie = curMatchup.counterEdgeA === 0 && curMatchup.counterEdgeB === 0 && (curMatchup.counterPosA > 0 || curMatchup.counterPosB > 0);
+                  if (isOffsetTie) {
+                    const tieTxt = L(`0.0 (Tie: +${curMatchup.counterPosA.toFixed(1)} vs +${curMatchup.counterPosB.toFixed(1)})`, `0.0（抵消 +${curMatchup.counterPosA.toFixed(1)} vs +${curMatchup.counterPosB.toFixed(1)}）`);
+                    return `<td class="r num" colspan="2" style="color:var(--muted);font-size:11.5px">${tieTxt}</td>`;
+                  }
+                  return `
+                    <td class="r num" style="color:${curMatchup.counterEdgeA > 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterEdgeA > 0 ? `+${curMatchup.counterEdgeA.toFixed(1)}` : '0.0'}</td>
+                    <td class="r num" style="color:${curMatchup.counterEdgeB > 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterEdgeB > 0 ? `+${curMatchup.counterEdgeB.toFixed(1)}` : '0.0'}</td>`;
+                })()}</tr>
+                <tr style="border-top:1.5px solid var(--border-strong);background:var(--surface)"><td><strong>${L('Total Match Power', '终局综合总战力')}</strong></td><td class="r num" style="color:var(--blue);font-size:15px"><strong>${curMatchup.totalPowerA.toFixed(1)}</strong></td><td class="r num" style="color:var(--red);font-size:15px"><strong>${curMatchup.totalPowerB.toFixed(1)}</strong></td></tr>
               </tbody>
             </table>
           </div>
@@ -1227,8 +1321,8 @@ export function renderDraftArena(container, state, cb) {
                 <thead>
                   <tr>
                     <th>${L('Game', '场次')}</th>
-                    <th class="r">${esc(labelA)}</th>
-                    <th class="r">${esc(labelB)}</th>
+                    <th class="r"><span class="hide-mb">${esc(labelA)}</span><span class="show-mb-inline" style="color:var(--blue)">${L('Blue', '蓝队')}</span></th>
+                    <th class="r"><span class="hide-mb">${esc(labelB)}</span><span class="show-mb-inline" style="color:var(--red)">${L('Red', '红队')}</span></th>
                     <th class="c">${L('Series', '总比分')}</th>
                     <th>${L('Game Star', '单场之星')}</th>
                   </tr>
@@ -1240,7 +1334,12 @@ export function renderDraftArena(container, state, cb) {
                       <td class="r num" style="font-weight:${g.winner === 'A' ? '800' : '500'};color:${g.winner === 'A' ? 'var(--blue)' : 'var(--muted)'}">${g.scoreA}</td>
                       <td class="r num" style="font-weight:${g.winner === 'B' ? '800' : '500'};color:${g.winner === 'B' ? 'var(--red)' : 'var(--muted)'}">${g.scoreB}</td>
                       <td class="c num"><span class="pill">${g.series}</span></td>
-                      <td class="num" style="font-size:12.5px"><strong>${esc(playerDisplayName(g.mvp.name))}</strong> (${g.mvp.pts}p/${g.mvp.reb}r/${g.mvp.ast}a)</td>
+                      <td class="num draft-game-star-cell" style="font-size:12.5px">
+                        <strong class="hide-mb">${esc(playerDisplayName(g.mvp.name))}</strong>
+                        <strong class="show-mb-inline">${esc(playerShortName(g.mvp.name))}</strong>
+                        <span class="hide-mb"> (${g.mvp.pts}p/${g.mvp.reb}r/${g.mvp.ast}a)</span>
+                        <span class="show-mb-inline"> (${g.mvp.pts}/${g.mvp.reb}/${g.mvp.ast})</span>
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -1265,6 +1364,8 @@ export function renderDraftArena(container, state, cb) {
         isMySide: mySide === 'A',
         isTurn: !bothComplete && mySide === 'A' && canAct,
         isLockedByChallenge: Boolean(d.challengeInfo),
+        canSwap: (d.opponentMode === 'hotseat') || (d.opponentMode === 'ai' && !d.challengeInfo) || (d.opponentMode === 'online' && d.roomSide === 'A'),
+        swapSource: d.swapSource,
         spinMeta: d.opponentMode === 'online' ? d.roomData?.sideA?.spin : (mySide === 'A' ? d.currentSpin : null),
         franchises,
       })}
@@ -1272,6 +1373,8 @@ export function renderDraftArena(container, state, cb) {
         isMySide: mySide === 'B',
         isTurn: !bothComplete && mySide === 'B' && canAct,
         isLockedByChallenge: false,
+        canSwap: (d.opponentMode === 'hotseat') || (d.opponentMode === 'ai' && Boolean(d.challengeInfo)) || (d.opponentMode === 'online' && d.roomSide === 'B'),
+        swapSource: d.swapSource,
         spinMeta: d.opponentMode === 'online' ? d.roomData?.sideB?.spin : (mySide === 'B' ? d.currentSpin : null),
         franchises,
       })}
@@ -1281,19 +1384,95 @@ export function renderDraftArena(container, state, cb) {
   /* ===================================================
      INTERACTIVE EVENT WIRING
      =================================================== */
-  const resetLocalDraft = (keepMode = true) => {
+  const spinKey = (sp) => (sp ? (d.spinRule === 'team_year' ? `${sp.tm}_${sp.year}` : sp.tm) : '');
+
+  const makeSpinRng = (side, pickIdx, rerollCount) => {
+    if (d.challengeInfo) {
+      const salt = ((side === 'B' ? 0x5bd1e995 : 0x1b873593) ^ (pickIdx * 7919) ^ (rerollCount * 3571)) >>> 0;
+      return seededRng((d.seed ^ salt) >>> 0);
+    }
+    return Math.random;
+  };
+
+  const ensureSchedules = () => {
+    if (d.fairMode === 'tiered') {
+      if (!Array.isArray(d.tierScheduleA) || d.tierScheduleA.length !== 5) {
+        d.tierScheduleA = createTierSchedule(d.seed);
+      }
+      if (!Array.isArray(d.tierScheduleB) || d.tierScheduleB.length !== 5) {
+        d.tierScheduleB = createTierSchedule((d.seed ^ 0x9e3779b9) >>> 0);
+      }
+    } else if (d.fairMode === 'snake') {
+      if (!Array.isArray(d.snakeSpins) || d.snakeSpins.length !== 5) {
+        d.snakeSpins = createSharedSnakeSchedule(d.spinRule, franchises, players, d.seed);
+      }
+    }
+  };
+
+  const getPoolForSpin = (sp, exclIds) => (
+    d.spinRule === 'team_year' && sp?.year
+      ? buildTeamYearCandidatePool(sp.tm, sp.year, franchises, players, exclIds)
+      : buildFranchiseCandidatePool(sp.tm, franchises, players, exclIds)
+  );
+
+  const pickNextSpinForSide = (side, extraExcludeKey = '') => {
+    const usedList = side === 'B' ? (d.usedSpinsB || []) : (d.usedSpinsA || []);
+    const excludeKeys = new Set(usedList);
+    if (d.lastRerolledKey) excludeKeys.add(d.lastRerolledKey);
+    if (extraExcludeKey) excludeKeys.add(extraExcludeKey);
+
+    const sideRoster = getRosterForSide(d, side);
+    const pickIdx = Math.min(4, sideRoster.filter(Boolean).length);
+    const rrCnt = side === 'B' ? (d.rerollUsedB || 0) : (d.rerollUsedA || 0);
+    const rng = makeSpinRng(side, pickIdx, rrCnt);
+
+    if (d.fairMode === 'snake') {
+      ensureSchedules();
+      const roundIdx = Math.min(4, d.snakeRound || 0);
+      const shared = d.snakeSpins[roundIdx];
+      return { tm: shared.tm, year: shared.year || null, tier: shared.tier || null };
+    }
+    if (d.fairMode === 'tiered') {
+      ensureSchedules();
+      const sched = side === 'B' ? d.tierScheduleB : d.tierScheduleA;
+      const tierIdx = sched[pickIdx] ?? 2;
+      return pickTieredSpin(d.spinRule, tierIdx, franchises, players, rng, excludeKeys);
+    }
+    if (d.spinRule === 'team_year') {
+      return { ...pickValidTeamYearSpin(franchises, players, rng, excludeKeys), tier: null };
+    }
+    const availFr = franchises.filter((f) => !excludeKeys.has(f.id));
+    const srcFr = availFr.length ? availFr : franchises;
+    const fr = srcFr[Math.floor(rng() * srcFr.length)];
+    return { tm: fr.id, year: null, tier: null };
+  };
+
+  const resetLocalDraft = (keepMode = true, overrides = {}) => {
     stopSpinAnimation();
     const prevOp = d.opponentMode;
     const prevRule = d.spinRule;
+    const prevFair = d.fairMode;
     const prevFw = d.fitWeight;
     const prevRs = d.ruleset;
+    const prevNameA = d.nameA;
+    const prevNameB = d.nameB;
     Object.assign(d, createInitialDraftState());
     if (keepMode) {
       d.opponentMode = prevOp;
       d.spinRule = prevRule;
+      d.fairMode = prevFair;
       d.fitWeight = prevFw;
       d.ruleset = prevRs;
+      d.nameA = prevNameA;
+      d.nameB = prevNameB;
     }
+    Object.assign(d, overrides);
+    if ((d.opponentMode === 'online' || d.challengeInfo) && d.fairMode === 'snake') {
+      d.fairMode = 'tiered';
+    }
+    const defRr = defaultRerollsForRule(d.spinRule);
+    d.rerollsA = defRr;
+    d.rerollsB = defRr;
     cb.rerender();
   };
 
@@ -1306,19 +1485,34 @@ export function renderDraftArena(container, state, cb) {
       d.opponentMode = nextMode;
       d.currentSpin = null;
       d.selectedSlotIdx = null;
+      d.swapSource = null;
       d.spinning = false;
       d.decelerating = false;
       d.seriesResult = null;
+      if (nextMode === 'online' && d.fairMode === 'snake') {
+        d.fairMode = 'tiered';
+      }
       if (nextMode !== 'online') {
         d.roomCode = '';
         d.roomSide = '';
         d.roomToken = '';
         d.roomData = null;
         if (!d.challengeInfo) {
+          const defRr = defaultRerollsForRule(d.spinRule);
           d.rosterA = [null, null, null, null, null];
           d.rosterB = [null, null, null, null, null];
-          d.rerollsA = 1;
-          d.rerollsB = 1;
+          d.rerollsA = defRr;
+          d.rerollsB = defRr;
+          d.rerollUsedA = 0;
+          d.rerollUsedB = 0;
+          d.usedSpinsA = [];
+          d.usedSpinsB = [];
+          d.lastRerolledKey = '';
+          d.tierScheduleA = null;
+          d.tierScheduleB = null;
+          d.snakeSpins = null;
+          d.snakeRound = 0;
+          d.snakeRoundDoneFirst = false;
           d.activeSide = 'A';
           d.aiLog = [];
         }
@@ -1330,14 +1524,77 @@ export function renderDraftArena(container, state, cb) {
   container.querySelectorAll('[data-spinrule]').forEach((b) =>
     b.addEventListener('click', () => {
       if (b.disabled || b.dataset.spinrule === d.spinRule) return;
-      stopSpinAnimation();
-      d.spinRule = b.dataset.spinrule;
-      d.currentSpin = null;
-      d.spinning = false;
-      d.decelerating = false;
-      cb.rerender();
+      const nextRule = b.dataset.spinrule;
+      const hadProgress = d.rosterA.some(Boolean) || d.rosterB.some(Boolean) || Boolean(d.currentSpin);
+      resetLocalDraft(true, { spinRule: nextRule });
+      if (hadProgress) {
+        cb.showToast?.(L('Switched wheel rule — started a fresh draft!', '已切换抽签规则，开启新一局选秀！'));
+      }
     })
   );
+
+  container.querySelectorAll('[data-fairmode]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (b.disabled || b.dataset.fairmode === d.fairMode) return;
+      const nextFair = b.dataset.fairmode;
+      const hadProgress = d.rosterA.some(Boolean) || d.rosterB.some(Boolean) || Boolean(d.currentSpin);
+      resetLocalDraft(true, { fairMode: nextFair });
+      if (hadProgress) {
+        cb.showToast?.(L('Switched spin parity mode — started a fresh draft!', '已切换公平抽签机制，开启新一局选秀！'));
+      }
+    })
+  );
+
+  // Pre-Lock PG-C Slot Swapping (click any two slots on your own board to rearrange positions!)
+  const handleSlotSwap = async (side, idx) => {
+    const targetRoster = getRosterForSide(d, side);
+    if (!targetRoster) return;
+    if (!d.swapSource || d.swapSource.side !== side) {
+      if (!targetRoster[idx]) return;
+      d.swapSource = { side, idx };
+      cb.rerender();
+      return;
+    }
+    if (d.swapSource.idx === idx) {
+      d.swapSource = null;
+      cb.rerender();
+      return;
+    }
+    const srcIdx = d.swapSource.idx;
+    const prevRoster = targetRoster.slice();
+    const nextRoster = targetRoster.slice();
+    const tmp = nextRoster[srcIdx];
+    nextRoster[srcIdx] = nextRoster[idx];
+    nextRoster[idx] = tmp;
+    setRosterForSide(d, side, nextRoster);
+    d.swapSource = null;
+    d.seriesResult = null;
+    d.seriesRunIdx = 0;
+    if (d.selectedSlotIdx === srcIdx || d.selectedSlotIdx === idx) {
+      d.selectedSlotIdx = firstOpenSlot(nextRoster);
+    }
+    if (d.opponentMode === 'online' && d.roomCode && d.roomToken && side === d.roomSide) {
+      const res = await pushLocalSideToRoom(state, cb);
+      if (!res.ok && !res.conflict) {
+        setRosterForSide(d, side, prevRoster);
+        cb.showToast?.(L('Network error syncing slot swap — please retry.', '同步换位网络异常，请重试。'));
+        cb.rerender();
+        return;
+      }
+    }
+    cb.showToast?.(L(`Rearranged ${SLOTS_5V5[srcIdx]} ⇄ ${SLOTS_5V5[idx]}!`, `已互换 ${SLOTS_5V5[srcIdx]} ⇄ ${SLOTS_5V5[idx]} 槽位！`));
+    cb.rerender();
+  };
+
+  container.querySelectorAll('[data-swap-side][data-swap-idx]').forEach((row) => {
+    row.addEventListener('click', () => handleSlotSwap(row.dataset.swapSide, Number(row.dataset.swapIdx)));
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        handleSlotSwap(row.dataset.swapSide, Number(row.dataset.swapIdx));
+      }
+    });
+  });
 
   document.getElementById('draft-ruleset-sel')?.addEventListener('change', (e) => {
     d.ruleset = e.target.value;
@@ -1409,6 +1666,11 @@ export function renderDraftArena(container, state, cb) {
         d.currentSpin = null;
         d.seriesResult = null;
         d.seriesRunIdx = 0;
+        d.swapSource = null;
+        d.usedSpinsA = [];
+        d.usedSpinsB = [];
+        d.tierScheduleA = null;
+        d.tierScheduleB = null;
         cb.rerender();
       } else {
         resetLocalDraft(true);
@@ -1427,7 +1689,7 @@ export function renderDraftArena(container, state, cb) {
     if (mbChip) mbChip.textContent = `${curFitPct}% ${L('Fit', '适配')}`;
     const liveFormula = document.getElementById('draft-how-formula-live');
     if (liveFormula) {
-      liveFormula.innerHTML = `Power = <strong>${curTalPct}%</strong> × RawTalent + <strong>${curFitPct}%</strong> × FitIndex + 2.8 × PO_Elev + CounterEdge`;
+      liveFormula.innerHTML = `Power = <strong>${curTalPct}%</strong> × RawTalent + <strong>${curFitPct}%</strong> × FitIndex + clamp(2.8 × PO_Elev, ±1.5) + CounterEdge`;
     }
     if (bothComplete) {
       liveMatchup = evaluateDraftMatchup(evalA, evalB, { fitWeight: d.fitWeight, ruleset: d.ruleset });
@@ -1473,6 +1735,11 @@ export function renderDraftArena(container, state, cb) {
       d.currentSpin = null;
       d.seriesResult = null;
       d.seriesRunIdx = 0;
+      d.swapSource = null;
+      d.usedSpinsA = [];
+      d.usedSpinsB = [];
+      d.tierScheduleA = null;
+      d.tierScheduleB = null;
       cb.rerender();
     } else {
       resetLocalDraft(true);
@@ -1508,6 +1775,7 @@ export function renderDraftArena(container, state, cb) {
     d.roomData = null;
     d.currentSpin = null;
     d.selectedSlotIdx = null;
+    d.swapSource = null;
     d.rosterA = [null, null, null, null, null];
     d.rosterB = [null, null, null, null, null];
     cb.rerender();
@@ -1536,11 +1804,33 @@ export function renderDraftArena(container, state, cb) {
     }
   };
 
+  const runAiPickFromPool = (aiSpin, exclIds, rerolled = false) => {
+    const aiPool = getPoolForSpin(aiSpin, exclIds);
+    const move = pickSmartAiDraftMove(d.rosterB, aiPool, byId, {
+      fitWeight: d.fitWeight,
+      ruleset: d.ruleset,
+      lockExactYear: d.spinRule === 'team_year',
+    });
+    if (!move) return null;
+    d.rosterB[move.slotIdx] = { id: move.id, ver: move.ver, tm: aiSpin.tm };
+    d.aiLog.push({
+      tm: aiSpin.tm,
+      year: aiSpin.year || null,
+      pid: move.id,
+      player: move.cand.player,
+      slotIdx: move.slotIdx,
+      grade: move.previewEval.grade.grade,
+      rerolled,
+    });
+    return move;
+  };
+
   const startSpin = () => {
     if (!canAct || d.spinning || d.decelerating || !franchises.length) return;
     stopSpinAnimation();
     d.spinning = true;
     d.decelerating = false;
+    d.swapSource = null;
     d.currentSpin = { tm: franchises[0].id, year: d.spinRule === 'team_year' ? 2001 : null, side: mySide };
     d.searchQuery = '';
     d.posFilter = 'all';
@@ -1563,14 +1853,9 @@ export function renderDraftArena(container, state, cb) {
     d.spinning = false;
     d.decelerating = true;
 
-    // Pick authentic final target
-    let target;
-    if (d.spinRule === 'team_year') {
-      target = pickValidTeamYearSpin(franchises, players, Math.random);
-    } else {
-      const fr = franchises[Math.floor(Math.random() * franchises.length)];
-      target = { tm: fr.id, year: null };
-    }
+    // Pick authentic parity-aware final target (Tier-Matched / Snake Shared / Chaos Random; deterministic seeded in Async Challenge)
+    const target = pickNextSpinForSide(mySide || 'A');
+    d.lastRerolledKey = '';
 
     // Physical ease-out deceleration (3 quick ticks -> lock onto target)
     const steps = [70, 155, 270];
@@ -1582,9 +1867,32 @@ export function renderDraftArena(container, state, cb) {
           updateDrumDom(rf.id, ry);
         } else {
           d.decelerating = false;
-          d.currentSpin = { tm: target.tm, year: target.year, side: mySide };
+          d.currentSpin = { tm: target.tm, year: target.year || null, tier: target.tier || null, side: mySide };
+
+          // Snake Shared Wheel (vs AI): on Rounds 2 & 3 (SNAKE_FIRST_ORDER === 'B'), AI takes 1st pick from the shared landed pool!
+          if (
+            d.fairMode === 'snake' &&
+            d.opponentMode === 'ai' &&
+            !d.challengeInfo &&
+            SNAKE_FIRST_ORDER[d.snakeRound || 0] === 'B' &&
+            !d.snakeRoundDoneFirst &&
+            firstOpenSlot(d.rosterB) >= 0
+          ) {
+            const excl = getAllExcludedIds(d);
+            const aiMove = runAiPickFromPool(target, excl, false);
+            d.snakeRoundDoneFirst = true;
+            if (aiMove) {
+              const pNm = playerShortName(aiMove.cand.player);
+              const spLbl = target.year ? `${target.year} ${target.tm}` : target.tm;
+              cb.showToast?.(L(
+                `Snake R${(d.snakeRound || 0) + 1} (AI First): AI took ${pNm} from ${spLbl} — now pick from the same pool!`,
+                `蛇形第 ${(d.snakeRound || 0) + 1} 轮（AI 先手）：AI 从 ${spLbl} 抢选 ${pNm} — 轮到你从同池选人！`
+              ));
+            }
+          }
+
           if (d.opponentMode === 'online') {
-            pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year, spinning: false });
+            pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
           }
           cb.rerender();
         }
@@ -1596,9 +1904,15 @@ export function renderDraftArena(container, state, cb) {
   document.getElementById('btn-wheel-spin')?.addEventListener('click', startSpin);
   document.getElementById('btn-wheel-stop')?.addEventListener('click', stopSpin);
   document.getElementById('btn-wheel-reroll')?.addEventListener('click', () => {
-    if (!canAct || myRerolls <= 0) return;
-    if (mySide === 'B') d.rerollsB -= 1;
-    else d.rerollsA -= 1;
+    if (!canAct || myRerolls <= 0 || d.fairMode === 'snake') return;
+    d.lastRerolledKey = spinKey(d.currentSpin);
+    if (mySide === 'B') {
+      d.rerollsB -= 1;
+      d.rerollUsedB = (d.rerollUsedB || 0) + 1;
+    } else {
+      d.rerollsA -= 1;
+      d.rerollUsedA = (d.rerollUsedA || 0) + 1;
+    }
     d.currentSpin = null;
     startSpin();
   });
@@ -1608,7 +1922,7 @@ export function renderDraftArena(container, state, cb) {
   keyHandlerBound = (e) => {
     if (e.code !== 'Space') return;
     const tag = (e.target?.tagName || '').toUpperCase();
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || e.target?.closest?.('[data-swap-side]')) return;
     const isActiveDraft = cb.isDraftActive
       ? cb.isDraftActive()
       : ((state.view === 'gm' && (state.gmTab || 'draft') === 'draft') ||
@@ -1641,14 +1955,16 @@ export function renderDraftArena(container, state, cb) {
         const pid = btn.dataset.pid;
         const rawVer = btn.dataset.ver;
         const ver = rawVer === 'prime' ? 'prime' : Number(rawVer);
+        const pickedInst = resolvePlayerInstance({ id: pid, ver }, byId, { officialBaseline: true });
         const slotIdx = d.selectedSlotIdx >= 0 && !myRoster[d.selectedSlotIdx]
           ? d.selectedSlotIdx
-          : bestOpenSlotForPlayer(byId.get(pid), myRoster);
+          : bestOpenSlotForPlayer(pickedInst || byId.get(pid), myRoster);
         if (slotIdx < 0) return;
 
+        const landedSpin = { ...d.currentSpin };
         const prevRoster = myRoster.slice();
         const nextRoster = myRoster.slice();
-        nextRoster[slotIdx] = { id: pid, ver, tm: d.currentSpin.tm };
+        nextRoster[slotIdx] = { id: pid, ver, tm: landedSpin.tm };
         setRosterForSide(d, mySide, nextRoster);
 
         if (d.opponentMode === 'online') {
@@ -1663,50 +1979,100 @@ export function renderDraftArena(container, state, cb) {
           }
         }
 
-        d.currentSpin = null;
+        const usedArr = mySide === 'B' ? d.usedSpinsB : d.usedSpinsA;
+        if (Array.isArray(usedArr)) usedArr.push(spinKey(landedSpin));
+
         d.searchQuery = '';
         d.posFilter = 'all';
         d.selectedSlotIdx = null;
+        d.swapSource = null;
         d.seriesResult = null;
         d.seriesRunIdx = 0;
 
-        // Opponent response in AI or Hot-Seat mode
+        // Opponent response in AI or Hot-Seat mode (with Snake Shared Pool + Tier-Matched + Tactical AI Reroll!)
         if (d.opponentMode === 'ai' && !d.challengeInfo) {
-          const aiOpen = firstOpenSlot(d.rosterB);
-          if (aiOpen >= 0) {
-            const excl = getAllExcludedIds(d);
-            let aiSpin;
-            let aiPool = [];
-            if (d.spinRule === 'team_year') {
-              aiSpin = pickValidTeamYearSpin(franchises, players, Math.random);
-              aiPool = buildTeamYearCandidatePool(aiSpin.tm, aiSpin.year, franchises, players, excl);
-            } else {
-              const fr = franchises[Math.floor(Math.random() * franchises.length)];
-              aiSpin = { tm: fr.id, year: null };
-              aiPool = buildFranchiseCandidatePool(fr.id, franchises, players, excl);
+          if (d.fairMode === 'snake') {
+            if (!d.snakeRoundDoneFirst) {
+              // User picked 1st on this round (R1, R4, R5) -> AI picks 2nd from the exact same landed pool!
+              const excl = getAllExcludedIds(d);
+              if (firstOpenSlot(d.rosterB) >= 0) {
+                runAiPickFromPool(landedSpin, excl, false);
+              }
             }
-            const move = pickSmartAiDraftMove(d.rosterB, aiPool, byId, {
-              fitWeight: d.fitWeight,
-              ruleset: d.ruleset,
-              lockExactYear: d.spinRule === 'team_year',
-            });
-            if (move) {
-              d.rosterB[move.slotIdx] = { id: move.id, ver: move.ver, tm: aiSpin.tm };
-              d.aiLog.push({
-                tm: aiSpin.tm,
-                year: aiSpin.year || null,
-                pid: move.id,
-                player: move.cand.player,
-                slotIdx: move.slotIdx,
-                grade: move.previewEval.grade.grade,
+            d.snakeRound = (d.snakeRound || 0) + 1;
+            d.snakeRoundDoneFirst = false;
+            d.currentSpin = null;
+          } else {
+            d.currentSpin = null;
+            const aiOpen = firstOpenSlot(d.rosterB);
+            if (aiOpen >= 0) {
+              const excl = getAllExcludedIds(d);
+              let aiSpin = pickNextSpinForSide('B');
+              let aiPool = getPoolForSpin(aiSpin, excl);
+              let move = pickSmartAiDraftMove(d.rosterB, aiPool, byId, {
+                fitWeight: d.fitWeight,
+                ruleset: d.ruleset,
+                lockExactYear: d.spinRule === 'team_year',
               });
+              let aiRerolled = false;
+              if (d.rerollsB > 0 && shouldAiReroll(d.rosterB, move, byId, d.ruleset)) {
+                const prevKey = spinKey(aiSpin);
+                d.rerollsB -= 1;
+                d.rerollUsedB = (d.rerollUsedB || 0) + 1;
+                const altSpin = pickNextSpinForSide('B', prevKey);
+                const altPool = getPoolForSpin(altSpin, excl);
+                const altMove = pickSmartAiDraftMove(d.rosterB, altPool, byId, {
+                  fitWeight: d.fitWeight,
+                  ruleset: d.ruleset,
+                  lockExactYear: d.spinRule === 'team_year',
+                });
+                if (altMove) {
+                  aiSpin = altSpin;
+                  move = altMove;
+                  aiRerolled = true;
+                }
+              }
+              if (move) {
+                if (Array.isArray(d.usedSpinsB)) d.usedSpinsB.push(spinKey(aiSpin));
+                d.rosterB[move.slotIdx] = { id: move.id, ver: move.ver, tm: aiSpin.tm };
+                d.aiLog.push({
+                  tm: aiSpin.tm,
+                  year: aiSpin.year || null,
+                  pid: move.id,
+                  player: move.cand.player,
+                  slotIdx: move.slotIdx,
+                  grade: move.previewEval.grade.grade,
+                  rerolled: aiRerolled,
+                });
+              }
             }
           }
         } else if (d.opponentMode === 'hotseat') {
-          const nextSide = mySide === 'A' ? 'B' : 'A';
-          if (getRosterForSide(d, nextSide).filter(Boolean).length < 5) {
-            d.activeSide = nextSide;
+          if (d.fairMode === 'snake') {
+            if (!d.snakeRoundDoneFirst) {
+              // Keep exact same landed pool open for the second picker!
+              d.snakeRoundDoneFirst = true;
+              const nextSide = mySide === 'A' ? 'B' : 'A';
+              d.activeSide = nextSide;
+              d.currentSpin = { ...landedSpin, side: nextSide };
+            } else {
+              // Both players finished this shared round -> advance snake round!
+              d.snakeRound = (d.snakeRound || 0) + 1;
+              d.snakeRoundDoneFirst = false;
+              d.currentSpin = null;
+              if (d.snakeRound < 5) {
+                d.activeSide = SNAKE_FIRST_ORDER[d.snakeRound];
+              }
+            }
+          } else {
+            d.currentSpin = null;
+            const nextSide = mySide === 'A' ? 'B' : 'A';
+            if (getRosterForSide(d, nextSide).filter(Boolean).length < 5) {
+              d.activeSide = nextSide;
+            }
           }
+        } else {
+          d.currentSpin = null;
         }
 
         cb.rerender();

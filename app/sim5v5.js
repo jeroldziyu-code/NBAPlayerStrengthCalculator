@@ -270,6 +270,62 @@ export function isNaturalForSlot(pos, slot, player = null) {
 }
 
 /**
+ * Unified 3-Tier Positional Fit Evaluator — single source of truth across Spin-Draft Fit Engine,
+ * Candidate Badges, Position Filter Pills, and Auto-Slot selection (zero Bait-and-Switch).
+ *
+ * Tiers:
+ *  - 'natural'  (posFit = 1.00, talentMult = 1.00): Exact season pos matches slot, OR career
+ *               minutes-weighted slotFitBonus >= 14 (>=6% career mins), OR qualified small-ball C
+ *               (PF/F with elite defense >= 1.8 or rpg >= 8.0, e.g. Draymond Green), OR qualified
+ *               point-hub PG (non-C with playmaking >= 2.2 or apg >= 6.5).
+ *  - 'flex'     (posFit = 0.88, talentMult = 0.98): Adjacent 1-position stretch (slotFitBonus >= 6,
+ *               e.g. Curry @ SG, Kawhi @ SG). Mild Structure adjustment; NOT flagged as OOP.
+ *  - 'hard_oop' (posFit = 0.25, talentMult = 0.82): True non-adjacent mismatch (e.g. Curry @ C,
+ *               Westbrook @ PF, Wemby @ SG, Shaq @ PG). Severe Structure + Talent + Grade cap.
+ */
+export function evaluateSlotPositionFit(instOrPlayer, slot) {
+  if (!instOrPlayer || slot === '6TH' || slot === '7TH' || slot === '8TH') {
+    return { tier: 'natural', posFit: 1.0, talentMult: 1.0, bonus: 58, seasonMatch: true };
+  }
+  const player = instOrPlayer.player || instOrPlayer;
+  const seasonPos = String(instOrPlayer.pos || player?.pos || '').toUpperCase().trim();
+  const dims = instOrPlayer.dims || player?.pd || [0, 0, 0, 0, 0];
+  const rpg = Number(instOrPlayer.rpg ?? player?.rpg ?? 0);
+  const apg = Number(instOrPlayer.apg ?? player?.apg ?? 0);
+  const bonus = player ? slotFitBonus(player, slot) : 0;
+
+  // Check exact single-season position label (e.g. 'SF', 'SF-PF', or legacy generic 'G'/'F'/'F-C')
+  const parts = seasonPos.split('-').map((x) => x.trim()).filter(Boolean);
+  let seasonMatch = parts.includes(slot);
+  if (!seasonMatch) {
+    if (slot === 'PG' && seasonPos === 'G' && (apg >= 5.0 || (dims[2] || 0) >= 1.2 || bonus >= 14)) seasonMatch = true;
+    else if (slot === 'SG' && (seasonPos === 'G' || seasonPos === 'G-F' || seasonPos === 'F-G')) seasonMatch = true;
+    else if (slot === 'SF' && (seasonPos === 'F' || seasonPos === 'F-G' || seasonPos === 'G-F')) seasonMatch = true;
+    else if (slot === 'PF' && (seasonPos === 'F' || seasonPos === 'F-C' || seasonPos === 'C-F')) seasonMatch = true;
+    else if (slot === 'C' && (seasonPos === 'C' || seasonPos === 'C-F' || seasonPos === 'F-C')) seasonMatch = true;
+  }
+
+  // Qualified small-ball Center (e.g., Draymond Green, defensive/rebounding PFs)
+  const isSmallBallC = slot === 'C' &&
+    (parts.includes('PF') || seasonPos === 'F' || seasonPos === 'F-C' || seasonPos === 'C-F') &&
+    ((dims[1] || 0) >= 1.8 || (player?.pd?.[1] || 0) >= 1.8 || rpg >= 8.0);
+
+  // Qualified Point-Hub PG (non-Centers with elite playmaking, e.g., LeBron, Luka, Harden, Oscar)
+  const isPointHubPG = slot === 'PG' &&
+    !parts.includes('C') &&
+    seasonPos !== 'C' &&
+    ((dims[2] || 0) >= 2.2 || (player?.pd?.[2] || 0) >= 2.2 || apg >= 6.5);
+
+  if (seasonMatch || bonus >= 14 || isSmallBallC || isPointHubPG) {
+    return { tier: 'natural', posFit: 1.0, talentMult: 1.0, bonus, seasonMatch };
+  }
+  if (bonus >= 6) {
+    return { tier: 'flex', posFit: 0.88, talentMult: 0.98, bonus, seasonMatch: false };
+  }
+  return { tier: 'hard_oop', posFit: 0.25, talentMult: 0.82, bonus, seasonMatch: false };
+}
+
+/**
  * Select the single most authentic starting slot index (0..4 for PG..C) for a player,
  * using minutes-weighted per-season positions via `slotFitBonus` before any fallback.
  */
@@ -347,7 +403,10 @@ export function resolvePlayerInstance(entry, byId, opts = {}) {
       const mp = s[4] || 0;
       const poMp = s[5] || 0;
       const isLiveProvisional = (s[17] || 0) > 0;
-      const effMp = isLiveProvisional ? mp / Math.max(0.15, s[17]) : mp;
+      const projMp = isLiveProvisional ? mp / Math.max(0.15, s[17]) : mp;
+      // Blend actual played minutes with pace-projected minutes for provisional live seasons
+      // so 20–25 game samples cannot bypass Bayesian shrinkage and spike to 100.0 PK!
+      const effMp = isLiveProvisional ? (0.50 * mp + 0.50 * projMp) : mp;
       // Bayesian minutes shrinkage prevents tiny-sample cameos (e.g. 3G/8MP) from spiking to 100.0 PK
       // while leaving legitimate full-season stars (~2,400–3,200 MP) untouched.
       const mpTrust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
@@ -362,8 +421,9 @@ export function resolvePlayerInstance(entry, byId, opts = {}) {
 
       const rawRsZ = s[12] || 0;
       const rsZ = rawRsZ >= 0 ? rawRsZ * mpTrust : rawRsZ * Math.max(0.55, mpTrust);
-      const rawPoZ = poMp > 0 ? (s[14] ?? rawRsZ * 0.85) : rsZ * 0.85;
-      const poZ = poMp > 0 ? (rawPoZ * poTrust + (rsZ * 0.85) * (1 - poTrust)) : rsZ * 0.85;
+      const fallbackPoZ = isLiveProvisional ? Math.min(3.0, rsZ * 0.78) : rsZ * 0.85;
+      const rawPoZ = poMp > 0 ? (s[14] ?? fallbackPoZ) : fallbackPoZ;
+      const poZ = poMp > 0 ? (rawPoZ * poTrust + fallbackPoZ * (1 - poTrust)) : fallbackPoZ;
       const seasonStrength = 0.58 * rsZ + 0.42 * poZ;
       // Map single-season Z (-1.5 .. +4.6) cleanly onto 0..100 scale aligned with Prime-7
       const pkScore = Math.max(12, Math.min(100, 36 + seasonStrength * 14.5));
@@ -437,8 +497,48 @@ export function resolvePlayerInstance(entry, byId, opts = {}) {
   }
 
   // Default: 7-Yr Prime Version (68% Peak-5 + 32% Career)
+  // Harmonize Prime pkScore onto the EXACT same `36 + 14.5 * Z` single-season ruler using
+  // exponentially-weighted top-5 qualified seasons so Prime vs. Single Season is a fair choice!
   const dims = [0, 1, 2, 3, 4].map((d) => 0.68 * (p.pd?.[d] || 0) + 0.32 * (p.cd?.[d] || 0));
-  const bestSeasons = (p.s || []).slice().sort((a, b) => b[12] - a[12]).slice(0, 5);
+  const scoredPrimeSeasons = (p.s || [])
+    .map((r) => {
+      const mp = r[4] || 0;
+      const poMp = r[5] || 0;
+      const isProv = (r[17] || 0) > 0;
+      const projMp = isProv ? mp / Math.max(0.15, r[17]) : mp;
+      const effMp = isProv ? (0.50 * mp + 0.50 * projMp) : mp;
+      const mpTrust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
+      const poTrust = poMp > 0 ? Math.min(1.0, poMp / (poMp + 180)) : 0;
+      const rawRsZ = r[12] || 0;
+      const rsZ = rawRsZ >= 0 ? rawRsZ * mpTrust : rawRsZ * Math.max(0.55, mpTrust);
+      const fbPoZ = isProv ? Math.min(3.0, rsZ * 0.78) : rsZ * 0.85;
+      const rawPoZ = poMp > 0 ? (r[14] ?? fbPoZ) : fbPoZ;
+      const poZ = poMp > 0 ? (rawPoZ * poTrust + fbPoZ * (1 - poTrust)) : fbPoZ;
+      const strength = 0.58 * rsZ + 0.42 * poZ;
+      return { r, strength, effMp };
+    })
+    .sort((a, b) => b.strength - a.strength);
+
+  const qualPrime = scoredPrimeSeasons.filter((x) => x.effMp >= 600);
+  const top5Prime = (qualPrime.length ? qualPrime : scoredPrimeSeasons).slice(0, 5);
+  const bestSeasons = top5Prime.map((x) => x.r);
+
+  const primeWts = [1.0, 0.82, 0.67, 0.55, 0.45];
+  let primePkScore = Math.max(12, basePk);
+  if (top5Prime.length) {
+    let wSum = 0;
+    let sSum = 0;
+    top5Prime.forEach((x, idx) => {
+      const wt = primeWts[idx] ?? 0.40;
+      sSum += x.strength * wt;
+      wSum += wt;
+    });
+    const weightedZ = sSum / (wSum || 1);
+    // Single-season apex has ~0.12–0.20 higher ceiling than a 5-year average, so Prime sits smoothly
+    // within ~2–5 PK of a player's absolute best single year while preserving superior durability/consistency!
+    primePkScore = Math.max(12, Math.min(100, 36 + (weightedZ + 0.14) * 14.5));
+  }
+
   const primePpg = bestSeasons.length ? bestSeasons.reduce((a, r) => a + r[6], 0) / bestSeasons.length : p.ppg;
   const primeRpg = bestSeasons.length ? bestSeasons.reduce((a, r) => a + r[7], 0) / bestSeasons.length : p.rpg;
   const primeApg = bestSeasons.length ? bestSeasons.reduce((a, r) => a + r[8], 0) / bestSeasons.length : p.apg;
@@ -455,7 +555,7 @@ export function resolvePlayerInstance(entry, byId, opts = {}) {
     pos: p.pos,
     tm: '',
     psiCost: clampedPsiCost,
-    pkScore: Math.max(12, basePk),
+    pkScore: primePkScore,
     dims,
     rsZ: (dims[0] + dims[1] + dims[3]) * 0.40,
     poZ: (dims[0] + dims[1] + dims[3]) * 0.40 + poElev * 0.5,

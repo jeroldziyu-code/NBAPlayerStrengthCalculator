@@ -761,6 +761,49 @@ class TestV30PlatformUnification(unittest.TestCase):
             webp_path = ROOT / "app" / "assets" / "portraits" / pid / f"{tms[0]}.webp"
             self.assertTrue(webp_path.exists() and webp_path.stat().st_size > 1500, f"Invalid WebP {webp_path}")
 
+    def test_v31_room_slot_swap_and_team_year_rerolls(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import launch_calculator as lc
+
+        # 1. team_year rooms start with 2 rerolls per side
+        st, created = lc.handle_local_room_api("POST", "", {
+            "action": "create",
+            "mode": "team_year",
+            "turnMode": "simultaneous",
+            "name": "SwapTesterA",
+        })
+        self.assertEqual(st, 200)
+        code, tok_a = created["code"], created["token"]
+        self.assertEqual(created["room"]["sideA"]["rerollsLeft"], 2)
+        self.assertEqual(created["room"]["sideB"]["rerollsLeft"], 2)
+
+        # 2. Draft Curry into C (slot 4) and Shaq into PG (slot 0), then swap PG <-> C (monotonic player-set preserved -> 200!)
+        st, _ = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [None, None, None, None, {"id": "curryst01", "ver": 2016, "tm": "GSW"}],
+        })
+        self.assertEqual(st, 200)
+        st, _ = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "onealsh01", "ver": 2000, "tm": "LAL"}, None, None, None, {"id": "curryst01", "ver": 2016, "tm": "GSW"}],
+        })
+        self.assertEqual(st, 200)
+        st, swapped = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "curryst01", "ver": 2016, "tm": "GSW"}, None, None, None, {"id": "onealsh01", "ver": 2000, "tm": "LAL"}],
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(swapped["room"]["sideA"]["roster"][0]["id"], "curryst01")
+        self.assertEqual(swapped["room"]["sideA"]["roster"][4]["id"], "onealsh01")
+
+        # 3. Replacing an already-drafted player with a different player is STILL blocked (409)!
+        st, blocked = lc.handle_local_room_api("POST", "", {
+            "action": "sync_side", "code": code, "token": tok_a,
+            "roster": [{"id": "jordami01", "ver": 1996, "tm": "CHI"}, None, None, None, {"id": "onealsh01", "ver": 2000, "tm": "LAL"}],
+        })
+        self.assertEqual(st, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

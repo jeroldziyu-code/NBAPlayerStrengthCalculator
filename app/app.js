@@ -4333,17 +4333,30 @@ async function init() {
       } else if (initRoute.draftChal) {
         const decoded = draftMod.decodeChallengePayload(initRoute.draftChal);
         if (decoded) {
+          const cRule = decoded.spinRule || 'franchise';
+          const cRr = cRule === 'team_year' ? 2 : 1;
           STATE.draft.opponentMode = 'ai';
-          STATE.draft.spinRule = decoded.spinRule || 'franchise';
+          STATE.draft.spinRule = cRule;
+          STATE.draft.fairMode = decoded.fairMode === 'random' ? 'random' : 'tiered';
           STATE.draft.ruleset = decoded.ruleset || 'neutral';
           STATE.draft.fitWeight = decoded.fitWeight ?? 0.28;
           STATE.draft.seed = decoded.seed || STATE.draft.seed;
-          STATE.draft.nameA = decoded.nameA || '';
+          STATE.draft.nameA = decoded.fromName || '';
           STATE.draft.rosterA = decoded.rosterA;
           STATE.draft.rosterB = [null, null, null, null, null];
+          STATE.draft.rerollsA = cRr;
+          STATE.draft.rerollsB = cRr;
+          STATE.draft.rerollUsedA = 0;
+          STATE.draft.rerollUsedB = 0;
+          STATE.draft.usedSpinsA = [];
+          STATE.draft.usedSpinsB = [];
+          STATE.draft.lastRerolledKey = '';
+          STATE.draft.tierScheduleA = null;
+          STATE.draft.tierScheduleB = null;
+          STATE.draft.swapSource = null;
           STATE.draft.activeSide = 'B';
           STATE.draft.challengeInfo = {
-            fromName: decoded.nameA || L('Challenger', '挑战者'),
+            fromName: decoded.fromName || L('Challenger', '挑战者'),
             lockedSide: 'A',
             seed: decoded.seed,
           };

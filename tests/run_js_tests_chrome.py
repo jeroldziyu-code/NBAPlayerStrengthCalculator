@@ -50,7 +50,8 @@ import {
 import {
   DYNASTY_SPECS_16, SIM_PRESETS, buildCrossEraLeague, buildHistoricalYearLeague,
   buildPairedDuoMatchup, classifySimulatedRing, computeMatchupOdds, createPlayoffBracket,
-  evaluateTeam8Man, pickPrimarySlotIndex, resolvePlayerInstance, simFullPlayoffs, simulateRegularSeason
+  evaluateSlotPositionFit, evaluateTeam8Man, pickPrimarySlotIndex, resolvePlayerInstance,
+  simFullPlayoffs, simulateRegularSeason
 } from '/app/sim5v5.js';
 import { formatCourtShortName, renderCareerTrajectorySVG, renderDualTrajectorySVG, renderRadarSVG } from '/app/charts.js';
 import { PLAYER_NAME_ZH, playerDisplayName, setLang } from '/app/i18n.js';
@@ -77,9 +78,10 @@ import {
   generateScoutPosterDataUrl, generateTradePosterDataUrl
 } from '/app/shareLab.js';
 import {
-  buildFranchiseCandidatePool, buildTeamYearCandidatePool,
+  buildFranchiseCandidatePool, buildFranchiseTierBuckets, buildTeamYearCandidatePool,
+  buildTeamYearTierBuckets, createSharedSnakeSchedule, createTierSchedule,
   evaluateDraftMatchup, evaluateLineupFit5v5, findRealTeammatePairs,
-  pickSmartAiDraftMove, pickValidTeamYearSpin, simulateDraftPkSeries
+  pickSmartAiDraftMove, pickTieredSpin, pickValidTeamYearSpin, shouldAiReroll, simulateDraftPkSeries
 } from '/app/fitEngine.js';
 import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/views_draft.js';
 import {
@@ -904,6 +906,180 @@ async function runTest(name, fn) {
     const pulse = await (await fetch('/app/data/live_pulse.json')).json();
     const customPulsePng = await generatePulsePosterDataUrl(pulse, { players: db.players.length, seasons: 27506, isCustom: true });
     assert(customPulsePng.startsWith('data:image/png;base64,') && customPulsePng.length > 20000, 'Custom-watermark Pulse poster failed');
+  });
+
+  await runTest('v3.1 Spin-Draft Fairness Overhaul: 3-Tier Positions, Usage/Prime/Provisional, Basketball Truth, Parity & Slot Swap', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const frs = db.meta.franchises || [];
+
+    // 1. Unified 3-Tier Position Fit (zero false OOPs for KD/Ben Wallace/Draymond/LeBron/Duncan/AD/KG/Harden; strict Hard OOP)
+    const checkTier = (pid, ver, slot, expected) => {
+      const inst = resolvePlayerInstance({ id: pid, ver }, byId, { officialBaseline: true });
+      assert(inst, `Missing instance ${pid} ${ver}`);
+      const got = evaluateSlotPositionFit(inst, slot).tier;
+      assert(got === expected, `Expected ${pid}(${ver}) @ ${slot} = ${expected}, got ${got}`);
+    };
+    checkTier('duranke01', 2014, 'SF', 'natural');
+    checkTier('duranke01', 2019, 'PF', 'natural');
+    checkTier('wallabe01', 2004, 'C', 'natural');
+    checkTier('greendr01', 2016, 'C', 'natural');
+    checkTier('jamesle01', 2013, 'SF', 'natural');
+    checkTier('jamesle01', 2020, 'PG', 'natural');
+    checkTier('duncati01', 2003, 'PF', 'natural');
+    checkTier('duncati01', 2003, 'C', 'natural');
+    checkTier('davisan02', 2020, 'C', 'natural');
+    checkTier('garneke01', 2004, 'PF', 'natural');
+    checkTier('hardeja01', 2018, 'PG', 'natural');
+    checkTier('curryst01', 2016, 'SG', 'flex');
+    checkTier('leonaka01', 2019, 'SG', 'flex');
+    checkTier('curryst01', 2016, 'C', 'hard_oop');
+    checkTier('westbru01', 2017, 'PF', 'hard_oop');
+    checkTier('onealsh01', 2000, 'PG', 'hard_oop');
+    checkTier('wembavi01', 2025, 'SG', 'hard_oop');
+
+    // 2. Hard-OOP Enforcement: 0.82x in-slot talent + Fit Cap (<=68 for 1 OOP, <=55 for 2+) + 0-OOP beats 4-OOP at default 28% Fit!
+    const clean5 = [
+      { id: 'curryst01', ver: 2016 }, { id: 'jordami01', ver: 1996 }, { id: 'duranke01', ver: 2014 },
+      { id: 'duncati01', ver: 2003 }, { id: 'wallabe01', ver: 2004 },
+    ];
+    const oneOop5 = [
+      { id: 'wallabe01', ver: 2004 }, { id: 'jordami01', ver: 1996 }, { id: 'duranke01', ver: 2014 },
+      { id: 'duncati01', ver: 2003 }, { id: 'curryst01', ver: 2016 }, // 2 Hard OOPs: Wallace@PG, Curry@C
+    ];
+    const singleOop5 = [
+      { id: 'johnsma02', ver: 1987 }, { id: 'jordami01', ver: 1996 }, { id: 'duranke01', ver: 2014 },
+      { id: 'duncati01', ver: 2003 }, { id: 'curryst01', ver: 2016 }, // 1 Hard OOP: Curry@C
+    ];
+    const evClean = evaluateLineupFit5v5(clean5, byId, 'neutral');
+    const evSingleOop = evaluateLineupFit5v5(singleOop5, byId, 'neutral');
+    const evTwoOop = evaluateLineupFit5v5(oneOop5, byId, 'neutral');
+    assert(evClean.hardOopCount === 0, `Expected 0 Hard OOP on clean5, got ${evClean.hardOopCount}`);
+    assert(evSingleOop.hardOopCount === 1 && evSingleOop.fitIndex <= 68.0, `1-OOP Fit cap broken: count=${evSingleOop.hardOopCount}, fit=${evSingleOop.fitIndex}`);
+    assert(evTwoOop.hardOopCount >= 2 && evTwoOop.fitIndex <= 55.0, `2+-OOP Fit cap broken: count=${evTwoOop.hardOopCount}, fit=${evTwoOop.fitIndex}`);
+    assert(evClean.rawTalent > evTwoOop.rawTalent + 3.0, `0.82x Hard-OOP talent penalty missing: clean=${evClean.rawTalent}, oop=${evTwoOop.rawTalent}`);
+
+    // Forensic Audit Case: Cohesive 0-OOP Blue Squad MUST beat Higher-Individual-Talent 4-OOP Red Chaos Squad at default 28% Fit!
+    const cohesiveBlue = [
+      { id: 'paulch01', ver: 2009 }, { id: 'thompkl01', ver: 2016 }, { id: 'pippesc01', ver: 1996 },
+      { id: 'nowitdi01', ver: 2011 }, { id: 'goberru01', ver: 2021 },
+    ];
+    const chaos4OopRed = [
+      { id: 'onealsh01', ver: 2000 }, // PG (Hard OOP)
+      { id: 'jokicni01', ver: 2023 }, // SG (Hard OOP)
+      { id: 'curryst01', ver: 2016 }, // SF (Hard OOP)
+      { id: 'jamesle01', ver: 2013 }, // PF (natural)
+      { id: 'jordami01', ver: 1996 }, // C (Hard OOP)
+    ];
+    const evBlue = evaluateLineupFit5v5(cohesiveBlue, byId, 'neutral');
+    const evRed = evaluateLineupFit5v5(chaos4OopRed, byId, 'neutral');
+    const mChaos = evaluateDraftMatchup(evBlue, evRed, { fitWeight: 0.28, ruleset: 'neutral' });
+    assert(evRed.hardOopCount === 4, `Expected 4 Hard OOPs on chaosRed, got ${evRed.hardOopCount}`);
+    assert(mChaos.seriesProbA > 0.55, `Cohesive 0-OOP Blue failed to beat 4-OOP Red at 28% Fit! probA=${mChaos.seriesProbA.toFixed(3)}, powA=${mChaos.powerA}, powB=${mChaos.powerB}`);
+
+    // 3. Axis 1 Usage Calibration: 0 false 1-player warning + superstar spread >= 40 vs ball-hog stack
+    const evOne = evaluateLineupFit5v5([{ id: 'jamesle01', ver: 2013 }, null, null, null, null], byId, 'neutral');
+    assert(evOne.axes.usage === 80, `1-player lineup should be neutral usage=80, got ${evOne.axes.usage}`);
+    assert(!evOne.notes.some((n) => /ball-dominance|球权/i.test(n.label)), `False 1-player usage warning: ${JSON.stringify(evOne.notes)}`);
+    const evSuper = evaluateLineupFit5v5([
+      { id: 'curryst01', ver: 2016 }, { id: 'jordami01', ver: 1996 }, { id: 'jamesle01', ver: 2013 },
+      { id: 'duranke01', ver: 2014 }, { id: 'jokicni01', ver: 2023 },
+    ], byId, 'neutral');
+    const evIso = evaluateLineupFit5v5([
+      { id: 'iversal01', ver: 2001 }, { id: 'westbru01', ver: 2017 }, { id: 'hardeja01', ver: 2019 },
+      { id: 'anthoca01', ver: 2013 }, { id: 'onealsh01', ver: 2000 },
+    ], byId, 'neutral');
+    assert(evSuper.axes.usage >= 40, `Compatible superstar usage collapsed to ${evSuper.axes.usage}`);
+    assert(evSuper.axes.usage - evIso.axes.usage >= 15, `Usage axis failed to separate super (${evSuper.axes.usage}) vs ISO stack (${evIso.axes.usage})`);
+
+    // 4. Career Prime Harmonization & Provisional 2026-27 Wemby De-Inflation
+    const mjPrime = resolvePlayerInstance({ id: 'jordami01', ver: 'prime' }, byId, { officialBaseline: true });
+    const mj96 = resolvePlayerInstance({ id: 'jordami01', ver: 1996 }, byId, { officialBaseline: true });
+    assert(mjPrime.pkScore >= 78 && Math.abs(mjPrime.pkScore - mj96.pkScore) <= 10, `MJ Prime PK trap remains: prime=${mjPrime.pkScore} vs 96=${mj96.pkScore}`);
+    const wemby27 = resolvePlayerInstance({ id: 'wembavi01', ver: 2027 }, byId, { officialBaseline: true });
+    assert(wemby27 && wemby27.pkScore < 94, `Provisional '27 Wemby still inflated to ${wemby27?.pkScore}`);
+
+    // 5. Basketball Truth: Rim-Dunkers NOT Stretch Bigs, Pre-1977 NOT non-shooters, Phantom Mid-Season Trades = 0
+    const evBigCheck = evaluateLineupFit5v5([
+      { id: 'havlijo01', ver: 1971 }, { id: 'jonessa01', ver: 1965 }, { id: 'willizi01', ver: 2021 },
+      { id: 'antetgi01', ver: 2020 }, { id: 'duncati01', ver: 2003 },
+    ], byId, 'neutral');
+    assert(evBigCheck.profiled[0].grav >= 0.39, `Pre-1977 Havlicek penalized as non-shooter: grav=${evBigCheck.profiled[0].grav}`);
+    assert(evBigCheck.profiled[1].grav >= 0.39, `Pre-1977 Sam Jones penalized as non-shooter: grav=${evBigCheck.profiled[1].grav}`);
+    assert(evBigCheck.profiled[2].grav <= 0.44, `Zion hallucinated as stretch big: grav=${evBigCheck.profiled[2].grav}`);
+    assert(evBigCheck.profiled[3].grav <= 0.44, `Giannis hallucinated as stretch big: grav=${evBigCheck.profiled[3].grav}`);
+    assert(evBigCheck.profiled[4].grav <= 0.44, `Duncan hallucinated as stretch big: grav=${evBigCheck.profiled[4].grav}`);
+    const evStretch = evaluateLineupFit5v5([
+      { id: 'curryst01', ver: 2016 }, { id: 'thompkl01', ver: 2016 }, { id: 'duranke01', ver: 2017 },
+      { id: 'nowitdi01', ver: 2011 }, { id: 'jokicni01', ver: 2023 },
+    ], byId, 'neutral');
+    assert(evStretch.profiled[3].grav >= 0.72 && evStretch.profiled[4].grav >= 0.72, `True stretch bigs Dirk/Jokic lost gravity: ${evStretch.profiled[3].grav}, ${evStretch.profiled[4].grav}`);
+
+    assert(findRealTeammatePairs([resolvePlayerInstance({ id: 'duranke01', ver: 2023 }, byId), resolvePlayerInstance({ id: 'bridgmi01', ver: 2023 }, byId)]).length === 0, 'Phantom KD<->Mikal Bridges trade detected as teammates!');
+    assert(findRealTeammatePairs([resolvePlayerInstance({ id: 'doncilu01', ver: 2025 }, byId), resolvePlayerInstance({ id: 'davisan02', ver: 2025 }, byId)]).length === 0, 'Phantom Luka<->AD trade detected as teammates!');
+    assert(findRealTeammatePairs([resolvePlayerInstance({ id: 'halibty01', ver: 2022 }, byId), resolvePlayerInstance({ id: 'sabondo01', ver: 2022 }, byId)]).length === 0, 'Phantom Haliburton<->Sabonis trade detected as teammates!');
+    assert(findRealTeammatePairs([resolvePlayerInstance({ id: 'leonaka01', ver: 2019 }, byId), resolvePlayerInstance({ id: 'gasolma01', ver: 2019 }, byId)]).length >= 1, 'Real 2019 TOR deadline teammates Kawhi+Marc Gasol lost!');
+
+    // Verdict exact arithmetic reconciliation & PO Elevation cap [-1.5, +1.5]
+    assert(Math.abs(mChaos.poElevContribA) <= 1.501 && Math.abs(mChaos.poElevContribB) <= 1.501, `PO Elev contrib uncapped: ${mChaos.poElevContribA}, ${mChaos.poElevContribB}`);
+    const checkPowA = (1 - mChaos.fitWeight) * evBlue.rawTalent + mChaos.fitWeight * evBlue.fitIndex + mChaos.poElevContribA + mChaos.counterEdgeA;
+    assert(Math.abs(checkPowA - mChaos.totalPowerA) < 0.25, `Verdict math drift: computed ${checkPowA.toFixed(2)} vs totalPowerA ${mChaos.totalPowerA}`);
+
+    // 6. Fair-Spin Parity Engine (Tiered Buckets + Shared Snake Schedule) + Smart AI GM MIA SF Search + Tactical Reroll
+    const frBuckets = buildFranchiseTierBuckets(frs, db.players);
+    assert(frBuckets.length === 5 && frBuckets.every((b) => b.length >= 4), 'Franchise tier buckets invalid');
+    const tyBuckets = buildTeamYearTierBuckets(frs, db.players);
+    assert(tyBuckets.length === 5 && tyBuckets.every((b) => b.length >= 50), 'TeamYear tier buckets invalid');
+    const sched = createTierSchedule(12345);
+    assert(sched.slice().sort().join(',') === '0,1,2,3,4', `Tier schedule not a 0..4 permutation: ${sched}`);
+    const snake = createSharedSnakeSchedule('franchise', frs, db.players, 54321);
+    assert(snake.length === 5 && new Set(snake.map((x) => x.tm)).size === 5, `Snake schedule invalid: ${JSON.stringify(snake)}`);
+
+    const needSfRoster = [
+      { id: 'curryst01', ver: 2016 }, { id: 'jordami01', ver: 1996 }, null,
+      { id: 'duncati01', ver: 2003 }, { id: 'onealsh01', ver: 2000 },
+    ];
+    const miaPool = buildFranchiseCandidatePool('MIA', frs, db.players, new Set(needSfRoster.filter(Boolean).map((x) => x.id)));
+    const aiMiaMove = pickSmartAiDraftMove(needSfRoster, miaPool, byId, { fitWeight: 0.28, ruleset: 'neutral' });
+    assert(aiMiaMove && aiMiaMove.slotIdx === 2 && aiMiaMove.previewEval.hardOopCount === 0, `AI MIA SF pick caused OOP: ${aiMiaMove?.id}, hardOop=${aiMiaMove?.previewEval?.hardOopCount}`);
+    assert(shouldAiReroll(needSfRoster, { previewEval: { hardOopCount: 1 } }, byId, 'neutral') === true, 'shouldAiReroll failed to trigger on Pick #5 Hard OOP');
+    assert(shouldAiReroll(needSfRoster, { previewEval: { hardOopCount: 0 } }, byId, 'neutral') === false, 'shouldAiReroll falsely triggered on clean Pick #5');
+
+    // 7. DOM Verification: Full 20-Season Dropdown (No 12-Yr Truncation), Pre-Lock Slot Swap, Auditable Verdict & Clean Rule Switch
+    const vHost = document.createElement('div');
+    document.body.appendChild(vHost);
+    const vDraft = createInitialDraftState();
+    vDraft.currentSpin = { tm: 'LAL', year: null, side: 'A', tier: 1 };
+    vDraft.rosterA = [{ id: 'onealsh01', ver: 2000, tm: 'LAL' }, null, null, null, { id: 'curryst01', ver: 2016, tm: 'GSW' }];
+    const vState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: vDraft };
+    const vCb = { rerender: () => renderDraftArena(vHost, vState, vCb), showToast: () => {} };
+    renderDraftArena(vHost, vState, vCb);
+
+    // Kobe dropdown must show ALL 20 LAL seasons + Career Prime (>=21 options!)
+    const kobeSel = vHost.querySelector('.draft-ver-sel[data-pid="bryanko01"]');
+    assert(kobeSel && kobeSel.options.length >= 21, `Kobe dropdown truncated! options=${kobeSel?.options?.length}`);
+
+    // Pre-Lock Slot Swap: swap PG (Shaq, Hard OOP) <-> C (Curry, Hard OOP) -> both become Natural with 0 HARD OOP badges on Team Board!
+    assert(vHost.querySelector('.draft-boards-grid').textContent.includes('HARD OOP'), 'Expected HARD OOP badges on Team Board before swap');
+    vHost.querySelector('[data-swap-side="A"][data-swap-idx="0"]').click();
+    assert(vDraft.swapSource?.idx === 0, 'Slot swap source not selected');
+    vHost.querySelector('[data-swap-side="A"][data-swap-idx="4"]').click();
+    assert(vDraft.rosterA[0].id === 'curryst01' && vDraft.rosterA[4].id === 'onealsh01', 'Slot swap did not exchange PG <-> C!');
+    assert(!vHost.querySelector('.draft-boards-grid').textContent.includes('HARD OOP'), 'HARD OOP badge remained on Team Board after swapping Curry->PG and Shaq->C!');
+
+    // Complete rosters -> Verdict decomposition includes Playoff Elevation, Real Teammate Bonus, Total Match Power
+    vDraft.rosterA = clean5;
+    vDraft.rosterB = cohesiveBlue;
+    vDraft.currentSpin = null;
+    renderDraftArena(vHost, vState, vCb);
+    assert(vHost.textContent.includes('Playoff Elevation') && vHost.textContent.includes('Total Match Power'), 'Auditable Verdict table missing Playoff Elevation / Total Match Power rows');
+
+    // Switching spin rule -> clean reset + 2 rerolls for team_year
+    vHost.querySelector('[data-spinrule="team_year"]').click();
+    assert(vDraft.spinRule === 'team_year' && vDraft.rerollsA === 2 && vDraft.rosterA.every((x) => !x), 'Spin rule switch failed clean reset or 2 rerolls');
+    vHost.querySelector('[data-fairmode="snake"]').click();
+    assert(vDraft.fairMode === 'snake', 'Fair-Spin mode switch to Snake failed');
+    stopDraftTimers();
+    vHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

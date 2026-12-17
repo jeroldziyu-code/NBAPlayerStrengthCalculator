@@ -33,10 +33,23 @@ import {
   buildHistoricalYearLeague,
   buildPairedDuoMatchup,
   classifySimulatedRing,
+  evaluateSlotPositionFit,
   pickPrimarySlotIndex,
   resolvePlayerInstance,
   simulateRegularSeason,
 } from '../app/sim5v5.js';
+import {
+  buildFranchiseCandidatePool,
+  buildFranchiseTierBuckets,
+  buildTeamYearTierBuckets,
+  createSharedSnakeSchedule,
+  createTierSchedule,
+  evaluateDraftMatchup,
+  evaluateLineupFit5v5,
+  findRealTeammatePairs,
+  pickSmartAiDraftMove,
+  shouldAiReroll,
+} from '../app/fitEngine.js';
 import { computeMoversDiffs } from '../app/views_extra.js';
 import { decodeRouteHash, encodeRouteHash } from '../app/router.js';
 import {
@@ -431,4 +444,61 @@ test('v3.0 Detached Essay recalc isolation, clamped psiCost, officialBaseline & 
   assert.equal(dRoom.pillar, 'arena');
   assert.equal(dRoom.tab, 'draft');
   assert.equal(dRoom.draftRoom, 'W8Q4');
+});
+
+test('v3.1 Spin-Draft 5v5 fairness overhaul: 3-tier positions, Usage/Prime/Provisional, basketball truth & parity engine', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+  recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+  const frs = db.meta.franchises || [];
+
+  // 3-tier positions
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'duranke01', ver: 2014 }, byId, { officialBaseline: true }), 'SF').tier, 'natural');
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'wallabe01', ver: 2004 }, byId, { officialBaseline: true }), 'C').tier, 'natural');
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'greendr01', ver: 2016 }, byId, { officialBaseline: true }), 'C').tier, 'natural');
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'curryst01', ver: 2016 }, byId, { officialBaseline: true }), 'SG').tier, 'flex');
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'curryst01', ver: 2016 }, byId, { officialBaseline: true }), 'C').tier, 'hard_oop');
+  assert.equal(evaluateSlotPositionFit(resolvePlayerInstance({ id: 'onealsh01', ver: 2000 }, byId, { officialBaseline: true }), 'PG').tier, 'hard_oop');
+
+  // Hard-OOP fit cap + 0-OOP cohesive beats 4-OOP chaos at default 28% Fit
+  const cohesive = [
+    { id: 'paulch01', ver: 2009 }, { id: 'thompkl01', ver: 2016 }, { id: 'pippesc01', ver: 1996 },
+    { id: 'nowitdi01', ver: 2011 }, { id: 'goberru01', ver: 2021 },
+  ];
+  const chaos = [
+    { id: 'onealsh01', ver: 2000 }, { id: 'jokicni01', ver: 2023 }, { id: 'curryst01', ver: 2016 },
+    { id: 'jamesle01', ver: 2013 }, { id: 'jordami01', ver: 1996 },
+  ];
+  const evBlue = evaluateLineupFit5v5(cohesive, byId, 'neutral');
+  const evRed = evaluateLineupFit5v5(chaos, byId, 'neutral');
+  assert.equal(evRed.hardOopCount, 4);
+  assert.ok(evRed.fitIndex <= 55.0);
+  const m = evaluateDraftMatchup(evBlue, evRed, { fitWeight: 0.28, ruleset: 'neutral' });
+  assert.ok(m.seriesProbA > 0.55);
+  assert.ok(Math.abs(m.poElevContribA) <= 1.501 && Math.abs(m.poElevContribB) <= 1.501);
+
+  // Usage neutral on 1 player + Prime & provisional '27 Wemby calibration
+  const ev1 = evaluateLineupFit5v5([{ id: 'jamesle01', ver: 2013 }, null, null, null, null], byId, 'neutral');
+  assert.equal(ev1.axes.usage, 80);
+  const mjPrime = resolvePlayerInstance({ id: 'jordami01', ver: 'prime' }, byId, { officialBaseline: true });
+  assert.ok(mjPrime.pkScore >= 78);
+  const wemby27 = resolvePlayerInstance({ id: 'wembavi01', ver: 2027 }, byId, { officialBaseline: true });
+  assert.ok(wemby27.pkScore < 94);
+
+  // Phantom traded teammates eliminated + rim-dunkers not stretch bigs
+  assert.equal(findRealTeammatePairs([resolvePlayerInstance({ id: 'duranke01', ver: 2023 }, byId), resolvePlayerInstance({ id: 'bridgmi01', ver: 2023 }, byId)]).length, 0);
+  assert.equal(findRealTeammatePairs([resolvePlayerInstance({ id: 'doncilu01', ver: 2025 }, byId), resolvePlayerInstance({ id: 'davisan02', ver: 2025 }, byId)]).length, 0);
+  assert.equal(findRealTeammatePairs([resolvePlayerInstance({ id: 'halibty01', ver: 2022 }, byId), resolvePlayerInstance({ id: 'sabondo01', ver: 2022 }, byId)]).length, 0);
+  assert.ok(findRealTeammatePairs([resolvePlayerInstance({ id: 'leonaka01', ver: 2019 }, byId), resolvePlayerInstance({ id: 'gasolma01', ver: 2019 }, byId)]).length >= 1);
+
+  // Fair-spin parity & Smart AI GM
+  assert.equal(buildFranchiseTierBuckets(frs, db.players).length, 5);
+  assert.equal(buildTeamYearTierBuckets(frs, db.players).length, 5);
+  assert.equal(createTierSchedule(42).slice().sort().join(','), '0,1,2,3,4');
+  assert.equal(new Set(createSharedSnakeSchedule('franchise', frs, db.players, 99).map((x) => x.tm)).size, 5);
+  const needSf = [{ id: 'curryst01', ver: 2016 }, { id: 'jordami01', ver: 1996 }, null, { id: 'duncati01', ver: 2003 }, { id: 'onealsh01', ver: 2000 }];
+  const miaPool = buildFranchiseCandidatePool('MIA', frs, db.players, new Set(needSf.filter(Boolean).map((x) => x.id)));
+  const move = pickSmartAiDraftMove(needSf, miaPool, byId, { fitWeight: 0.28, ruleset: 'neutral' });
+  assert.ok(move && move.slotIdx === 2 && move.previewEval.hardOopCount === 0);
+  assert.equal(shouldAiReroll(needSf, { previewEval: { hardOopCount: 1 } }, byId, 'neutral'), true);
 });

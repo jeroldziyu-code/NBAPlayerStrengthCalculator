@@ -225,6 +225,7 @@ export default async (req) => {
     for (let attempt = 0; attempt < 6; attempt++) {
       const code = genCode();
       const tokenA = genToken();
+      const initRerolls = body.mode === 'team_year' ? 2 : 1;
       const room = {
         code,
         mode: body.mode === 'team_year' ? 'team_year' : 'franchise',
@@ -242,7 +243,7 @@ export default async (req) => {
           name: sanitizeName(body.name, 'Player A'),
           roster: [null, null, null, null, null],
           spin: null,
-          rerollsLeft: 1,
+          rerollsLeft: initRerolls,
           updatedAt: now,
         },
         sideB: {
@@ -251,7 +252,7 @@ export default async (req) => {
           name: '',
           roster: [null, null, null, null, null],
           spin: null,
-          rerollsLeft: 1,
+          rerollsLeft: initRerolls,
           updatedAt: now,
         },
       };
@@ -287,7 +288,7 @@ export default async (req) => {
             name: sanitizeName(body.name, 'Player B'),
             roster: [null, null, null, null, null],
             spin: null,
-            rerollsLeft: 1,
+            rerollsLeft: room.mode === 'team_year' ? 2 : 1,
             updatedAt: now,
           },
         };
@@ -315,33 +316,37 @@ export default async (req) => {
       const prevRoster = sanitizeRoster(mine.roster);
       const nextRoster = sanitizeRoster(body.roster);
 
-      // 1. Intra-roster uniqueness & monotonic locked-slot guard
+      // 1. Intra-roster uniqueness & monotonic player-set guard (allows PG-C slot swaps, forbids removals/edits!)
       const seenMine = new Set();
+      const prevMap = new Map();
+      for (const p of prevRoster) {
+        if (p) prevMap.set(p.id, p.ver);
+      }
+      const nextMap = new Map();
+      for (const next of nextRoster) {
+        if (!next) continue;
+        if (seenMine.has(next.id)) {
+          return {
+            mutate: false,
+            status: 400,
+            payload: { error: 'Duplicate player within same roster', duplicateId: next.id, room: computeRoomView(room) },
+          };
+        }
+        seenMine.add(next.id);
+        nextMap.set(next.id, next.ver);
+      }
+      for (const [pid, pver] of prevMap.entries()) {
+        if (!nextMap.has(pid) || nextMap.get(pid) !== pver) {
+          return {
+            mutate: false,
+            status: 409,
+            payload: { error: 'Locked draft player cannot be altered or removed', room: computeRoomView(room) },
+          };
+        }
+      }
       let newAdded = 0;
-      for (let i = 0; i < 5; i++) {
-        const prev = prevRoster[i];
-        const next = nextRoster[i];
-        if (prev) {
-          if (!next || next.id !== prev.id || next.ver !== prev.ver) {
-            return {
-              mutate: false,
-              status: 409,
-              payload: { error: 'Locked draft slot cannot be altered', room: computeRoomView(room) },
-            };
-          }
-        } else if (next) {
-          newAdded++;
-        }
-        if (next) {
-          if (seenMine.has(next.id)) {
-            return {
-              mutate: false,
-              status: 400,
-              payload: { error: 'Duplicate player within same roster', duplicateId: next.id, room: computeRoomView(room) },
-            };
-          }
-          seenMine.add(next.id);
-        }
+      for (const pid of nextMap.keys()) {
+        if (!prevMap.has(pid)) newAdded++;
       }
       if (newAdded > 1) {
         return {
@@ -437,10 +442,11 @@ export default async (req) => {
             payload: { error: 'Rematch available once both 5-man lineups finish', room: computeRoomView(room) },
           };
         }
+        const remRerolls = nextRoom.mode === 'team_year' ? 2 : 1;
         nextRoom.seed = crypto.randomInt(1, 1_000_000_000);
         nextRoom.rematchCount = (room.rematchCount || 0) + 1;
-        nextRoom.sideA = { ...room.sideA, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
-        nextRoom.sideB = { ...room.sideB, roster: [null, null, null, null, null], spin: null, rerollsLeft: 1, updatedAt: now };
+        nextRoom.sideA = { ...room.sideA, roster: [null, null, null, null, null], spin: null, rerollsLeft: remRerolls, updatedAt: now };
+        nextRoom.sideB = { ...room.sideB, roster: [null, null, null, null, null], spin: null, rerollsLeft: remRerolls, updatedAt: now };
       }
       return {
         mutate: true,

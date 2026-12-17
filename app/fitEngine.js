@@ -11,15 +11,69 @@
  *  7. Opponent-Aware Tactical Counter Matrix (Switch-Hunting, 5-Out vs Drop, Paint vs Small-Ball)
  */
 
-import { slotFitBonus } from './engine.js';
 import {
   SLOTS_5V5,
+  evaluateSlotPositionFit,
   getRuleset,
-  isNaturalForSlot,
   normalizeSlotEntry,
   resolvePlayerInstance,
 } from './sim5v5.js';
 import { L, playerShortName } from './i18n.js';
+
+// Verified rim-dominant / non-3PT bigs whose high rTS% comes from dunks & paint touch (NOT 3-point spacing)
+const NON_STRETCH_BIG_IDS = new Set([
+  'antetgi01', 'willizi01', 'malonka01', 'duncati01', 'garneke01', 'davisan02',
+  'griffbl01', 'stoudam01', 'sabondo01', 'webbech01', 'brandel01', 'gasolpa01',
+  'adebaba01', 'boozeca01', 'mobleev01', 'rodmade01', 'wallabe01', 'onealsh01',
+  'goberru01', 'mutomdi01', 'howardw01', 'chambwi01', 'russebi01', 'abdulka01',
+  'olajuha01', 'robinda01', 'ewingpa01', 'mournai01', 'barklch01', 'mchalke01',
+  'pettiob01', 'hayesel01', 'malonmo01', 'simmobe01', 'randlju01', 'siakapa01',
+  'allenja01', 'capelca01', 'jordade01', 'drumman01', 'whiteha01', 'mcgeeja01',
+  'mcadobo01', 'reedwi01', 'cowenda01', 'unselwe01', 'thurmna01', 'lanierbo01',
+  'gilmoar01', 'isselda01', 'kampesh01', 'kempsh01', 'kemp01',
+]);
+
+// Verified genuine perimeter stretch bigs (with minimum season year when their 3PT volume materialized)
+const KNOWN_STRETCH_BIG_MIN_YR = {
+  nowitdi01: 2000,
+  jokicni01: 2017,
+  townska01: 2016,
+  porzikr01: 2016,
+  wembavi01: 2024,
+  holmgch01: 2024,
+  embiijo01: 2017,
+  loveke01: 2011,
+  boshch01: 2013,
+  lopezbr01: 2017,
+  horfoal01: 2016,
+  turnemy01: 2018,
+  markkla01: 2018,
+  jacksja02: 2019,
+  wallara01: 2000,
+  lewisra02: 2001,
+  stojape01: 2000,
+  anderry01: 2010,
+  fryech01: 2010,
+  ibakase01: 2014,
+  gallida01: 2010,
+  duranke01: 2008,
+  tatumja01: 2018,
+  birdla01: 1980,
+  jamesle01: 2012,
+  georgpa01: 2013,
+  leonaka01: 2014,
+  morrima02: 2015,
+  morrima03: 2015,
+  portibo01: 2018,
+  reidna01: 2021,
+  vucevni01: 2018,
+  aldrila01: 2020,
+  gasolma01: 2017,
+  okurme01: 2006,
+  bargnan01: 2007,
+  murphtr01: 2005,
+  smithjo03: 2014,
+};
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -53,34 +107,58 @@ function profileStarter(inst, slotIdx) {
 
   // On-Ball Demand (OBD): how much of the possession pie this star naturally consumes
   const obd = clamp(
-    0.32 + 0.25 * Math.max(-0.5, scr) + 0.19 * Math.max(-0.5, ply) + Math.max(0, (inst.ppg - 18) * 0.028),
+    0.28 + 0.19 * Math.max(-0.5, scr) + 0.15 * Math.max(-0.5, ply) + Math.max(0, (inst.ppg - 18) * 0.020),
     0.15,
-    1.45
+    1.25
   );
 
   // Perimeter Gravity / Floor Spacing (0.0 .. 1.0)
-  // Carefully separates true perimeter shooters / stretch bigs from interior dunkers (Shaq/Gobert/Ben Wallace)
-  // and inefficient high-volume slashers (Iverson/Westbrook) using rTS%, era, rebounding/assist signature, and position.
+  // Carefully separates true 3-point stretch bigs (Dirk, Jokić, KAT, Porziņģis, Wemby, Love, Bosh)
+  // from rim-dominant dunkers (Zion, Giannis, Karl Malone, AD, Duncan, Shaq, Gobert) whose high rTS%
+  // comes from paint finishes, and protects pre-1980 perimeter shooters (Havlicek, Sam Jones, Baylor).
+  const pid = inst.id || inst.player?.id || '';
   const rts = inst.rts || 0;
   let grav;
   if (isBig) {
     const isPureCenter = pos === 'C' || pos === 'C-F';
-    const isModernStretchC = isPureCenter && yr >= 2015 && (
-      (inst.apg >= 4.2 && rts >= 2.5) ||                // Point-Center perimeter hubs (Jokić, Sabonis)
-      (inst.ppg >= 18 && reb < 2.15 && rts >= 2.5)      // Modern stretch-5s (KAT, Wemby, Porziņģis, Embiid)
+    const isNonStretchRimBig = NON_STRETCH_BIG_IDS.has(pid);
+    const knownStretchMinYr = KNOWN_STRETCH_BIG_MIN_YR[pid];
+    const isKnownStretch = knownStretchMinYr !== undefined && yr >= knownStretchMinYr;
+
+    const isModernStretchC = !isNonStretchRimBig && isPureCenter && (
+      isKnownStretch ||
+      (yr >= 2016 && inst.apg >= 5.2 && rts >= 2.8) ||
+      (yr >= 2017 && inst.ppg >= 14 && reb < 1.80 && rts >= 2.0)
     );
-    const isStretchPF = !isPureCenter && yr >= 1998 && inst.ppg >= 14.5 && rts >= 1.8 && (reb < 2.35 || rts >= 4.5);
+    const isStretchPF = !isNonStretchRimBig && !isPureCenter && (
+      isKnownStretch ||
+      (yr >= 2015 && inst.ppg >= 13.0 && rts >= 2.2 && reb < 1.35) ||
+      (yr >= 2004 && inst.ppg >= 15.0 && rts >= 3.2 && reb < 0.95)
+    );
+
     if (isModernStretchC) {
-      grav = clamp(0.56 + Math.min(0.28, rts * 0.025) + (inst.apg >= 6 ? 0.08 : 0), 0.56, 0.88);
+      grav = clamp(0.58 + Math.min(0.28, rts * 0.028) + (inst.apg >= 6 ? 0.06 : 0), 0.58, 0.88);
     } else if (isStretchPF) {
-      grav = clamp(0.46 + Math.min(0.38, rts * 0.048) + (yr >= 2010 ? 0.08 : 0), 0.48, 0.88);
+      grav = clamp(0.56 + Math.min(0.32, rts * 0.042) + (yr >= 2010 ? 0.05 : 0), 0.56, 0.88);
+    } else if (isNonStretchRimBig && !isPureCenter && (inst.ppg >= 18 || inst.apg >= 3.5)) {
+      // Elite paint/midrange PFs (Giannis, Zion, Malone, Duncan, KG, AD, Webber): real midrange/attack gravity,
+      // capped cleanly at 0.44 so they NEVER falsely trigger the 3-point Stretch-Big unlock (>= 0.58)!
+      grav = clamp(0.26 + Math.min(0.14, Math.max(0, rts) * 0.022) + (inst.apg >= 4.0 ? 0.04 : 0), 0.24, 0.44);
     } else {
-      // Classic interior post/rim-running bigs (Shaq, Wilt, Kareem, Ben Wallace, Gobert, Duncan, Hakeem)
+      // Classic interior post/rim-running bigs (Shaq, Wilt, Kareem, Ben Wallace, Gobert, Hakeem)
       grav = clamp(0.10 + (yr >= 2000 && !isPureCenter && inst.ppg >= 15 ? 0.16 : 0) + (inst.apg >= 3.5 && yr >= 2000 ? 0.06 : 0), 0.08, 0.34);
     }
+  } else if (yr < 1980) {
+    // Pre-3PT era guards & wings (West, Oscar, Havlicek, Sam Jones, Baylor, Rick Barry, Maravich):
+    // Evaluate relative to pre-1980 mid-range perimeter spacing so elite shooters are never tagged NON-SHOOTER!
+    grav = 0.36 + rts * 0.055;
+    if (inst.ppg >= 17 && rts >= -0.5) grav = Math.max(grav, 0.39);
+    if (rts >= 3.0) grav += 0.12;
+    if (rts < -2.0) grav -= (-2.0 - rts) * 0.06;
+    grav = clamp(grav, 0.20, 0.78);
   } else {
-    // Guards & Wings: spacing is anchored by efficiency above league average (rTS%) + 3PT era, NOT raw usage
-    const eraBase = yr >= 2013 ? 0.42 : yr >= 1995 ? 0.34 : yr >= 1980 ? 0.24 : 0.16;
+    // Modern & 3PT-Era Guards & Wings: anchored by efficiency above league average (rTS%) + 3PT era
+    const eraBase = yr >= 2013 ? 0.42 : yr >= 1995 ? 0.34 : 0.28;
     grav = eraBase + rts * 0.068;
     if (rts >= 4.5 && yr >= 1990) grav += 0.14;
     if (rts >= 7.5 && yr >= 2000) grav += 0.10;
@@ -90,19 +168,19 @@ function profileStarter(inst, slotIdx) {
   }
 
   // Off-Ball Scalability (OBS): how cleanly this star scales WITHOUT dominating the basketball
+  // High-efficiency shooters & connective passers scale far better off-ball than low-rTS% ISO volume scorers
   const obs = clamp(
-    0.34 + grav * 0.56 + (def >= 1.2 ? 0.14 : 0) - Math.max(0, obd - 0.85) * 0.58 + (rts >= 4.5 && !isBig ? 0.14 : 0),
+    0.38 + grav * 0.52 + (def >= 1.2 ? 0.14 : 0) - Math.max(0, obd - 0.92) * 0.42 + (rts >= 4.0 ? 0.14 : 0) - (rts < 1.0 && scr >= 1.8 ? 0.16 : 0),
     0.10,
     1.25
   );
 
-  // Exact Positional Authenticity score for assigned slot (0..1)
+  // Unified 3-Tier Positional Authenticity score for assigned slot (single source of truth!)
   const slot = SLOTS_5V5[slotIdx];
-  const natural = isNaturalForSlot(inst.pos, slot, inst.player);
-  const bonus = inst.player ? slotFitBonus(inst.player, slot) : 0;
-  let posFit = 1.0;
-  if (!natural) posFit = bonus > -50 ? 0.58 : 0.22;
-  else if (bonus < 0) posFit = 0.84;
+  const posEval = evaluateSlotPositionFit(inst, slot);
+  const posFit = posEval.posFit;
+  const posTier = posEval.tier;
+  const slotTalentMult = posEval.talentMult;
 
   return {
     inst,
@@ -119,6 +197,8 @@ function profileStarter(inst, slotIdx) {
     grav,
     obs,
     posFit,
+    posTier,
+    slotTalentMult,
     isSpacer: grav >= 0.60,
     isNonShooter: grav < 0.35,
     isSlasher: !isBig && scr >= 1.8 && grav < 0.58,
@@ -127,33 +207,41 @@ function profileStarter(inst, slotIdx) {
 
 /**
  * Detect real historical teammates from p.s ([year, ph, team, ...]).
+ * Excludes phantom traded-for-each-other pairs where BOTH players have multi-team '/' rows
+ * in the exact same year (e.g., KD <-> Mikal Bridges '23, Luka <-> AD '25, Harden <-> Simmons '22).
  */
 export function findRealTeammatePairs(starters) {
   const valid = starters.filter((x) => x && x.player && Array.isArray(x.player.s));
   const pairs = [];
-  const teamYearSets = valid.map((x) => {
-    const s = new Set();
+  // Map each player to `Map<"YYYY_TM", boolean isTradedRow>`
+  const teamYearMaps = valid.map((x) => {
+    const m = new Map();
     for (const row of x.player.s) {
       const rawTm = String(row[2] || '').toUpperCase();
       if (!rawTm) continue;
+      const isTraded = rawTm.includes('/');
       for (const tm of rawTm.split('/')) {
         if (tm && !['TOT', '2TM', '3TM', '4TM'].includes(tm)) {
-          s.add(`${row[0]}_${tm}`);
+          const key = `${row[0]}_${tm}`;
+          // If player also has a clean non-traded entry for this key, prefer false
+          m.set(key, m.has(key) ? (m.get(key) && isTraded) : isTraded);
         }
       }
     }
-    return s;
+    return m;
   });
 
   for (let i = 0; i < valid.length; i++) {
     for (let j = i + 1; j < valid.length; j++) {
       let shared = null;
       let sharedCnt = 0;
-      for (const k of teamYearSets[i]) {
-        if (teamYearSets[j].has(k)) {
-          sharedCnt++;
-          if (!shared || k > shared) shared = k;
-        }
+      for (const [k, tradedI] of teamYearMaps[i].entries()) {
+        if (!teamYearMaps[j].has(k)) continue;
+        const tradedJ = teamYearMaps[j].get(k);
+        // Block phantom traded-for-each-other matches when BOTH players changed teams mid-season!
+        if (tradedI && tradedJ) continue;
+        sharedCnt++;
+        if (!shared || k > shared) shared = k;
       }
       if (sharedCnt > 0) {
         const [yr, tm] = shared.split('_');
@@ -206,6 +294,8 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
       styleTags: [],
       teamDims: [0, 0, 0, 0, 0],
       poElevAvg: 0,
+      hardOopCount: 0,
+      flexCount: 0,
     };
   }
 
@@ -222,36 +312,42 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
   const fillRatio = active.length / 5;
 
   // --- AXIS 1: USAGE PIE & OFF-BALL SCALABILITY (0..100) ---
-  const totObd = active.reduce((s, x) => s + x.obd, 0) / fillRatio;
+  // Re-calibrated threshold (4.50) & efficiency-aware off-ball scaling give a realistic 35..95 spread:
+  // balanced 1-2 star + 3&D squads score ~90+, compatible high-efficiency superteams ~70-78,
+  // and redundant low-efficiency ISO stacks drop to ~30-45 (zero 1-player warning!).
   const avgObs = active.reduce((s, x) => s + x.obs, 0) / active.length;
-  const isoStars = active.filter((x) => x.obd >= 0.96 && x.obs < 0.62);
-  let usageScore = 82;
-  if (totObd > 3.55) {
-    const excess = totObd - 3.55;
-    const rawTax = 16.5 * Math.pow(excess, 1.45) * rsCfg.usageTaxMult;
-    // High off-ball scalability dampens ball-dominance clash
-    const damp = clamp(1.15 - (avgObs - 0.55) * 0.55, 0.52, 1.25);
-    const tax = rawTax * damp;
-    usageScore -= tax;
-    if (tax >= 5) pushNote('Ball-dominance overlap ("only one ball")', '高球权单打重叠（球权分配拥挤）', -tax * 0.28);
-  } else if (complete && totObd < 2.25) {
-    const def = 2.25 - totObd;
-    const pen = 18 * def;
-    usageScore -= pen;
-    if (pen >= 5) pushNote('Low on-ball shot creation', '自主持球进攻开发不足', -pen * 0.25);
-  }
-  if (isoStars.length >= 2) {
-    const isoTax = (isoStars.length - 1) * 7.5 * rsCfg.usageTaxMult;
-    usageScore -= isoTax;
-    pushNote(`${isoStars.length} ball-dominant ISO scorers clash`, `${isoStars.length} 名重持球单打手球权冲突`, -isoTax * 0.25);
-  }
-  const offBallStars = active.filter((x) => x.obs >= 0.84 && x.scr >= 1.2);
-  const engines = active.filter((x) => x.obd >= 0.88 && x.ply >= 1.2);
-  if (engines.length >= 1 && offBallStars.length >= 2) {
-    usageScore += 11;
-    pushNote('Seamless engine + off-ball scaling', '持球引擎 × 无球射手丝滑兼容', +3.2);
-  } else if (engines.length >= 1 && offBallStars.length === 1) {
-    usageScore += 5;
+  const isoStars = active.filter((x) => x.obd >= 0.90 && x.obs < 0.62);
+  const offBallStars = active.filter((x) => x.obs >= 0.80 && x.scr >= 1.2);
+  const engines = active.filter((x) => x.obd >= 0.84 && x.ply >= 1.2);
+  let usageScore = 80;
+  if (active.length >= 2) {
+    const totObd = active.reduce((s, x) => s + x.obd, 0) / fillRatio;
+    usageScore = 84;
+    if (totObd > 4.50) {
+      const excess = totObd - 4.50;
+      const rawTax = 13.0 * Math.pow(excess, 1.24) * rsCfg.usageTaxMult;
+      // High off-ball scalability dampens ball-dominance clash; low-OBS stacks take amplified hit
+      const damp = clamp(1.22 - (avgObs - 0.48) * 0.92, 0.45, 1.30);
+      const tax = rawTax * damp;
+      usageScore -= tax;
+      if (tax >= 6.5) pushNote('Ball-dominance overlap ("only one ball")', '高球权单打重叠（球权分配拥挤）', -tax * 0.28);
+    } else if (complete && totObd < 2.25) {
+      const def = 2.25 - totObd;
+      const pen = 18 * def;
+      usageScore -= pen;
+      if (pen >= 5) pushNote('Low on-ball shot creation', '自主持球进攻开发不足', -pen * 0.25);
+    }
+    if (isoStars.length >= 2) {
+      const isoTax = (isoStars.length - 1) * 11.5 * rsCfg.usageTaxMult;
+      usageScore -= isoTax;
+      pushNote(`${isoStars.length} ball-dominant ISO scorers clash`, `${isoStars.length} 名重持球单打手球权冲突`, -isoTax * 0.28);
+    }
+    if (engines.length >= 1 && offBallStars.length >= 2) {
+      usageScore += 11;
+      pushNote('Seamless engine + off-ball scaling', '持球引擎 × 无球射手丝滑兼容', +3.2);
+    } else if (engines.length >= 1 && offBallStars.length === 1) {
+      usageScore += 5;
+    }
   }
   usageScore = clamp(usageScore, 15, 100);
 
@@ -332,13 +428,23 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
 
   // --- AXIS 5: POSITIONAL AUTHENTICITY & GLASS BALANCE (0..100) ---
   const avgPosFit = active.reduce((s, x) => s + x.posFit, 0) / active.length;
-  const oopCount = active.filter((x) => x.posFit < 0.7).length;
+  const hardOopCount = active.filter((x) => x.posTier === 'hard_oop').length;
+  const flexCount = active.filter((x) => x.posTier === 'flex').length;
   const maxReb = Math.max(...active.map((x) => x.reb));
   const avgReb = active.reduce((s, x) => s + x.reb, 0) / active.length;
-  let structScore = avgPosFit * 84 + clamp(maxReb, -0.5, 3.0) * 5.2 + avgReb * 3.5;
-  if (oopCount > 0) {
-    structScore -= oopCount * 10;
-    pushNote(`${oopCount} out-of-position slot${oopCount > 1 ? 's' : ''}`, `${oopCount} 个位置存在强行错位`, -oopCount * 2.6);
+  let structScore = avgPosFit * 86 + clamp(maxReb, -0.5, 3.0) * 5.0 + avgReb * 3.2;
+  if (flexCount > 0) {
+    structScore -= flexCount * 3;
+  }
+  if (hardOopCount > 0) {
+    structScore -= hardOopCount * 18;
+    pushNote(
+      `${hardOopCount} severe out-of-position slot${hardOopCount > 1 ? 's' : ''} (0.82× in-slot impact)`,
+      `${hardOopCount} 个严重错位（削弱位置战力与适配上限）`,
+      -hardOopCount * 5.2
+    );
+  } else if (flexCount > 0 && complete) {
+    pushNote(`${flexCount} adjacent flex slot${flexCount > 1 ? 's' : ''}`, `${flexCount} 个相邻位置客串（轻微适应成本）`, -flexCount * 0.9);
   } else if (complete) {
     pushNote('Authentic 5-position roster structure', '五位置完全自然契合', +1.8);
   }
@@ -360,8 +466,8 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
     );
   }
 
-  // Weighted Fit Index (0..100)
-  const fitIndex = clamp(
+  // Weighted Fit Index (0..100) + Hard-OOP Fit Ceiling Guard (no more Curry @ C Grade A!)
+  let fitIndex = clamp(
     0.26 * usageScore +
     0.22 * spacingScore +
     0.22 * defScore +
@@ -371,14 +477,19 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
     12,
     100
   );
+  if (hardOopCount >= 2) fitIndex = Math.min(fitIndex, 55.0);
+  else if (hardOopCount === 1) fitIndex = Math.min(fitIndex, 68.0);
 
-  // Raw Individual Talent Index (0..100)
+  // Effective Individual Talent Index (0..100) — applies 0.82x in-slot penalty on Hard OOPs!
   const teamDims = [0, 0, 0, 0, 0];
   for (let d = 0; d < 5; d++) {
-    teamDims[d] = active.reduce((s, x) => s + (x.inst.dims[d] || 0), 0) / active.length;
+    teamDims[d] = active.reduce((s, x) => {
+      const v = x.inst.dims[d] || 0;
+      return s + (v > 0 ? v * x.slotTalentMult : v);
+    }, 0) / active.length;
   }
-  const avgPk = active.reduce((s, x) => s + x.inst.pkScore, 0) / active.length;
-  const avgPsi = active.reduce((s, x) => s + x.inst.psiCost, 0) / active.length;
+  const avgPk = active.reduce((s, x) => s + x.inst.pkScore * x.slotTalentMult, 0) / active.length;
+  const avgPsi = active.reduce((s, x) => s + x.inst.psiCost * x.slotTalentMult, 0) / active.length;
   const dm = rsCfg.dimMult;
   const dmSum = 0.28 * dm[0] + 0.26 * dm[1] + 0.14 * dm[2] + 0.21 * dm[3] + 0.11 * dm[4];
   const skillBoost = ((0.28 * dm[0] * teamDims[0] + 0.26 * dm[1] * teamDims[1] + 0.14 * dm[2] * teamDims[2] + 0.21 * dm[3] * teamDims[3] + 0.11 * dm[4] * teamDims[4]) / dmSum) * 5.8;
@@ -420,6 +531,8 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
     rimAnchor,
     spacersCount: spacers.length,
     nonShootersCount: nonShooters.length,
+    hardOopCount,
+    flexCount,
   };
 }
 
@@ -515,8 +628,16 @@ export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset =
   }
 
   const counterScale = 0.55 + 1.65 * wFit;
-  const totalPowerA = wTal * evalA.rawTalent + wFit * evalA.fitIndex + evalA.poElevAvg * 2.8 + Math.max(0, counterDeltaA) * counterScale;
-  const totalPowerB = wTal * evalB.rawTalent + wFit * evalB.fitIndex + evalB.poElevAvg * 2.8 + Math.max(0, -counterDeltaA) * counterScale;
+  // Cap PO Elevation bonus at ±1.5 so pre-1977 legends (with missing pre-77 PO data -> 0) aren't unfairly handicapped
+  const poElevContribA = clamp(evalA.poElevAvg * 2.8, -1.5, 1.5);
+  const poElevContribB = clamp(evalB.poElevAvg * 2.8, -1.5, 1.5);
+  const counterPosA = counters.filter((c) => c.side === 'A').reduce((s, c) => s + Math.abs(c.val), 0);
+  const counterPosB = counters.filter((c) => c.side === 'B').reduce((s, c) => s + Math.abs(c.val), 0);
+  const counterEdgeA = Math.max(0, counterDeltaA) * counterScale;
+  const counterEdgeB = Math.max(0, -counterDeltaA) * counterScale;
+
+  const totalPowerA = wTal * evalA.rawTalent + wFit * evalA.fitIndex + poElevContribA + counterEdgeA;
+  const totalPowerB = wTal * evalB.rawTalent + wFit * evalB.fitIndex + poElevContribB + counterEdgeB;
   const diffA = totalPowerA - totalPowerB;
 
   const pGameA = 1.0 / (1.0 + Math.exp(-diffA / 7.4));
@@ -538,7 +659,14 @@ export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset =
     totalPowerA: Number(totalPowerA.toFixed(1)),
     totalPowerB: Number(totalPowerB.toFixed(1)),
     diffA: Number(diffA.toFixed(2)),
+    poElevContribA: Number(poElevContribA.toFixed(1)),
+    poElevContribB: Number(poElevContribB.toFixed(1)),
+    counterScale: Number(counterScale.toFixed(2)),
     counterDeltaA: Number(counterDeltaA.toFixed(1)),
+    counterEdgeA: Number(counterEdgeA.toFixed(1)),
+    counterEdgeB: Number(counterEdgeB.toFixed(1)),
+    counterPosA: Number(counterPosA.toFixed(1)),
+    counterPosB: Number(counterPosB.toFixed(1)),
     counters: counters.sort((a, b) => Math.abs(b.val) - Math.abs(a.val)).slice(0, 5),
     pGameA,
     seriesProbA,
@@ -559,7 +687,7 @@ export function simulateDraftPkSeries(evalA, evalB, matchup, seed = Date.now()) 
   const starPerfA = evalA.starters.map((inst) => ({ inst, pts: 0, reb: 0, ast: 0, imp: 0 }));
   const starPerfB = evalB.starters.map((inst) => ({ inst, pts: 0, reb: 0, ast: 0, imp: 0 }));
 
-  const boxGen = (list, won, teamPts) => {
+  const boxGen = (list, won, teamPts, oppPts) => {
     const starterPtsBudget = teamPts * 0.78;
     const rawW = list.map((r) => Math.max(6, r.inst.ppg) * (0.85 + rng() * 0.30));
     const sumW = rawW.reduce((a, b) => a + b, 0) || 1;
@@ -568,7 +696,10 @@ export function simulateDraftPkSeries(evalA, evalB, matchup, seed = Date.now()) 
       const pts = Math.max(4, Math.min(44, Math.round((rawW[idx] / sumW) * starterPtsBudget)));
       const reb = Math.max(1, Math.round(r.inst.rpg * (0.78 + rng() * 0.44)));
       const ast = Math.max(0, Math.round(r.inst.apg * (0.75 + rng() * 0.5)));
-      const imp = pts + reb * 1.15 + ast * 1.45 + (r.inst.dims[1] || 0) * 2.2 + (won ? 3 : 0);
+      // Fair defensive anchor credit so Ben Wallace / Russell / Hakeem / KG / Draymond can win Game Star & Series MVP!
+      const defZ = r.inst.dims[1] || 0;
+      const defImpact = Math.max(0, defZ) * 4.8 + Math.min(0, defZ) * 1.5 + (won && oppPts <= 104 && defZ >= 1.9 ? 2.8 : 0);
+      const imp = pts + reb * 1.15 + ast * 1.45 + defImpact + (won ? 3 : 0);
       r.pts += pts; r.reb += reb; r.ast += ast; r.imp += imp;
       if (!best || imp > best.imp) best = { name: r.inst.n, ver: r.inst.verLabel, pts, reb, ast, imp };
     });
@@ -585,8 +716,8 @@ export function simulateDraftPkSeries(evalA, evalB, matchup, seed = Date.now()) 
     const loseScore = winScore - margin;
     const scoreA = aWon ? winScore : loseScore;
     const scoreB = aWon ? loseScore : winScore;
-    const topA = boxGen(starPerfA, aWon, scoreA);
-    const topB = boxGen(starPerfB, !aWon, scoreB);
+    const topA = boxGen(starPerfA, aWon, scoreA, scoreB);
+    const topB = boxGen(starPerfB, !aWon, scoreB, scoreA);
     games.push({
       game: g,
       winner: aWon ? 'A' : 'B',
@@ -633,7 +764,8 @@ function rowMatchesCodes(row, codes) {
 function shrunkSeasonRsZ(row) {
   const mp = row?.[4] || 0;
   const lp = row?.[17] || 0;
-  const effMp = lp > 0 ? mp / Math.max(0.15, lp) : mp;
+  const projMp = lp > 0 ? mp / Math.max(0.15, lp) : mp;
+  const effMp = lp > 0 ? (0.50 * mp + 0.50 * projMp) : mp;
   const trust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
   const rawZ = row?.[12] || 0;
   return rawZ >= 0 ? rawZ * trust : rawZ * Math.max(0.55, trust);
@@ -652,7 +784,8 @@ export function buildFranchiseCandidatePool(franchiseId, franchises, players, ex
     // Prefer legitimate rotation/star seasons (>=650 eff MP) so tiny-sample cameos never hijack default bestYear
     const qualified = matchedSeasons.filter((r) => {
       const lp = r[17] || 0;
-      const effMp = lp > 0 ? (r[4] || 0) / Math.max(0.15, lp) : (r[4] || 0);
+      const projMp = lp > 0 ? (r[4] || 0) / Math.max(0.15, lp) : (r[4] || 0);
+      const effMp = lp > 0 ? (0.50 * (r[4] || 0) + 0.50 * projMp) : (r[4] || 0);
       return effMp >= 650;
     });
     const pickPool = qualified.length ? qualified : matchedSeasons;
@@ -694,31 +827,161 @@ export function buildTeamYearCandidatePool(franchiseId, year, franchises, player
   return cands;
 }
 
-export function pickValidTeamYearSpin(franchises, players, rng = Math.random) {
+export function pickValidTeamYearSpin(franchises, players, rng = Math.random, excludeKeys = new Set()) {
   // Pick a random franchise and a year in [1977..2027] where that franchise had >= 5 real players!
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 60; attempt++) {
     const fr = franchises[Math.floor(rng() * franchises.length)];
     const yr = 1977 + Math.floor(rng() * 51);
+    const key = `${fr.id}_${yr}`;
+    if (excludeKeys.has(key)) continue;
     const pool = buildTeamYearCandidatePool(fr.id, yr, franchises, players);
     if (pool.length >= 5) return { tm: fr.id, year: yr };
   }
   return { tm: 'LAL', year: 2001 };
 }
 
+/* ===================================================
+   FAIR-SPIN PARITY BUCKETS (TIER-MATCHED & SNAKE SHARED WHEEL)
+   =================================================== */
+let cachedFranchiseTiers = null;
+let cachedTeamYearTiers = null;
+
+export function buildFranchiseTierBuckets(franchises, players) {
+  if (cachedFranchiseTiers && cachedFranchiseTiers.nFr === franchises.length && cachedFranchiseTiers.nPl === players.length) {
+    return cachedFranchiseTiers.buckets;
+  }
+  const scored = franchises.map((fr) => {
+    const pool = buildFranchiseCandidatePool(fr.id, franchises, players);
+    const top5 = pool.slice(0, 5);
+    const avgTop5Psi = top5.length
+      ? top5.reduce((s, c) => s + (Array.isArray(c.player.pa) ? c.player.pa[0] : (c.player._psi || 20)), 0) / top5.length
+      : 15;
+    return { id: fr.id, score: avgTop5Psi };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const buckets = [[], [], [], [], []];
+  const perTier = Math.max(1, Math.ceil(scored.length / 5));
+  scored.forEach((item, idx) => {
+    const ti = Math.min(4, Math.floor(idx / perTier));
+    buckets[ti].push({ tm: item.id, year: null, tier: ti + 1 });
+  });
+  cachedFranchiseTiers = { nFr: franchises.length, nPl: players.length, buckets };
+  return buckets;
+}
+
+export function buildTeamYearTierBuckets(franchises, players) {
+  if (cachedTeamYearTiers && cachedTeamYearTiers.nFr === franchises.length && cachedTeamYearTiers.nPl === players.length) {
+    return cachedTeamYearTiers.buckets;
+  }
+  // Single O(seasons) sweep indexing every valid (canonicalFranchise, year) >= 1977
+  const codeToCanon = new Map();
+  for (const fr of franchises) {
+    codeToCanon.set(fr.id, fr.id);
+    for (const c of fr.codes || []) codeToCanon.set(String(c).toUpperCase(), fr.id);
+  }
+  const map = new Map();
+  for (const p of players) {
+    for (const r of p.s || []) {
+      const yr = r[0];
+      if (yr < 1977 || yr > 2027) continue;
+      const raw = String(r[2] || '').toUpperCase();
+      if (!raw) continue;
+      const z = shrunkSeasonRsZ(r);
+      const seenHere = new Set();
+      for (const part of raw.split('/')) {
+        const canon = codeToCanon.get(part);
+        if (!canon || seenHere.has(canon)) continue;
+        seenHere.add(canon);
+        const key = `${canon}_${yr}`;
+        let arr = map.get(key);
+        if (!arr) { arr = []; map.set(key, arr); }
+        arr.push(z);
+      }
+    }
+  }
+  const valid = [];
+  for (const [key, zs] of map.entries()) {
+    if (zs.length < 5) continue;
+    zs.sort((a, b) => b - a);
+    const avg5 = (zs[0] + zs[1] + zs[2] + zs[3] + zs[4]) / 5;
+    const [tm, yrStr] = key.split('_');
+    valid.push({ tm, year: Number(yrStr), score: avg5 });
+  }
+  valid.sort((a, b) => b.score - a.score);
+  const buckets = [[], [], [], [], []];
+  const n = valid.length || 1;
+  valid.forEach((item, idx) => {
+    const ti = Math.min(4, Math.floor((idx * 5) / n));
+    buckets[ti].push({ tm: item.tm, year: item.year, tier: ti + 1 });
+  });
+  cachedTeamYearTiers = { nFr: franchises.length, nPl: players.length, buckets };
+  return buckets;
+}
+
+export function createTierSchedule(seed) {
+  const rng = seededRng(seed);
+  const arr = [0, 1, 2, 3, 4];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function pickTieredSpin(spinRule, tierIdx, franchises, players, rng = Math.random, excludeKeys = new Set()) {
+  const buckets = spinRule === 'team_year'
+    ? buildTeamYearTierBuckets(franchises, players)
+    : buildFranchiseTierBuckets(franchises, players);
+  const ti = clamp(Number(tierIdx || 0), 0, 4);
+  const bucket = buckets[ti] || [];
+  const filtered = bucket.filter((x) => !excludeKeys.has(spinRule === 'team_year' ? `${x.tm}_${x.year}` : x.tm));
+  const pool = filtered.length ? filtered : bucket;
+  if (!pool.length) {
+    return spinRule === 'team_year'
+      ? { ...pickValidTeamYearSpin(franchises, players, rng, excludeKeys), tier: ti + 1 }
+      : { tm: franchises[0]?.id || 'LAL', year: null, tier: ti + 1 };
+  }
+  const picked = pool[Math.floor(rng() * pool.length)];
+  return { tm: picked.tm, year: picked.year, tier: picked.tier };
+}
+
+export function createSharedSnakeSchedule(spinRule, franchises, players, seed) {
+  const rng = seededRng((seed ^ 0x51a7e) >>> 0);
+  const tiers = createTierSchedule(seed);
+  const used = new Set();
+  return tiers.map((ti) => {
+    const spin = pickTieredSpin(spinRule, ti, franchises, players, rng, used);
+    used.add(spinRule === 'team_year' ? `${spin.tm}_${spin.year}` : spin.tm);
+    return spin;
+  });
+}
+
 /**
- * Smart Fit-Aware AI GM Bot: evaluates candidate × open-slot combinations by incremental
- * `wTal * Talent + wFit * FitIndex` so the AI genuinely builds cohesive championship lineups!
+ * Smart Fit-Aware AI GM Bot: evaluates top 25 candidates + best natural player per open slot
+ * across open slots by incremental `wTal * Talent + wFit * FitIndex` so AI builds authentic lineups!
  */
 export function pickSmartAiDraftMove(currentRoster5, candidates, byId, { fitWeight = 0.28, ruleset = 'neutral', lockExactYear = false } = {}) {
   const openSlots = [];
   for (let i = 0; i < 5; i++) if (!currentRoster5[i]) openSlots.push(i);
   if (!openSlots.length || !candidates.length) return null;
 
+  // Top 25 candidates + best natural-fit candidate for each open slot (eliminates MIA/NOP zero-SF blind spots!)
+  const poolMap = new Map();
+  for (const c of candidates.slice(0, 25)) poolMap.set(c.player.id, c);
+  for (const slotIdx of openSlots) {
+    const slotName = SLOTS_5V5[slotIdx];
+    const natHit = candidates.find((c) => {
+      const inst = resolvePlayerInstance({ id: c.player.id, ver: c.bestYear }, byId, { officialBaseline: true });
+      return inst && evaluateSlotPositionFit(inst, slotName).tier === 'natural';
+    });
+    if (natHit) poolMap.set(natHit.player.id, natHit);
+  }
+  const searchList = [...poolMap.values()];
+
   let bestMove = null;
   let bestScore = -Infinity;
-  const topCands = candidates.slice(0, 14);
 
-  for (const cand of topCands) {
+  for (const cand of searchList) {
     const ver = cand.bestYear;
     for (const slotIdx of openSlots) {
       const trial = currentRoster5.slice();
@@ -732,4 +995,16 @@ export function pickSmartAiDraftMove(currentRoster5, candidates, byId, { fitWeig
     }
   }
   return bestMove;
+}
+
+/**
+ * Tactical AI Reroll check: if AI is on Pick #4/#5 and every available pick forces a new Hard OOP,
+ * burn 1 tactical reroll to hunt a natural positional fit.
+ */
+export function shouldAiReroll(currentRoster5, bestMove, byId, ruleset = 'neutral') {
+  if (!bestMove) return true;
+  const filled = currentRoster5.filter(Boolean).length;
+  if (filled < 3) return false;
+  const curEv = evaluateLineupFit5v5(currentRoster5, byId, ruleset);
+  return (bestMove.previewEval?.hardOopCount || 0) > (curEv.hardOopCount || 0);
 }
