@@ -2408,126 +2408,204 @@
   color: #1D428A;
 }
 
-/* --- 16. Ultra-Minimalist Swiss / Panini Flawless White Collector Trading Cards --- */
+/* --- 16. Instantly Recognizable 5-Tier Clean White-Primary Luxury Collector Cards --- */
 .draft-cand-grid {
-  grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
-  gap: 13px;
+  grid-template-columns: repeat(auto-fill, minmax(194px, 1fr));
+  gap: 14px;
   padding: 8px 4px 12px;
 }
 .draft-tc-card {
   position: relative;
-  border: 1px solid #E2E8F0 !important;
+  border: 2px solid #CBD5E1 !important;
   border-radius: 14px;
-  padding: 15px 14px 13px;
+  padding: 16px 14px 13px;
   color: #0F172A;
-  background: linear-gradient(175deg, #FFFFFF 0%, #FAFBFD 100%) !important;
-  box-shadow:
-    inset 0 0 0 5px #FFFFFF,
-    inset 0 0 0 6px rgba(15, 23, 42, 0.055),
-    0 4px 14px rgba(15, 23, 42, 0.055);
+  background: linear-gradient(175deg, #FFFFFF 0%, #F8FAFC 100%) !important;
+  box-shadow: 0 5px 16px rgba(15, 23, 42, 0.06);
   overflow: hidden;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 220ms ease;
 }
-/* Whisper-clean 3px top accent hairline — refined luxury without bulky raster borders */
+
+/* Tier-distinct full-width top header band + architectural inner foil frame! */
 .draft-tc-card::before {
   content: "";
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 3.5px;
-  background: linear-gradient(90deg, #1D428A 0%, #1D428A 65%, #C8102E 100%);
+  height: 6px;
+  background: #94A3B8;
   pointer-events: none;
 }
+
+/* 1. 神级 GOAT (86+): Imperial Ruby-Crimson & 24K Gold Trophy Frame + Warm Champagne-Rose Pearl + Shimmer! */
 .draft-tc-card.tier-goat {
-  border-color: rgba(197, 155, 56, 0.55) !important;
+  border: 3px solid transparent !important;
+  background:
+    linear-gradient(155deg, #FFFDF7 0%, #FFF0EC 48%, #FEF3C7 100%) padding-box,
+    linear-gradient(135deg, #991B1B 0%, #DC2626 28%, #F59E0B 56%, #B91C1C 82%, #FBBF24 100%) border-box !important;
   box-shadow:
-    inset 0 0 0 5px #FFFFFF,
-    inset 0 0 0 6px rgba(197, 155, 56, 0.24),
-    0 6px 20px rgba(180, 120, 20, 0.11);
+    inset 0 0 0 3.5px rgba(255, 255, 255, 0.78),
+    inset 0 0 0 5px rgba(220, 38, 38, 0.28),
+    0 12px 30px -4px rgba(185, 28, 28, 0.30),
+    0 0 0 1px rgba(245, 158, 11, 0.28);
 }
 .draft-tc-card.tier-goat::before {
-  height: 4px;
-  background: linear-gradient(90deg, #B45309 0%, #EAB308 42%, #1D428A 72%, #C8102E 100%);
-}
-.draft-tc-card.tier-legend {
-  border-color: rgba(148, 163, 184, 0.58) !important;
-  box-shadow:
-    inset 0 0 0 5px #FFFFFF,
-    inset 0 0 0 6px rgba(59, 130, 246, 0.15),
-    0 5px 18px rgba(29, 66, 138, 0.09);
-}
-.draft-tc-card.tier-legend::before {
-  background: linear-gradient(90deg, #334155 0%, #3B82F6 52%, #94A3B8 100%);
-}
-.draft-tc-card.tier-allstar {
-  border-color: rgba(217, 177, 84, 0.48) !important;
-  box-shadow:
-    inset 0 0 0 5px #FFFFFF,
-    inset 0 0 0 6px rgba(217, 177, 84, 0.18),
-    0 4px 16px rgba(182, 134, 44, 0.08);
-}
-.draft-tc-card.tier-allstar::before {
-  background: linear-gradient(90deg, #B6862C 0%, #E5C158 65%, #1D428A 100%);
-}
-.draft-tc-card.tier-starter {
-  border-color: rgba(29, 66, 138, 0.24) !important;
-}
-.draft-tc-card.tier-role {
-  border-color: rgba(15, 118, 110, 0.24) !important;
-}
-.draft-tc-card.tier-role::before {
-  background: linear-gradient(90deg, #0F766E 0%, #14B8A6 100%);
+  height: 7px;
+  background: linear-gradient(90deg, #991B1B 0%, #DC2626 36%, #F59E0B 72%, #FDE047 100%);
 }
 
-/* Soft gallery-light specular sheen on hover */
+/* 2. 超巨 GALAXY OPAL (76-85): Iridescent Violet-Ice Pearl Surface + Thick 4-Side Cyan-Indigo-Magenta Opal Frame! */
+.draft-tc-card.tier-legend {
+  border: 3px solid transparent !important;
+  background:
+    linear-gradient(155deg, #FFFFFF 0%, #EFEAFF 50%, #E2F8FF 100%) padding-box,
+    linear-gradient(135deg, #06B6D4 0%, #4F46E5 44%, #A855F7 74%, #EC4899 100%) border-box !important;
+  box-shadow:
+    inset 0 0 0 3.5px rgba(255, 255, 255, 0.80),
+    inset 0 0 0 5px rgba(99, 102, 241, 0.26),
+    0 10px 26px -4px rgba(99, 102, 241, 0.26);
+}
+.draft-tc-card.tier-legend::before {
+  height: 6.5px;
+  background: linear-gradient(90deg, #06B6D4 0%, #4F46E5 48%, #A855F7 78%, #EC4899 100%);
+}
+
+/* 3. 全明星 GOLD ALL-STAR (64-75): Warm Ivory-Gold Surface + Crisp 4-Side Brushed 24K Gold Frame! */
+.draft-tc-card.tier-allstar {
+  border: 2.5px solid transparent !important;
+  background:
+    linear-gradient(165deg, #FFFFFF 0%, #FFFBEB 62%, #FEF3C7 100%) padding-box,
+    linear-gradient(135deg, #B45309 0%, #F59E0B 48%, #FDE047 80%, #D97706 100%) border-box !important;
+  box-shadow:
+    inset 0 0 0 3.5px rgba(255, 255, 255, 0.84),
+    inset 0 0 0 4.5px rgba(217, 119, 6, 0.24),
+    0 7px 20px -4px rgba(180, 120, 20, 0.20);
+}
+.draft-tc-card.tier-allstar::before {
+  height: 5.5px;
+  background: linear-gradient(90deg, #B45309 0%, #F59E0B 55%, #FDE047 100%);
+}
+
+/* 4. 首发 SAPPHIRE PRO (52-63): Crisp Snow-White + Official NBA Royal Blue 4-Side Frame! */
+.draft-tc-card.tier-starter {
+  border: 2px solid rgba(29, 66, 138, 0.68) !important;
+  background: linear-gradient(170deg, #FFFFFF 0%, #EFF6FF 100%) !important;
+  box-shadow:
+    inset 0 0 0 3.5px #FFFFFF,
+    inset 0 0 0 4.5px rgba(29, 66, 138, 0.14),
+    0 5px 15px rgba(29, 66, 138, 0.11);
+}
+.draft-tc-card.tier-starter::before {
+  height: 4.5px;
+  background: linear-gradient(90deg, #1D428A 0%, #2563EB 72%, #C8102E 100%);
+}
+
+/* 5. 轮换 EMERALD ROLE (<52): Quiet Clean Matte White + Subtle Thin Slate Border */
+.draft-tc-card.tier-role {
+  border: 1.5px solid #CBD5E1 !important;
+  background: linear-gradient(175deg, #FFFFFF 0%, #F8FAFC 100%) !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+}
+.draft-tc-card.tier-role::before {
+  height: 3px;
+  background: linear-gradient(90deg, #0F766E 0%, #34D399 100%);
+}
+
+/* Subtle diagonal prismatic shimmer sweep ONLY on 神级 GOAT & 超巨 OPAL so top tiers immediately draw the eye! */
 .draft-tc-card::after {
-  background: radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.65) 0%, rgba(219, 234, 254, 0.16) 34%, transparent 64%);
+  background: radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.65) 0%, rgba(219, 234, 254, 0.18) 34%, transparent 64%);
   mix-blend-mode: soft-light;
 }
+.draft-tc-card.tier-goat::after {
+  opacity: 0.60;
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.72) 0%, transparent 45%),
+    linear-gradient(118deg, transparent 34%, rgba(220, 38, 38, 0.20) 45%, rgba(255, 255, 255, 0.56) 50%, rgba(245, 158, 11, 0.30) 56%, transparent 68%);
+  background-size: 100% 100%, 240% 240%;
+  animation: tierHoloSheen 4.2s ease-in-out infinite;
+  mix-blend-mode: normal;
+}
+.draft-tc-card.tier-legend::after {
+  opacity: 0.52;
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.68) 0%, transparent 45%),
+    linear-gradient(118deg, transparent 36%, rgba(6, 182, 212, 0.24) 47%, rgba(255, 255, 255, 0.52) 51%, rgba(168, 85, 247, 0.24) 56%, transparent 68%);
+  background-size: 100% 100%, 240% 240%;
+  animation: tierHoloSheen 5.0s ease-in-out infinite;
+  mix-blend-mode: normal;
+}
+@keyframes tierHoloSheen {
+  0%, 58% { background-position: 0 0, 120% 120%; }
+  100% { background-position: 0 0, -40% -40%; }
+}
+
 .draft-tc-card:hover {
-  transform: perspective(900px) translateY(-4px) scale(1.02);
-  border-color: #1D428A !important;
+  transform: perspective(900px) translateY(-5px) scale(1.025);
+}
+.draft-tc-card.tier-goat:hover {
   box-shadow:
-    inset 0 0 0 5px #FFFFFF,
-    inset 0 0 0 6px rgba(29, 66, 138, 0.14),
-    0 14px 30px rgba(15, 23, 42, 0.12);
+    inset 0 0 0 3.5px rgba(255, 255, 255, 0.84),
+    0 18px 38px -4px rgba(185, 28, 28, 0.38);
+}
+.draft-tc-card.tier-legend:hover {
+  box-shadow:
+    inset 0 0 0 3.5px rgba(255, 255, 255, 0.86),
+    0 16px 36px -4px rgba(99, 102, 241, 0.34);
 }
 
 .draft-tc-card .draft-tc-ovr {
   color: #0F172A;
-  font-size: 31px;
+  font-size: 32px;
   letter-spacing: -0.02em;
 }
-.draft-tc-card.tier-goat .draft-tc-ovr { color: #9A5B0A; }
-.draft-tc-card.tier-legend .draft-tc-ovr { color: #1D428A; }
-.draft-tc-card.tier-allstar .draft-tc-ovr { color: #92600A; }
+.draft-tc-card.tier-goat .draft-tc-ovr {
+  background: linear-gradient(135deg, #991B1B 0%, #DC2626 48%, #D97706 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.draft-tc-card.tier-legend .draft-tc-ovr {
+  background: linear-gradient(135deg, #4F46E5 0%, #0284C7 55%, #A855F7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.draft-tc-card.tier-allstar .draft-tc-ovr { color: #B45309; }
 .draft-tc-card.tier-starter .draft-tc-ovr { color: #1D428A; }
 .draft-tc-card.tier-role .draft-tc-ovr { color: #0F766E; }
 
+/* Bold, instantly readable Rarity Badges matching each tier's signature hue! */
 .draft-tc-card .rarity-ribbon {
-  background: #F8FAFC;
-  color: #334155;
-  border: 1px solid #E2E8F0;
-  box-shadow: none;
-  font-size: 9px;
-  padding: 2px 7px;
-  letter-spacing: 0.08em;
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 2.5px 8px;
+  letter-spacing: 0.07em;
+  border-radius: 999px;
+  border: none;
+  color: #FFFFFF;
 }
 .draft-tc-card.tier-goat .rarity-ribbon {
-  background: #FEF9E7;
-  color: #9A5B0A;
-  border-color: #EBD28C;
+  background: linear-gradient(110deg, #991B1B 0%, #DC2626 52%, #D97706 100%);
+  box-shadow: 0 3px 10px rgba(185, 28, 28, 0.38);
 }
 .draft-tc-card.tier-legend .rarity-ribbon {
-  background: #EFF6FF;
-  color: #1D428A;
-  border-color: #BFDBFE;
+  background: linear-gradient(110deg, #0284C7 0%, #4F46E5 50%, #C026D3 100%);
+  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.34);
 }
 .draft-tc-card.tier-allstar .rarity-ribbon {
-  background: #FFFBEB;
-  color: #92600A;
-  border-color: #FDE68A;
+  background: linear-gradient(110deg, #B45309 0%, #EAB308 100%);
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.26);
+}
+.draft-tc-card.tier-starter .rarity-ribbon {
+  background: #1D428A;
+  box-shadow: 0 2px 6px rgba(29, 66, 138, 0.22);
+}
+.draft-tc-card.tier-role .rarity-ribbon {
+  background: #F0FDFA;
+  color: #0F766E;
+  border: 1px solid #99F6E4;
+  box-shadow: none;
 }
 
 .draft-tc-card .draft-tc-pos {
@@ -2535,10 +2613,22 @@
   font-size: 10px;
 }
 .draft-tc-card .draft-tc-portrait .psi-avatar {
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.10);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+}
+.draft-tc-card.tier-goat .draft-tc-portrait .psi-avatar {
+  box-shadow: 0 0 0 2.5px #DC2626, 0 0 0 4.5px rgba(245, 158, 11, 0.45), 0 8px 20px rgba(185, 28, 28, 0.28);
+}
+.draft-tc-card.tier-legend .draft-tc-portrait .psi-avatar {
+  box-shadow: 0 0 0 2.5px #6366F1, 0 0 0 4.5px rgba(6, 182, 212, 0.35), 0 8px 20px rgba(99, 102, 241, 0.24);
+}
+.draft-tc-card.tier-allstar .draft-tc-portrait .psi-avatar {
+  box-shadow: 0 0 0 2px #D97706, 0 6px 16px rgba(180, 83, 9, 0.20);
+}
+.draft-tc-card.tier-starter .draft-tc-portrait .psi-avatar {
+  box-shadow: 0 0 0 2px rgba(29, 66, 138, 0.45), 0 6px 14px rgba(29, 66, 138, 0.14);
 }
 .draft-tc-card .draft-tc-rank-chip {
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   color: #334155;
   border: 1px solid #E2E8F0;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
@@ -2549,8 +2639,8 @@
   letter-spacing: -0.01em;
 }
 .draft-tc-card .draft-tc-stats {
-  background: #F8FAFC;
-  border: 1px solid #EEF2F6;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 9px;
   padding: 6px 4px;
 }
@@ -2567,31 +2657,53 @@
   border: 1px solid #0F172A;
   color: #FFFFFF;
 }
-.draft-tc-card .draft-tc-cta:hover {
+.draft-tc-card.tier-goat .draft-tc-cta {
+  background: linear-gradient(110deg, #991B1B, #DC2626 55%, #D97706);
+  border-color: #B91C1C;
+}
+.draft-tc-card.tier-legend .draft-tc-cta {
+  background: linear-gradient(110deg, #4F46E5, #0284C7);
+  border-color: #4F46E5;
+}
+.draft-tc-card.tier-allstar .draft-tc-cta {
+  background: linear-gradient(110deg, #B45309, #D97706);
+  border-color: #B45309;
+}
+.draft-tc-card.tier-starter .draft-tc-cta {
   background: #1D428A;
   border-color: #1D428A;
 }
+.draft-tc-card .draft-tc-cta:hover {
+  filter: brightness(1.08);
+}
 
-/* Minimalist White-Pearl Mini Court Slot Cards on Half-Court Hardwood */
+/* Tier-Recognizable Clean Mini Court Slot Cards on Half-Court Hardwood */
 .court-slot-card.is-filled {
   background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%) !important;
   color: #0F172A;
-  border: 1px solid rgba(255, 255, 255, 0.95) !important;
-  box-shadow:
-    inset 0 0 0 3px #FFFFFF,
-    inset 0 0 0 4px rgba(15, 23, 42, 0.05),
-    0 6px 16px rgba(15, 23, 42, 0.22);
+  border: 2px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
 }
 .court-slot-card.is-filled.tier-goat {
-  box-shadow:
-    inset 0 2.5px 0 0 #C59B38,
-    inset 0 0 0 4px rgba(197, 155, 56, 0.14),
-    0 6px 18px rgba(15, 23, 42, 0.24);
+  border: 2.5px solid transparent !important;
+  background:
+    linear-gradient(160deg, #FFFDF7 0%, #FFEFE9 55%, #FEF3C7 100%) padding-box,
+    linear-gradient(135deg, #991B1B, #DC2626, #F59E0B) border-box !important;
+  box-shadow: 0 6px 18px rgba(185, 28, 28, 0.34);
 }
 .court-slot-card.is-filled.tier-legend {
-  box-shadow:
-    inset 0 2.5px 0 0 #1D428A,
-    0 6px 16px rgba(15, 23, 42, 0.22);
+  border: 2.5px solid transparent !important;
+  background:
+    linear-gradient(160deg, #FFFFFF 0%, #EFEAFF 55%, #E2F8FF 100%) padding-box,
+    linear-gradient(135deg, #06B6D4, #4F46E5, #EC4899) border-box !important;
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
+}
+.court-slot-card.is-filled.tier-allstar {
+  border: 2px solid #D97706 !important;
+  background: linear-gradient(165deg, #FFFFFF 0%, #FFFBEB 100%) !important;
+}
+.court-slot-card.is-filled.tier-starter {
+  border: 2px solid #1D428A !important;
 }
 
 /* --- 17. Authentic Real NBA Arena Player Tunnel Walkout (ZERO Sci-Fi!) --- */
@@ -2612,39 +2724,43 @@
   to { transform: scale(1.08); }
 }
 .walkout-card {
-  width: 296px;
+  width: 298px;
   padding: 24px 22px 20px;
-  border: 1px solid #E2E8F0;
+  border: 2.5px solid #1D428A !important;
   border-radius: 18px;
   color: #0F172A;
-  background: linear-gradient(175deg, #FFFFFF 0%, #F8FAFC 100%);
-  box-shadow:
-    inset 0 4px 0 0 #1D428A,
-    inset 0 0 0 8px #FFFFFF,
-    inset 0 0 0 9px rgba(15, 23, 42, 0.08),
-    0 28px 68px rgba(0, 0, 0, 0.50);
+  background: linear-gradient(170deg, #FFFFFF 0%, #F4F8FF 100%) !important;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.50);
 }
 .walkout-card.tier-goat {
-  box-shadow:
-    inset 0 5px 0 0 #C59B38,
-    inset 0 0 0 8px #FFFFFF,
-    inset 0 0 0 9px rgba(197, 155, 56, 0.32),
-    0 28px 68px rgba(0, 0, 0, 0.54);
+  border: 3.5px solid transparent !important;
+  background:
+    linear-gradient(155deg, #FFFDF7 0%, #FFF0EC 52%, #FEF3C7 100%) padding-box,
+    linear-gradient(135deg, #991B1B, #DC2626, #F59E0B, #B91C1C) border-box !important;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.56), 0 0 42px rgba(220, 38, 38, 0.44);
 }
 .walkout-card.tier-legend {
-  box-shadow:
-    inset 0 5px 0 0 #2563EB,
-    inset 0 0 0 8px #FFFFFF,
-    inset 0 0 0 9px rgba(37, 99, 235, 0.22),
-    0 28px 68px rgba(0, 0, 0, 0.52);
+  border: 3.5px solid transparent !important;
+  background:
+    linear-gradient(155deg, #FFFFFF 0%, #EFEAFF 52%, #E2F8FF 100%) padding-box,
+    linear-gradient(135deg, #06B6D4, #4F46E5, #A855F7, #EC4899) border-box !important;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.54), 0 0 38px rgba(99, 102, 241, 0.42);
+}
+.walkout-card.tier-allstar {
+  border: 3px solid transparent !important;
+  background:
+    linear-gradient(160deg, #FFFFFF 0%, #FFFBEB 100%) padding-box,
+    linear-gradient(135deg, #B45309, #F59E0B, #FDE047) border-box !important;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.52), 0 0 32px rgba(217, 119, 6, 0.34);
 }
 
 .walkout-ovr {
   color: #0F172A;
   text-shadow: none;
 }
-.walkout-card.tier-goat .walkout-ovr { color: #9A3412; }
-.walkout-card.tier-legend .walkout-ovr { color: #1D428A; }
+.walkout-card.tier-goat .walkout-ovr { color: #B91C1C; }
+.walkout-card.tier-legend .walkout-ovr { color: #4F46E5; }
+.walkout-card.tier-allstar .walkout-ovr { color: #B45309; }
 .walkout-slot {
   color: #1D428A;
 }

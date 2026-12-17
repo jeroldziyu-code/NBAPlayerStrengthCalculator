@@ -1,18 +1,14 @@
-/* NBA PSI v8.1 — Full-Screen Naked-Eye 3D Pack Rip -> Poker Riffle-Shuffle -> Interactive Fan Pull & Flip
+/* NBA PSI v8.2 — Silky 60fps Full-Screen 3D Pack Rip -> Continuous Spring-Damped Poker Riffle-Shuffle -> Polar-Arc Fan Pull & Flip
  *
  * Tactile 6-Phase Full-Viewport (100vw x 100vh) Transparent-Alpha Three.js Experience:
- *  1. `flyin`:    Pearl-White & NBA Blue/Red Blender 5.2 3D Pack swoops straight toward the viewer.
- *  2. `ready`:    Interactive swipe-to-tear (or click/Space) progressively peels Blender `PackTopCap`.
- *  3. `riffle`:   18 sleek NBA luxury playing cards burst from the torn pack, split 9-left / 9-right,
- *                 and execute an authentic rapid-fire casino RIFFLE SHUFFLE ("哗啦啦啦啦") with
- *                 synthesized cardstock riffle audio, then sweep smoothly into a wide 3D poker fan!
- *  4. `fan_pick`: Real Three.js Raycaster lets you glide across the 11 fanned 3D cards (hover lifts
- *                 each card smoothly out of the spread while neighbors part!). Click or pull upward
- *                 on ANY card to draw it out ("从里面拔出来一张")!
- *  5. `pull_flip`:Chosen card physically slides out of the fan toward your face (back side visible),
- *                 unselected cards cascade away, then executes a crisp 180-deg 3D FLIP OPEN ("再打开")
- *                 with metallic foil sparks revealing your minimalist White-Pearl Franchise Card!
- *  6. `revealed`: Interactive 3D tilt showcase -> click anywhere or auto-settles into draft candidates.
+ *  - Zero Startup Hitch: Zero-cost 5-point analytical studio lighting (no slow runtime PMREM pass) +
+ *    pre-warmed card shaders compiled on frame 1 before the user even swipes!
+ *  - Liquid-Silk 60fps Motion: Quintic `smootherstep` + 3D Cubic Bezier ribbon paths + per-card
+ *    frame-rate-independent exponential spring tracking (`cur -> target`) across overlapping acts
+ *    so velocity NEVER snaps, freezes, or teleports between phases!
+ *  - Polar-Arc Magician's Fan Unroll: 11 interactive 3D cards sweep along a true circular fan arc
+ *    in a staggered wave, seamlessly handing off to live raycasted hover-lift, neighbor parting,
+ *    Bezier pull-out ("从里面拔出来一张"), and weighted 180° 3D flip reveal ("再打开")!
  */
 
 import * as THREE from './vendor/three/three.module.min.js';
@@ -52,6 +48,21 @@ function hexStringToInt(hexStr, fallback = 0x1d428a) {
   const clean = String(hexStr || '').replace('#', '').trim();
   const parsed = parseInt(clean, 16);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function clamp01(v) {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+// C2-continuous quintic smoothstep (zero velocity & zero acceleration jumps!)
+function smootherstep(t) {
+  const u = clamp01(t);
+  return u * u * u * (u * (u * 6 - 15) + 10);
+}
+
+function bezier1D(p0, p1, p2, p3, t) {
+  const u = 1 - t;
+  return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
 }
 
 function loadImgSafe(url) {
@@ -397,49 +408,33 @@ export function launchFullscreenPack3D({
     return null;
   }
 
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = Math.min(1.75, window.devicePixelRatio || 1);
   const W = window.innerWidth || 1280;
   const H = window.innerHeight || 800;
   renderer.setPixelRatio(dpr);
   renderer.setSize(W, H, false);
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.10;
+  renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 100);
   camera.position.set(0, 0.12, 6.4);
   camera.lookAt(0, 0, 0);
 
-  // Bright Editorial Softbox Studio Environment Map (crisp brushed-platinum reflections!)
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0xf8fafc);
-  const sb1 = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
-  sb1.position.set(0, 6, 4);
-  sb1.lookAt(0, 0, 0);
-  envScene.add(sb1);
-  const sbBlue = new THREE.Mesh(new THREE.PlaneGeometry(8, 12), new THREE.MeshBasicMaterial({ color: 0x93c5fd, side: THREE.DoubleSide }));
-  sbBlue.position.set(-7, 1, 2);
-  sbBlue.lookAt(0, 0, 0);
-  envScene.add(sbBlue);
-  const sbRed = new THREE.Mesh(new THREE.PlaneGeometry(8, 12), new THREE.MeshBasicMaterial({ color: 0xfca5a5, side: THREE.DoubleSide }));
-  sbRed.position.set(7, -1, 2);
-  sbRed.lookAt(0, 0, 0);
-  envScene.add(sbRed);
-  const envRT = pmrem.fromScene(envScene, 0.04);
-  scene.environment = envRT.texture;
-  pmrem.dispose();
-
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.38));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
-  keyLight.position.set(4.5, 6.5, 9.0);
+  // Zero-Hitch 5-Point Editorial Studio Lighting (off-axis soft fill keeps 3D pack sculpted with ZERO glare washout on card logos!)
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.48));
+  const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
+  keyLight.position.set(4.5, 6.8, 7.5);
   scene.add(keyLight);
+  const frontSoftbox = new THREE.DirectionalLight(0xf8fafc, 0.55);
+  frontSoftbox.position.set(-3.2, -3.5, 8.0);
+  scene.add(frontSoftbox);
   const rimBlue = new THREE.DirectionalLight(0x60a5fa, 0.85);
-  rimBlue.position.set(-6.0, 2.5, 3.5);
+  rimBlue.position.set(-6.5, 2.2, 3.5);
   scene.add(rimBlue);
   const rimRed = new THREE.DirectionalLight(0xf87171, 0.80);
-  rimRed.position.set(6.0, -2.0, 3.5);
+  rimRed.position.set(6.5, -1.8, 3.5);
   scene.add(rimRed);
 
   // 1. Blender 5.2 Pearl-White NBA 3D Booster Pack
@@ -461,29 +456,29 @@ export function launchFullscreenPack3D({
       if (o.isMesh && o.material) {
         if (o.material.name?.includes('Silver')) {
           o.material.color = new THREE.Color(0xf1f5f9);
-          o.material.metalness = 0.65;
-          o.material.roughness = 0.18;
+          o.material.metalness = 0.34;
+          o.material.roughness = 0.22;
         } else if (o.material.name?.includes('White')) {
           o.material.color = new THREE.Color(0xffffff);
-          o.material.metalness = 0.14;
-          o.material.roughness = 0.22;
+          o.material.metalness = 0.08;
+          o.material.roughness = 0.20;
         }
       }
     });
     packRoot.add(packModel);
   });
 
-  // 2. 18 Sculpted 3D Playing Cards for Casino Riffle Shuffle + Interactive 11-Card Fan Spread!
+  // 2. 18 Sculpted 3D Playing Cards (Pre-Warmed on Frame 1 for Zero Shader-Compile Hitch!)
   const DECK_N = 18;
   const FAN_N = 11;
   const cardGeo = new THREE.BoxGeometry(1.42, 1.98, 0.024);
-  const edgeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.35, roughness: 0.26 });
-  const backMat = new THREE.MeshStandardMaterial({ map: getPokerBackTexture(), roughness: 0.24, metalness: 0.08 });
-  const dummyFrontMat = new THREE.MeshStandardMaterial({ map: getPokerBackTexture(), roughness: 0.24, metalness: 0.08 });
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.22, roughness: 0.34 });
+  const backMat = new THREE.MeshStandardMaterial({ map: getPokerBackTexture(), roughness: 0.64, metalness: 0.02 });
+  const dummyFrontMat = new THREE.MeshStandardMaterial({ map: getPokerBackTexture(), roughness: 0.64, metalness: 0.02 });
   const revealFrontMat = new THREE.MeshStandardMaterial({
     map: buildFranchiseCardTexture({ teamCode, teamName, year, tier, teamColor, logoImg: null }),
-    roughness: 0.20,
-    metalness: 0.10,
+    roughness: 0.62,
+    metalness: 0.02,
   });
 
   if (logoUrl) {
@@ -502,7 +497,11 @@ export function launchFullscreenPack3D({
   for (let i = 0; i < DECK_N; i++) {
     // Material slot 4 = +Z (front face, hidden initially because card starts rotated PI), slot 5 = -Z (card back facing camera!)
     const mesh = new THREE.Mesh(cardGeo, [edgeMat, edgeMat, edgeMat, edgeMat, dummyFrontMat, backMat]);
-    mesh.visible = false;
+    // Keep pre-warmed at micro-scale on frame 1 so GPU shaders & textures compile before the user swipes!
+    mesh.visible = true;
+    mesh.position.set(0, 0, -6);
+    mesh.rotation.set(0, Math.PI, 0);
+    mesh.scale.setScalar(0.0001);
     mesh.userData = { cardIdx: i };
     deckGroup.add(mesh);
     deckCards.push({
@@ -512,12 +511,26 @@ export function launchFullscreenPack3D({
       halfIdx: Math.floor(i / 2),
       lift: 0,
       partOffset: 0,
+      // Continuous critically-damped spring state (eliminates velocity snaps across every phase!)
+      px: 0, py: 0.14, pz: 0.4,
+      rx: 0, ry: Math.PI, rz: 0,
+      sc: 0.5,
       // Snapshot transforms when transitioning into pull_flip
       snapPos: new THREE.Vector3(),
       snapRot: new THREE.Euler(),
       snapScale: 1,
     });
   }
+  // Pre-cached mesh array for zero-allocation raycasting during fan hover!
+  const fanMeshes = deckCards.slice(0, FAN_N).map((c) => c.mesh);
+
+  // Pre-warm revealFrontMat shader invisibly behind camera once so card-flip has zero frame drop!
+  const prewarmReveal = new THREE.Mesh(cardGeo, revealFrontMat);
+  prewarmReveal.position.set(0, 0, -10);
+  prewarmReveal.scale.setScalar(0.0001);
+  scene.add(prewarmReveal);
+  try { renderer.compile(scene, camera); } catch { /* ignore */ }
+  scene.remove(prewarmReveal);
 
   // 3. 140 Crisp Metallic Foil Shards (burst on 3D card flip reveal!)
   const SHARD_N = 140;
@@ -616,11 +629,19 @@ export function launchFullscreenPack3D({
     if (skipBtn) skipBtn.textContent = L('Quick Draw (Space)', '直接翻牌（空格）');
 
     playSfx('packRip');
+    const startZ = (window.innerWidth || 1280) < 620 ? -0.95 : 0.72;
     for (const c of deckCards) {
       c.mesh.visible = true;
-      c.mesh.position.set(0, 0.1, 0.4);
-      c.mesh.rotation.set(0, Math.PI, 0);
-      c.mesh.scale.setScalar(0.5);
+      c.px = 0;
+      c.py = 0.16;
+      c.pz = startZ - 0.12;
+      c.rx = 0.08;
+      c.ry = Math.PI;
+      c.rz = 0;
+      c.sc = 0.46;
+      c.mesh.position.set(c.px, c.py, c.pz);
+      c.mesh.rotation.set(c.rx, c.ry, c.rz);
+      c.mesh.scale.setScalar(c.sc);
     }
   };
 
@@ -637,7 +658,12 @@ export function launchFullscreenPack3D({
     picked.mesh.material = [edgeMat, edgeMat, edgeMat, edgeMat, revealFrontMat, backMat];
 
     // Snapshot every card's live transform for silky continuous pull & fan-dismissal!
+    packRoot.visible = false;
     for (const c of deckCards) {
+      if (c.idx >= FAN_N) {
+        c.mesh.visible = false;
+        continue;
+      }
       c.snapPos.copy(c.mesh.position);
       c.snapRot.copy(c.mesh.rotation);
       c.snapScale = c.mesh.scale.x;
@@ -655,7 +681,6 @@ export function launchFullscreenPack3D({
     ndcPtr.x = (clientX / ww) * 2 - 1;
     ndcPtr.y = -(clientY / hh) * 2 + 1;
     raycaster.setFromCamera(ndcPtr, camera);
-    const fanMeshes = deckCards.slice(0, FAN_N).map((c) => c.mesh);
     const hits = raycaster.intersectObjects(fanMeshes, false);
     if (hits.length > 0) {
       return hits[0].object.userData.cardIdx;
@@ -801,146 +826,179 @@ export function launchFullscreenPack3D({
     window.removeEventListener('pointerup', onPointerUp);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
-    try { envRT.dispose(); } catch { /* ignore */ }
   };
 
   let lastTs = performance.now();
+  let smoothDt = 1 / 60;
   const tick = (now) => {
     if (session.disposed) return;
     session.rafId = requestAnimationFrame(tick);
-    const dt = Math.min(0.05, Math.max(0.005, (now - lastTs) / 1000));
+    const rawDt = Math.min(0.036, Math.max(0.004, (now - lastTs) / 1000));
     lastTs = now;
+    // Gently filter single-frame browser jitter so card velocity feels liquid-smooth at 60-120fps!
+    smoothDt += (rawDt - smoothDt) * 0.45;
+    const dt = smoothDt;
     const tSec = now * 0.001;
     const isNarrow = (window.innerWidth || 1280) < 620;
     const restZ = isNarrow ? -0.95 : 0.85;
     const revealCardZ = isNarrow ? 0.65 : 2.35;
 
     if (session.phase === 'flyin') {
-      session.phaseT = Math.min(1, session.phaseT + dt / 0.40);
+      session.phaseT = Math.min(1, session.phaseT + dt / 0.44);
       const u = session.phaseT;
-      const ease = 1 - Math.pow(1 - u, 3);
-      const pop = Math.sin(u * Math.PI) * 0.32;
-      packRoot.position.set(0, THREE.MathUtils.lerp(-2.2, 0.28, ease), THREE.MathUtils.lerp(-14.0, restZ, ease) + pop);
-      packRoot.rotation.set(THREE.MathUtils.lerp(0.42, 0.05, ease), THREE.MathUtils.lerp(-Math.PI * 1.1, -0.20, ease), 0);
+      const ease = smootherstep(u);
+      const pop = Math.sin(u * Math.PI) * 0.28;
+      packRoot.position.set(0, THREE.MathUtils.lerp(-2.1, 0.28, ease), THREE.MathUtils.lerp(-13.5, restZ, ease) + pop);
+      packRoot.rotation.set(THREE.MathUtils.lerp(0.38, 0.05, ease), THREE.MathUtils.lerp(-Math.PI * 1.05, -0.20, ease), 0);
       if (session.phaseT >= 1) session.phase = 'ready';
     } else if (session.phase === 'ready') {
-      const targetRY = -0.20 + session.mouseX * 0.46 + Math.sin(tSec * 1.4) * 0.12;
-      const targetRX = 0.05 + session.mouseY * 0.26 + Math.cos(tSec * 1.1) * 0.04;
-      const damp = 1 - Math.exp(-8 * dt);
+      const targetRY = -0.20 + session.mouseX * 0.46 + Math.sin(tSec * 1.35) * 0.11;
+      const targetRX = 0.05 + session.mouseY * 0.24 + Math.cos(tSec * 1.05) * 0.035;
+      const damp = 1 - Math.exp(-8.5 * dt);
       packRoot.rotation.y += (targetRY - packRoot.rotation.y) * damp;
       packRoot.rotation.x += (targetRX - packRoot.rotation.x) * damp;
-      packRoot.position.y = 0.28 + Math.sin(tSec * 2.4) * 0.08;
-      packRoot.position.z = restZ + session.tearProgress * 0.5;
+      packRoot.position.y = 0.28 + Math.sin(tSec * 2.2) * 0.075;
+      packRoot.position.z = restZ + session.tearProgress * 0.46;
       if (packTopCap) {
         const p = session.tearProgress;
         packTopCap.position.set(capRestPos.x + p * 0.72, capRestPos.y + p * 0.32, capRestPos.z + p * 0.28);
         packTopCap.rotation.set(p * 0.45, p * 0.6, -p * 0.55);
       }
     } else if (session.phase === 'riffle') {
-      // Total riffle choreography: 0..0.24s split out -> 0.24..0.96s 18-card "哗啦啦啦啦" riffle -> 0.96..1.34s grand fan spread!
+      // Liquid-Silk 3-Act Overlapping Choreography (1.92s total, ZERO mid-shuffle freeze, ZERO velocity snap!):
+      //   Act 1 (0.00..0.44s): Twin-fountain Bezier burst out of torn pack into living L/R packets
+      //   Act 2 (0.34..1.42s): Overlapping 0.36s Cubic Bezier 3D ribbon riffle cascade (0.042s stagger -> 8+ cards airborne at once!)
+      //   Act 3 (1.24..1.92s): Overlapping Polar-Arc Magician's Ribbon-Fan unroll seamlessly into live `fan_pick`!
       session.riffleElapsed += dt;
       const rt = session.riffleElapsed;
 
-      // 1. Pack rips open and drops out smoothly in first 0.36s
-      const packU = Math.min(1, rt / 0.36);
-      const packEase = 1 - Math.pow(1 - packU, 3);
+      // 1. Pack rips open and glides smoothly out of frame
+      const packU = clamp01(rt / 0.48);
+      const packEase = smootherstep(packU);
       if (packTopCap) {
-        packTopCap.visible = packU < 0.85;
-        packTopCap.position.set(capRestPos.x + packU * 5.0, capRestPos.y + packU * 3.8, capRestPos.z + packU * 4.2);
-        packTopCap.rotation.set(packU * 3.2, packU * 4.4, -packU * 3.6);
+        packTopCap.visible = packU < 0.88;
+        packTopCap.position.set(capRestPos.x + packEase * 5.2, capRestPos.y + packEase * 3.9, capRestPos.z + packEase * 4.4);
+        packTopCap.rotation.set(packEase * 3.0, packEase * 4.2, -packEase * 3.4);
       }
-      packRoot.position.y = THREE.MathUtils.lerp(0.28, -5.2, packEase);
-      packRoot.position.z = THREE.MathUtils.lerp(restZ, -2.5, packEase);
-      packRoot.rotation.x = THREE.MathUtils.lerp(0.05, 0.65, packEase);
+      packRoot.position.y = THREE.MathUtils.lerp(0.28, -5.4, packEase);
+      packRoot.position.z = THREE.MathUtils.lerp(restZ, -2.8, packEase);
+      packRoot.rotation.x = THREE.MathUtils.lerp(0.05, 0.68, packEase);
       if (packU >= 1) packRoot.visible = false;
 
-      // Trigger casino riffle SFX right as interleaving begins!
-      if (rt >= 0.22 && !session.riffleAudioPlayed) {
+      // Audio locked 1:1 to exact visual riffle & polar fan starts!
+      if (rt >= 0.34 && !session.riffleAudioPlayed) {
         session.riffleAudioPlayed = true;
         playSfx('cardRiffle');
       }
-      if (rt >= 0.96 && !session.fanAudioPlayed) {
+      if (rt >= 1.24 && !session.fanAudioPlayed) {
         session.fanAudioPlayed = true;
         playSfx('cardFan');
       }
 
-      const splitX = isNarrow ? 1.05 : 1.72;
-      const deckZ = isNarrow ? -0.8 : 0.65;
+      const splitX = isNarrow ? 1.02 : 1.78;
+      const deckZ = isNarrow ? -0.85 : 0.65;
       const baseScale = isNarrow ? 0.78 : 0.96;
+      const maxAng = isNarrow ? 0.44 : 0.64;
+      const fanRad = isNarrow ? 2.55 : 4.65;
+      const baseY = isNarrow ? -2.35 : -4.25;
+      const aPos = 1 - Math.exp(-24 * dt);
+      const aRot = 1 - Math.exp(-22 * dt);
 
       for (let i = 0; i < DECK_N; i++) {
         const c = deckCards[i];
         const side = c.side;
         const hIdx = c.halfIdx;
 
-        if (rt < 0.24) {
-          // Burst out of torn pack & split cleanly into Left / Right 9-card poker halves!
-          const u = rt / 0.24;
-          const ease = 1 - Math.pow(1 - u, 3);
-          c.mesh.position.set(
-            THREE.MathUtils.lerp(0, side * splitX, ease),
-            THREE.MathUtils.lerp(0.15, 0.22 + hIdx * 0.025, ease) + Math.sin(u * Math.PI) * 0.65,
-            THREE.MathUtils.lerp(restZ, deckZ + hIdx * 0.024, ease)
-          );
-          c.mesh.rotation.set(
-            THREE.MathUtils.lerp(0.1, -0.10, ease),
-            Math.PI,
-            THREE.MathUtils.lerp(0, -side * 0.34, ease)
-          );
-          c.mesh.scale.setScalar(THREE.MathUtils.lerp(0.55, baseScale, ease));
-        } else if (rt < 0.96) {
-          // AUTHENTIC RAPID-FIRE INTERLEAVED CASINO RIFFLE SHUFFLE ("哗啦啦啦啦")!
-          const cardStart = 0.24 + i * 0.032;
-          const cardDur = 0.16;
-          if (rt < cardStart) {
-            // Waiting slightly flexed in left/right stack
-            c.mesh.position.set(side * splitX, 0.22 + hIdx * 0.025, deckZ + hIdx * 0.024);
-            c.mesh.rotation.set(-0.10, Math.PI, -side * 0.34);
-          } else {
-            const u = Math.min(1, (rt - cardStart) / cardDur);
-            const ease = 1 - Math.pow(1 - u, 2.4);
-            // Graceful arching riffle flutter flying L->center or R->center!
-            const archY = Math.sin(u * Math.PI) * 0.62;
-            const flutter = Math.sin(u * Math.PI) * 0.42;
-            c.mesh.position.set(
-              THREE.MathUtils.lerp(side * splitX, 0, ease),
-              THREE.MathUtils.lerp(0.22 + hIdx * 0.025, 0.16 + i * 0.012, ease) + archY,
-              THREE.MathUtils.lerp(deckZ + hIdx * 0.024, deckZ + i * 0.022, ease)
-            );
-            c.mesh.rotation.set(
-              -0.10 + flutter * 0.4,
-              Math.PI + side * flutter * 0.35,
-              THREE.MathUtils.lerp(-side * 0.34, 0, ease)
-            );
-          }
-          c.mesh.scale.setScalar(baseScale);
+        // Per-card overlapping timeline markers
+        const burstStart = i * 0.008;
+        const burstDur = 0.34;
+        const riffleStart = 0.34 + i * 0.042;
+        const riffleDur = 0.36;
+        const fanStart = i < FAN_N ? (1.22 + i * 0.022) : (1.42 + (i - FAN_N) * 0.015);
+        const fanDur = 0.46;
+
+        const stackY = 0.22 + hIdx * 0.024;
+        // Strict parallel Z-planes (0.048 spacing) keep all 18 cards 100% collision-free through the entire riffle cascade!
+        const cardPlaneZ = deckZ + i * 0.048;
+        const centerY = 0.16 + i * 0.011;
+
+        let tx, ty, tz, rx, ry, rz, ts;
+
+        if (rt < riffleStart) {
+          // ACT 1: Continuous twin-fountain Bezier burst + subtle living thumb-flex anticipation (NEVER frozen!)
+          const bu = smootherstep((rt - burstStart) / burstDur);
+          const preFlex = smootherstep((rt - (riffleStart - 0.16)) / 0.16);
+          const breathe = Math.sin(rt * 6.8 + hIdx * 0.48) * 0.028 * bu;
+
+          tx = bezier1D(0, side * splitX * 0.42, side * splitX * 1.08, side * splitX, bu) - side * preFlex * 0.08;
+          ty = bezier1D(0.16, 0.88 + hIdx * 0.03, stackY + 0.32, stackY, bu) + breathe + preFlex * 0.12;
+          tz = THREE.MathUtils.lerp(restZ - 0.12 + i * 0.020, cardPlaneZ, bu);
+          rx = THREE.MathUtils.lerp(0.06, -0.06, bu);
+          ry = Math.PI;
+          rz = THREE.MathUtils.lerp(0, -side * 0.30, bu) - side * preFlex * 0.06;
+          ts = THREE.MathUtils.lerp(0.46, baseScale, bu);
+        } else if (rt < fanStart) {
+          // ACT 2: Overlapping Silky 0.36s 3D Cubic Bezier Waterfall Riffle Cascade ("哗啦啦啦啦") with zero Z-clipping!
+          const ru = smootherstep((rt - riffleStart) / riffleDur);
+          const env = Math.sin(ru * Math.PI);
+          const postSettle = rt > riffleStart + riffleDur
+            ? Math.sin((rt - (riffleStart + riffleDur)) * 5.2 + i * 0.35) * 0.014
+            : 0;
+
+          tx = bezier1D(side * splitX, side * splitX * 0.74, side * splitX * 0.18, 0, ru);
+          ty = bezier1D(stackY + 0.10, stackY + 0.92, centerY + 0.46, centerY, ru) + postSettle;
+          tz = cardPlaneZ;
+          rx = -0.06 + env * 0.06;
+          ry = Math.PI;
+          rz = THREE.MathUtils.lerp(-side * 0.30, 0, ru) - side * env * 0.09;
+          ts = baseScale + env * 0.032;
         } else {
-          // GRAND 3D POKER FAN SPREAD (0.96s -> 1.34s)!
-          const u = Math.min(1, (rt - 0.96) / 0.38);
-          const ease = 1 - Math.pow(1 - u, 3);
+          // ACT 3: Overlapping Magician's Polar-Arc Tabletop Ribbon-Fan Unroll (true circular sweep!)
           if (i < FAN_N) {
+            const fu = smootherstep((rt - fanStart) / fanDur);
             const ft = getFanTransform(i, isNarrow, 0, 0);
-            c.mesh.position.set(
-              THREE.MathUtils.lerp(0, ft.x, ease),
-              THREE.MathUtils.lerp(0.16 + i * 0.012, ft.y, ease),
-              THREE.MathUtils.lerp(deckZ + i * 0.022, ft.z, ease)
-            );
-            c.mesh.rotation.set(
-              THREE.MathUtils.lerp(-0.08, ft.rotX, ease),
-              Math.PI,
-              THREE.MathUtils.lerp(0, ft.rotZ, ease)
-            );
-            c.mesh.scale.setScalar(THREE.MathUtils.lerp(baseScale, ft.scale, ease));
+            const targetAng = ((i / (FAN_N - 1)) * 2 - 1) * maxAng;
+            const curAng = targetAng * fu;
+            const curRad = THREE.MathUtils.lerp(fanRad - 0.14, fanRad, fu);
+            const arcX = Math.sin(curAng) * curRad;
+            const arcY = THREE.MathUtils.lerp(centerY, baseY + Math.cos(curAng) * curRad, fu);
+
+            tx = arcX;
+            ty = arcY;
+            tz = THREE.MathUtils.lerp(cardPlaneZ, ft.z, fu);
+            rx = THREE.MathUtils.lerp(-0.06, ft.rotX, fu);
+            ry = Math.PI;
+            rz = -curAng * 0.92;
+            ts = THREE.MathUtils.lerp(baseScale, ft.scale, fu);
           } else {
-            // Extra riffle cards sweep gracefully down behind the spread
-            c.mesh.position.y = THREE.MathUtils.lerp(0.22, -4.8, ease);
-            c.mesh.position.z = deckZ - 1.2 * ease;
-            if (u >= 0.95) c.mesh.visible = false;
+            // Extra 7 riffle cards smoothly glide down & shrink behind the fan pivot
+            const hu = smootherstep((rt - fanStart) / 0.36);
+            tx = (i % 2 === 0 ? -1 : 1) * hu * 0.45;
+            ty = THREE.MathUtils.lerp(centerY, -3.4, hu);
+            tz = THREE.MathUtils.lerp(cardPlaneZ, deckZ - 1.8, hu);
+            rx = -0.06 + hu * 0.35;
+            ry = Math.PI;
+            rz = (i % 2 === 0 ? 1 : -1) * hu * 0.35;
+            ts = THREE.MathUtils.lerp(baseScale, 0.001, hu);
+            if (hu >= 0.99) c.mesh.visible = false;
           }
         }
+
+        // Critically-damped spring follow keeps velocity & acceleration liquid-smooth!
+        c.px += (tx - c.px) * aPos;
+        c.py += (ty - c.py) * aPos;
+        c.pz += (tz - c.pz) * aPos;
+        c.rx += (rx - c.rx) * aRot;
+        c.ry += (ry - c.ry) * aRot;
+        c.rz += (rz - c.rz) * aRot;
+        c.sc += (ts - c.sc) * aPos;
+        c.mesh.position.set(c.px, c.py, c.pz);
+        c.mesh.rotation.set(c.rx, c.ry, c.rz);
+        c.mesh.scale.setScalar(Math.max(0.0001, c.sc));
       }
 
-      if (rt >= 1.34) {
+      if (rt >= 1.92) {
+        for (let j = FAN_N; j < DECK_N; j++) deckCards[j].mesh.visible = false;
         session.phase = 'fan_pick';
         session.phaseT = 0;
         if (kickerTxt) kickerTxt.textContent = L('DRAW YOUR CARD · CLICK OR PULL UP', '请从牌扇中拔出一张翻开');
@@ -948,8 +1006,9 @@ export function launchFullscreenPack3D({
         if (skipBtn) skipBtn.textContent = L('Auto Draw Center (Space)', '自动抽中间牌（空格）');
       }
     } else if (session.phase === 'fan_pick') {
-      // Smooth interactive 3D fan response: hovered card slides smoothly UP & OUT while neighbors part!
-      const damp = 1 - Math.exp(-12 * dt);
+      // Seamless handoff using identical spring-damped tracking -> zero snap on entry, velvet-smooth hover lift & parting!
+      const damp = 1 - Math.exp(-13 * dt);
+      const track = 1 - Math.exp(-15 * dt);
       for (let i = 0; i < FAN_N; i++) {
         const c = deckCards[i];
         const targetLift = i === session.hoveredIdx ? 1.0 : 0.0;
@@ -957,64 +1016,67 @@ export function launchFullscreenPack3D({
         c.lift += (targetLift - c.lift) * damp;
         c.partOffset += (targetPart - c.partOffset) * damp;
         const ft = getFanTransform(i, isNarrow, c.lift, c.partOffset);
-        const breathe = Math.sin(tSec * 2.2 + i * 0.35) * 0.025;
-        c.mesh.position.set(ft.x, ft.y + breathe, ft.z);
-        c.mesh.rotation.set(ft.rotX + session.mouseY * 0.06, ft.rotY + session.mouseX * 0.08, ft.rotZ);
-        c.mesh.scale.setScalar(ft.scale);
+        const breathe = Math.sin(tSec * 2.1 + i * 0.36) * 0.022;
+
+        c.px += (ft.x - c.px) * track;
+        c.py += ((ft.y + breathe) - c.py) * track;
+        c.pz += (ft.z - c.pz) * track;
+        c.rx += ((ft.rotX + session.mouseY * 0.055) - c.rx) * track;
+        c.ry += ((ft.rotY + session.mouseX * 0.075) - c.ry) * track;
+        c.rz += (ft.rotZ - c.rz) * track;
+        c.sc += (ft.scale - c.sc) * track;
+        c.mesh.position.set(c.px, c.py, c.pz);
+        c.mesh.rotation.set(c.rx, c.ry, c.rz);
+        c.mesh.scale.setScalar(c.sc);
       }
     } else if (session.phase === 'pull_flip') {
-      // Sub-beat A (0..0.38): PULL OUT of the fan straight toward camera | Sub-beat B (0.38..1.0): 180deg 3D FLIP OPEN!
-      session.phaseT = Math.min(1, session.phaseT + dt / 0.88);
+      // Sub-beat A (0..0.42): C2 Cubic Bezier PULL OUT of the fan | Sub-beat B (0.42..1.00): Weighted 180deg 3D FLIP OPEN!
+      session.phaseT = Math.min(1, session.phaseT + dt / 0.94);
       const u = session.phaseT;
 
       for (let i = 0; i < FAN_N; i++) {
         const c = deckCards[i];
         if (i === session.pickedIdx) {
-          if (u < 0.40) {
-            // Physically PULL the chosen card straight out of the fan & rush toward viewer (showing back!)
-            const p = u / 0.40;
-            const pe = 1 - Math.pow(1 - p, 3);
-            const pullPeakY = Math.sin(p * Math.PI) * 0.65;
-            c.mesh.position.set(
-              THREE.MathUtils.lerp(c.snapPos.x, 0, pe),
-              THREE.MathUtils.lerp(c.snapPos.y, 0.24, pe) + pullPeakY,
-              THREE.MathUtils.lerp(c.snapPos.z, revealCardZ - 0.35, pe)
-            );
-            c.mesh.rotation.set(
-              THREE.MathUtils.lerp(c.snapRot.x, 0.04, pe),
-              Math.PI,
-              THREE.MathUtils.lerp(c.snapRot.z, 0, pe)
-            );
-            c.mesh.scale.setScalar(THREE.MathUtils.lerp(c.snapScale, isNarrow ? 1.10 : 1.24, pe));
+          if (u < 0.42) {
+            const p = smootherstep(u / 0.42);
+            const pullScale = isNarrow ? 1.10 : 1.24;
+            c.px = bezier1D(c.snapPos.x, c.snapPos.x * 0.85, c.snapPos.x * 0.20, 0, p);
+            c.py = bezier1D(c.snapPos.y, c.snapPos.y + 0.92, 0.72, 0.24, p);
+            c.pz = bezier1D(c.snapPos.z, c.snapPos.z + 0.75, revealCardZ - 0.18, revealCardZ - 0.34, p);
+            c.rx = THREE.MathUtils.lerp(c.snapRot.x, 0.04, p);
+            c.ry = Math.PI;
+            c.rz = THREE.MathUtils.lerp(c.snapRot.z, 0, p);
+            c.sc = THREE.MathUtils.lerp(c.snapScale, pullScale, p);
           } else {
-            // Dramatic 180-degree 3D FLIP OPEN ("再打开")!
             if (!session.flipAudioPlayed) {
               session.flipAudioPlayed = true;
               playSfx('cardFlip');
               launch3DShards(0.24);
             }
-            const f = (u - 0.40) / 0.60;
-            const fe = 1 - Math.pow(1 - f, 3.2);
-            const popZ = Math.sin(f * Math.PI) * 0.42;
-            c.mesh.position.set(0, 0.24, THREE.MathUtils.lerp(revealCardZ - 0.35, revealCardZ, fe) + popZ);
-            c.mesh.rotation.set(
-              THREE.MathUtils.lerp(0.04, 0, fe),
-              THREE.MathUtils.lerp(Math.PI, 0, fe),
-              0
-            );
-            c.mesh.scale.setScalar(THREE.MathUtils.lerp(isNarrow ? 1.10 : 1.24, isNarrow ? 1.16 : 1.32, fe));
+            const f = smootherstep((u - 0.42) / 0.58);
+            const popZ = Math.sin(f * Math.PI) * 0.46;
+            c.px = 0;
+            c.py = 0.24 + Math.sin(f * Math.PI) * 0.08;
+            c.pz = THREE.MathUtils.lerp(revealCardZ - 0.34, revealCardZ, f) + popZ;
+            c.rx = THREE.MathUtils.lerp(0.04, 0, f);
+            c.ry = THREE.MathUtils.lerp(Math.PI, 0, f);
+            c.rz = 0;
+            c.sc = THREE.MathUtils.lerp(isNarrow ? 1.10 : 1.24, isNarrow ? 1.16 : 1.32, f);
           }
+          c.mesh.position.set(c.px, c.py, c.pz);
+          c.mesh.rotation.set(c.rx, c.ry, c.rz);
+          c.mesh.scale.setScalar(c.sc);
         } else {
-          // All unselected cards cascade gracefully down & off-screen!
-          const dEase = Math.min(1, u * 1.85);
-          const e2 = dEase * dEase;
+          // Staggered organic cascade away from chosen card!
+          const distDelay = Math.abs(i - session.pickedIdx) * 0.025;
+          const dU = smootherstep((u - distDelay) / 0.52);
           c.mesh.position.set(
-            c.snapPos.x * (1 + e2 * 0.45),
-            c.snapPos.y - e2 * 5.8,
-            c.snapPos.z - e2 * 2.2
+            c.snapPos.x * (1 + dU * 0.42),
+            c.snapPos.y - dU * 5.8,
+            c.snapPos.z - dU * 2.2
           );
-          c.mesh.rotation.z = c.snapRot.z * (1 + e2 * 0.8);
-          if (dEase >= 1) c.mesh.visible = false;
+          c.mesh.rotation.z = c.snapRot.z * (1 + dU * 0.72);
+          if (dU >= 0.99) c.mesh.visible = false;
         }
       }
 
@@ -1028,10 +1090,10 @@ export function launchFullscreenPack3D({
       // Smooth Naked-Eye 3D interactive tilt on the flipped Franchise Card!
       const picked = deckCards[session.pickedIdx];
       if (picked) {
-        const damp = 1 - Math.exp(-7 * dt);
+        const damp = 1 - Math.exp(-7.5 * dt);
         picked.mesh.rotation.y += (session.mouseX * 0.32 - picked.mesh.rotation.y) * damp;
         picked.mesh.rotation.x += (session.mouseY * 0.20 - picked.mesh.rotation.x) * damp;
-        picked.mesh.position.y = 0.24 + Math.sin(tSec * 2.2) * 0.05;
+        picked.mesh.position.y = 0.24 + Math.sin(tSec * 2.1) * 0.05;
       }
     }
 

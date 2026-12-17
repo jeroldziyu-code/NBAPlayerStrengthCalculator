@@ -332,24 +332,24 @@ export function playSfx(name, opts = {}) {
       }
 
       case 'cardRiffle': {
-        // Authentic casino poker riffle-shuffle ("哗啦啦啦啦") — 18 rapid crisp cardstock flaps + bridge snap!
+        // Authentic silky casino poker riffle-shuffle ("哗啦啦啦啦") — synced 1:1 with 0.042s 3D card arcs!
         const nFlaps = 18;
         for (let i = 0; i < nFlaps; i++) {
-          const st = i * 0.032 + Math.sin(i * 0.6) * 0.004;
-          const f = 1950 + (i / nFlaps) * 1650 + (i % 2 ? 260 : -140);
-          playFilteredNoise(ctx, { filterType: 'bandpass', freq: f, q: 2.8, start: st, dur: 0.022, gain: (0.095 + (i / nFlaps) * 0.045) * vol, attack: 0.002 });
-          playTone(ctx, { type: 'triangle', freq: 340 + i * 24, endFreq: 180, start: st, dur: 0.018, gain: 0.032 * vol, attack: 0.001 });
+          const st = i * 0.042 + Math.sin(i * 0.55) * 0.003;
+          const f = 1950 + (i / nFlaps) * 1650 + (i % 2 ? 240 : -120);
+          playFilteredNoise(ctx, { filterType: 'bandpass', freq: f, q: 2.6, start: st, dur: 0.026, gain: (0.09 + (i / nFlaps) * 0.045) * vol, attack: 0.003 });
+          playTone(ctx, { type: 'triangle', freq: 340 + i * 22, endFreq: 185, start: st, dur: 0.020, gain: 0.030 * vol, attack: 0.002 });
         }
-        // Soft crisp bridge snap at end
-        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 3200, endFreq: 1400, q: 1.6, start: 0.60, dur: 0.09, gain: 0.12 * vol, attack: 0.004 });
+        // Soft crisp waterfall bridge snap as the final cards interleave
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 3100, endFreq: 1350, q: 1.5, start: 0.78, dur: 0.11, gain: 0.115 * vol, attack: 0.005 });
         break;
       }
 
       case 'cardFan': {
-        // Silky playing-card spread swoosh across the air!
-        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 1400, endFreq: 4200, q: 1.5, dur: 0.28, gain: 0.11 * vol, attack: 0.015 });
-        for (let i = 0; i < 7; i++) {
-          playFilteredNoise(ctx, { filterType: 'highpass', freq: 2400 + i * 220, q: 2.0, start: i * 0.028, dur: 0.025, gain: 0.055 * vol, attack: 0.002 });
+        // Silky magician's ribbon-fan unroll swoosh synced with staggered 11-card polar arc!
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 1350, endFreq: 4300, q: 1.4, dur: 0.36, gain: 0.105 * vol, attack: 0.018 });
+        for (let i = 0; i < 9; i++) {
+          playFilteredNoise(ctx, { filterType: 'highpass', freq: 2300 + i * 200, q: 1.9, start: i * 0.026, dur: 0.026, gain: 0.048 * vol, attack: 0.002 });
         }
         break;
       }
