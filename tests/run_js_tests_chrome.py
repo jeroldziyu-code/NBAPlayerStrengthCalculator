@@ -1520,6 +1520,103 @@ async function runTest(name, fn) {
     dHost.remove();
   });
 
+  // Test 24: v9.0 Continuous Real-Time 5v5 Full-Game Basketball Engine (Zero Teleport + 2x 24m Pacing + Bit-Exact Full-Game Parity!)
+  await runTest('v9.0 Continuous Real-Time 5v5 Full-Game Basketball Sim (Zero Teleport, 2x 24m Clock, Shot Clock & Full-Game Parity)', async () => {
+    const { createLiveMatchSim, LIVE_SPEED_PRESETS } = await import('/app/liveMatchSim.js');
+    assert(LIVE_SPEED_PRESETS.length === 4 && LIVE_SPEED_PRESETS.some((s) => s.mult === 2), 'Missing 4 continuous speed presets including 2x');
+
+    const bulls96 = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17').teamA;
+    const gsw17 = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17').teamB;
+
+    // 1. Reference instant game vs Continuous 60Hz real-time physics game (identical seed -> BIT-EXACT parity!)
+    const gRef = createLiveGameState({
+      rosterA: bulls96, rosterB: gsw17, labelA: '1996 Bulls', labelB: '2017 Warriors',
+      byId, ruleset: 'neutral', fitWeight: 0.28, seed: 909090, gameNumber: 1,
+    });
+    simRestOfGame(gRef);
+
+    const gLive = createLiveGameState({
+      rosterA: bulls96, rosterB: gsw17, labelA: '1996 Bulls', labelB: '2017 Warriors',
+      byId, ruleset: 'neutral', fitWeight: 0.28, seed: 909090, gameNumber: 1,
+    });
+
+    let committedCount = 0;
+    const ctrl = createLiveMatchSim(gLive, {
+      speedMult: 2,
+      onCommitPossession: () => { committedCount++; },
+    });
+    ctrl.setPlaying(true);
+
+    // 2. Step 45 real seconds at 60 FPS (2,700 frames = 90 game seconds @ 2x) -> verify ZERO single-frame player teleportation!
+    let maxFrameStepM = 0;
+    let sawShotClockCountDown = false;
+    let sawPossChange = false;
+    const prevPos = new Map();
+    for (const [id, act] of ctrl.sim.actors.entries()) prevPos.set(id, { x: act.x, z: act.z });
+
+    const startClockSec = ctrl.sim.displayClockSec;
+    const initOff = ctrl.sim.liveOffSide;
+    for (let f = 0; f < 2700; f++) {
+      ctrl.tick(1 / 60);
+      if (ctrl.sim.displayShotClock < 20 && ctrl.sim.displayShotClock > 0) sawShotClockCountDown = true;
+      if (ctrl.sim.liveOffSide !== initOff) sawPossChange = true;
+      for (const [id, act] of ctrl.sim.actors.entries()) {
+        const prev = prevPos.get(id);
+        if (prev) {
+          const stepM = Math.hypot(act.x - prev.x, act.z - prev.z);
+          if (stepM > maxFrameStepM) maxFrameStepM = stepM;
+        }
+        prevPos.set(id, { x: act.x, z: act.z });
+      }
+      // Clear prevPos for subbed-out players so incoming bench subs start smoothly from bench
+      for (const id of Array.from(prevPos.keys())) {
+        if (!ctrl.sim.actors.has(id)) prevPos.delete(id);
+      }
+    }
+    const clockElapsed = startClockSec - ctrl.sim.displayClockSec;
+    assert(maxFrameStepM < 0.55, `TELEPORT DETECTED at 60Hz 2x! Max single-frame player displacement was ${maxFrameStepM.toFixed(3)}m`);
+    assert(clockElapsed >= 85 && clockElapsed <= 95, `2x Pacing drift: 45 real sec advanced ${clockElapsed.toFixed(1)} game sec (expected ~90s)`);
+    assert(sawShotClockCountDown, '24-second shot clock failed to count down smoothly');
+    assert(sawPossChange && committedCount >= 4, `Expected continuous possession transitions & commits (committed=${committedCount})`);
+
+    // 3. Fast-forward the rest of the entire 48-minute game continuously at 8x speed and prove BIT-FOR-BIT parity with simRestOfGame!
+    ctrl.setSpeed(8);
+    let safety = 0;
+    while (!gLive.finished && safety < 40000) {
+      ctrl.tick(0.05);
+      safety++;
+    }
+    assert(gLive.finished, `Continuous full-game sim did not reach final buzzer (Q${gLive.quarter} ${gLive.clockSec}s)`);
+    assert(
+      gLive.scoreA === gRef.scoreA && gLive.scoreB === gRef.scoreB && gLive.winner === gRef.winner && gLive.possCount === gRef.possCount,
+      `Continuous vs Instant full-game parity mismatch! Live=${gLive.scoreA}-${gLive.scoreB} (${gLive.possCount}p) vs Ref=${gRef.scoreA}-${gRef.scoreB} (${gRef.possCount}p)`
+    );
+    ctrl.dispose();
+
+    // 4. Live Broadcast DOM verification: default 2x speed active, live Game Clock & 24s Shot Clock mounted cleanly
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    const bHost = document.createElement('div');
+    document.body.appendChild(bHost);
+    const bDraft = createInitialDraftState(8);
+    bDraft.rosterA = bulls96.map((x) => ({ ...x, tm: 'CHI' }));
+    bDraft.rosterB = gsw17.map((x) => ({ ...x, tm: 'GSW' }));
+    const bState = { data: { db, players: db.players, ranked, byId }, view: 'arena', arenaTab: 'draft', draft: bDraft };
+    const bCb = { rerender: () => renderDraftArena(bHost, bState, bCb), showToast: () => {} };
+    renderDraftArena(bHost, bState, bCb);
+    bHost.querySelector('#btn-pbp-tipoff').click();
+    assert(Boolean(bHost.querySelector('#pbp-live-clock')) && Boolean(bHost.querySelector('#pbp-live-shotclock')), 'Missing live Game Clock or 24s Shot Clock DOM nodes');
+    assert(bHost.querySelectorAll('[data-pbp-speed]').length === 4, 'Expected 4 real-time speed buttons (1x/2x/4x/8x)');
+    assert(bHost.querySelector('[data-pbp-speed="2"]').classList.contains('active'), '2x (24m) should be the default active speed');
+    // Switch speed in-place without rebuilding DOM
+    const canvasBefore = bHost.querySelector('#arena3d-canvas');
+    bHost.querySelector('[data-pbp-speed="4"]').click();
+    assert(bHost.querySelector('#arena3d-canvas') === canvasBefore, 'Speed switch unnecessarily rebuilt 3D canvas!');
+    assert(bDraft.coachSeries.speedMult === 4, 'Speed switch failed to update speedMult to 4');
+    stopDraftTimers();
+    bDraft.coachSeries._liveCtrl?.dispose?.();
+    bHost.remove();
+  });
+
   window.__TEST_RESULTS__ = results;
 })();
 </script>

@@ -545,3 +545,83 @@ export function updateSimCastCourt(mountEl, g) {
   }
   return true;
 }
+
+/* ===================================================
+   v9.0 CONTINUOUS 60FPS 2D TACTICAL COURT DRIVER
+   =================================================== */
+const active2DLoops = new WeakMap();
+
+export function disposeSimCastContinuous(mountEl) {
+  const loop = mountEl ? active2DLoops.get(mountEl) : null;
+  if (!loop) return;
+  loop.disposed = true;
+  if (loop.rafId) cancelAnimationFrame(loop.rafId);
+  active2DLoops.delete(mountEl);
+}
+
+export function mountSimCastContinuous(mountEl, liveCtrl, { onLiveFrame = null } = {}) {
+  if (!mountEl || !liveCtrl) return false;
+  disposeSimCastContinuous(mountEl);
+  const stage = mountEl.querySelector('#simcast-court-mount:not([data-arena-mode="3d"])');
+  if (!stage) return false;
+
+  const loop = { disposed: false, rafId: null, lastTs: performance.now(), lastTicker: '' };
+  active2DLoops.set(mountEl, loop);
+
+  const to2DX = (x) => Math.max(18, Math.min(COURT_W - 18, 320 + (x / 14.3) * 292));
+  const to2DY = (z) => Math.max(18, Math.min(COURT_H - 18, 160 + (z / 7.6) * 140));
+
+  const tick = (now) => {
+    if (loop.disposed || !stage.isConnected) {
+      disposeSimCastContinuous(mountEl);
+      return;
+    }
+    loop.rafId = requestAnimationFrame(tick);
+    const dt = Math.min(0.05, Math.max(0.004, (now - loop.lastTs) / 1000));
+    loop.lastTs = now;
+
+    liveCtrl.tick(dt);
+    liveCtrl.consumePendingFx(); // keep fx queue drained cleanly in 2D mode
+    const sim = liveCtrl.sim;
+
+    const playersLayer = stage.querySelector('#sc-players-layer');
+    if (playersLayer) {
+      const highlightId = sim.ball.carrierId || sim.liveActorId;
+      for (const act of sim.actors.values()) {
+        const el = playersLayer.querySelector(`.sc-token[data-sc-pid="${act.id}"]`);
+        if (el) {
+          el.style.transition = 'none';
+          el.style.transform = `translate(${to2DX(act.x).toFixed(1)}px,${to2DY(act.z).toFixed(1)}px)`;
+          el.classList.toggle('is-actor', act.id === highlightId);
+          el.classList.toggle('is-hot', (act.player?.hotStreak || 0) >= 2);
+        }
+      }
+    }
+
+    const fxLayer = stage.querySelector('#sc-fx-layer');
+    if (fxLayer) {
+      const bx = to2DX(sim.ball.x);
+      const by = to2DY(sim.ball.z) - Math.max(0, sim.ball.y - 0.5) * 4.2;
+      const bScale = (1 + Math.max(0, sim.ball.y - 0.8) * 0.10).toFixed(2);
+      let ballG = fxLayer.querySelector('#sc-live-ball-g');
+      if (!ballG) {
+        fxLayer.innerHTML = `<g id="sc-live-ball-g"><circle r="6.2" fill="#F97316" stroke="#7C2D12" stroke-width="1.6" /><line x1="-5.5" y1="0" x2="5.5" y2="0" stroke="#7C2D12" stroke-width="1" /><line x1="0" y1="-5.5" x2="0" y2="5.5" stroke="#7C2D12" stroke-width="1" /></g>`;
+        ballG = fxLayer.querySelector('#sc-live-ball-g');
+      }
+      if (ballG) {
+        ballG.setAttribute('transform', `translate(${bx.toFixed(1)},${by.toFixed(1)}) scale(${bScale})`);
+      }
+    }
+
+    const liveTxt = isZh() ? sim.liveStatusZh : sim.liveStatusEn;
+    if (liveTxt && liveTxt !== loop.lastTicker) {
+      loop.lastTicker = liveTxt;
+      const tEl = stage.querySelector('.sc-live-ticker-txt');
+      if (tEl) tEl.textContent = liveTxt;
+    }
+
+    onLiveFrame?.(sim);
+  };
+  loop.rafId = requestAnimationFrame(tick);
+  return true;
+}

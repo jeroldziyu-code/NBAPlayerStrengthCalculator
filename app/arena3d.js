@@ -607,7 +607,7 @@ export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false }
 /* ===================================================
    3D BROADCAST SCENE, MULTI-PHASE PLAY ENGINE & VFX
    =================================================== */
-export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } = {}) {
+export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false, liveCtrl = null, onLiveFrame = null } = {}) {
   const stage = mountEl?.querySelector?.('#simcast-court-mount[data-arena-mode="3d"]');
   const canvas = stage?.querySelector?.('#arena3d-canvas');
   const viewport = stage?.querySelector?.('#arena3d-viewport');
@@ -988,6 +988,11 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     rafId: null,
     lastTs: performance.now(),
     calloutTimer: null,
+    // v9.0 Continuous Real-Time 5v5 Match Simulation Engine binding
+    liveCtrl: liveCtrl || null,
+    onLiveFrame: onLiveFrame || null,
+    _lastTickerStr: '',
+    _lastPlayPillSig: '',
   };
 
   function rebuildShotArcRibbon(startV, endV, peakY, colorHex) {
@@ -1219,11 +1224,232 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     burstEl.classList.add('is-active', `kind-${kind}`);
   }
 
+  const PLAY_BADGES = {
+    pnr: L('PICK & ROLL', '挡拆进攻'),
+    motion: L('5-OUT MOTION', '五外跑轰'),
+    iso: L('ISO STAR-BALL', '巨星单打'),
+    post: L('PAINT POST-UP', '低位凿击'),
+    transition: L('FASTBREAK', '转换快攻'),
+    ft: L('FREE THROW', '罚球线'),
+    balanced: L('HALF-COURT SET', '阵地战术'),
+    tipoff: L('TIP-OFF', '跳球开局'),
+  };
+
+  function updateHudOverlayFromEvent(ev, nextG, playKeyOverride = null, offSideOverride = null) {
+    const callout = calloutForEvent(ev);
+    const cw = stage.querySelector('#arena3d-callout-wrap');
+    if (cw) {
+      if (callout) {
+        cw.hidden = false;
+        cw.innerHTML = `<div class="arena3d-callout kind-${esc(callout.kind)}">${esc(callout.text)}</div>`;
+        clearTimeout(inst.calloutTimer);
+        inst.calloutTimer = setTimeout(() => { if (!inst.disposed && cw) cw.hidden = true; }, 1650);
+      } else {
+        cw.hidden = true;
+      }
+    }
+
+    const playKey = playKeyOverride || ev?.playType || 'balanced';
+    const offSide = offSideOverride || ev?.offSide || nextG.possession || 'A';
+    const pill = stage.querySelector('#arena3d-play-pill');
+    const pillSig = `${offSide}:${playKey}`;
+    if (pill && pillSig !== inst._lastPlayPillSig) {
+      inst._lastPlayPillSig = pillSig;
+      pill.textContent = PLAY_BADGES[playKey] || PLAY_BADGES.balanced;
+      pill.className = `sc-play-pill ${offSide === 'B' ? 'is-b' : 'is-a'}`;
+    }
+    const tickEl = stage.querySelector('#arena3d-ticker-txt');
+    if (tickEl && ev) {
+      const txt = isZh() ? ev.textZh : ev.textEn;
+      inst._lastTickerStr = txt;
+      tickEl.textContent = txt;
+    }
+
+    const momBar = stage.querySelector('#arena3d-mom-bar');
+    if (momBar && nextG) {
+      const runSide = nextG.runSide;
+      const runPts = nextG.runPts || 0;
+      const runShift = runSide === 'A' ? Math.min(48, runPts * 3.8) : runSide === 'B' ? -Math.min(48, runPts * 3.8) : 0;
+      const heatLeftPct = (50 - Math.max(0, runShift)).toFixed(1);
+      momBar.innerHTML = `
+        <span class="sc-mom-lbl is-a">${esc(nextG.labelA)}</span>
+        <div class="sc-mom-track">
+          <div class="sc-mom-center"></div>
+          ${runSide === 'A' && runPts >= 4 ? `<div class="sc-mom-fill is-a" style="left:${heatLeftPct}%;width:${Math.abs(runShift).toFixed(1)}%"></div>` : ''}
+          ${runSide === 'B' && runPts >= 4 ? `<div class="sc-mom-fill is-b" style="left:50%;width:${Math.abs(runShift).toFixed(1)}%"></div>` : ''}
+        </div>
+        <span class="sc-mom-lbl is-b">${esc(nextG.labelB)}</span>
+        ${runPts >= 6 && runSide ? `<span class="sc-mom-fire num">🔥 ${runPts}–0</span>` : ''}
+      `;
+    }
+  }
+
   /**
-   * Build a fluid Multi-Phase Basketball Choreography Queue for every single possession!
-   * Stage 1 (Dribble setup) -> Stage 2 (Crisp Pass) -> Stage 3 (Drive/Dunk/Rainbow Shot/Block/Steal) -> Stage 4 (Swish Drop / Rim Ricochet Rebound)!
+   * Sync all 10 3D Player Medallions seamlessly from `liveMatchSim` continuous actors (ZERO teleport, ZERO rebuild on subs!).
+   */
+  function syncTokensFromLiveSim(sim, dt) {
+    const activeIds = new Set(sim.actors.keys());
+    for (const [id, tk] of inst.tokens.entries()) {
+      if (!activeIds.has(id)) {
+        playersGroup.remove(tk.group);
+        tk.medallion.material.map?.dispose();
+        tk.medallion.material.dispose();
+        tk.ringMat.dispose();
+        tk.fireMat.dispose();
+        inst.tokens.delete(id);
+      }
+    }
+
+    const highlightId = sim.ball.carrierId || sim.liveActorId;
+    for (const act of sim.actors.values()) {
+      const p = act.player;
+      const isBlue = act.side === 'A';
+      const isHot = (p.hotStreak || 0) >= 2;
+      const isActor = act.id === highlightId;
+      const slotLbl = SLOTS_5V5[act.slot] || '';
+      const stamBucket = Math.round((p.stamina ?? 100) / 10);
+      let tk = inst.tokens.get(act.id);
+
+      if (!tk) {
+        const grp = new THREE.Group();
+        const shMat = new THREE.MeshBasicMaterial({ map: sharedTex.shadowTex, transparent: true, opacity: 0.65, depthWrite: false });
+        const shadowMesh = new THREE.Mesh(shadowPlaneGeo, shMat);
+        shadowMesh.rotation.x = -Math.PI / 2;
+        shadowMesh.position.y = 0.02;
+        grp.add(shadowMesh);
+
+        const baseHex = isBlue ? 0x1d428a : 0xc8102e;
+        const ringMat = new THREE.MeshBasicMaterial({ color: baseHex, side: THREE.DoubleSide, transparent: true, opacity: 0.88, depthWrite: false });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.035;
+        grp.add(ring);
+
+        const fireMat = new THREE.MeshBasicMaterial({
+          map: sharedTex.fireRing,
+          color: 0xf97316,
+          transparent: true,
+          opacity: isHot ? 0.78 : 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const fireMesh = new THREE.Mesh(fireFloorGeo, fireMat);
+        fireMesh.rotation.x = -Math.PI / 2;
+        fireMesh.position.y = 0.04;
+        grp.add(fireMesh);
+
+        const initTex = buildPlayerMedallionTexture({
+          slotLbl,
+          shortName: playerShortName(p.player || p.nameEn || p.name),
+          isBlue,
+          isHot,
+          isActor,
+          stamina: p.stamina ?? 100,
+          portraitImg: null,
+        });
+        const medallion = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: initTex,
+          transparent: true,
+          depthWrite: false,
+        }));
+        medallion.scale.set(1.82, 2.24, 1);
+        medallion.position.set(0, 1.48, 0);
+        grp.add(medallion);
+
+        grp.position.set(act.x, 0, act.z);
+        playersGroup.add(grp);
+
+        tk = {
+          group: grp,
+          shadowMesh,
+          ring,
+          ringMat,
+          fireMesh,
+          fireMat,
+          medallion,
+          portraitImg: null,
+          targetX: act.x,
+          targetZ: act.z,
+          vx: act.vx,
+          vz: act.vz,
+          jumpY: act.y,
+          jumpVel: 0,
+          airArc: null,
+          stridePhase: Math.random() * Math.PI * 2,
+          isHot,
+          isActor,
+          isBlue,
+          slotLbl,
+          stamBucket,
+        };
+        inst.tokens.set(act.id, tk);
+
+        loadCanvasHeadshot(p.player || p.id, { ver: p.ver, tm: p.tm, timeoutMs: 2200 }).then((img) => {
+          if (!img || inst.disposed || inst.tokens.get(act.id) !== tk) return;
+          tk.portraitImg = img;
+          repaintMedallion(tk, p, tk.slotLbl, tk.isBlue, tk.isHot, tk.isActor);
+        }).catch(() => {});
+      } else if (tk.isHot !== isHot || tk.isActor !== isActor || tk.slotLbl !== slotLbl || tk.stamBucket !== stamBucket) {
+        tk.isHot = isHot;
+        tk.isActor = isActor;
+        tk.slotLbl = slotLbl;
+        tk.stamBucket = stamBucket;
+        repaintMedallion(tk, p, slotLbl, isBlue, isHot, isActor);
+      }
+
+      // Apply exact continuous physics coordinates with zero teleport!
+      tk.group.position.set(act.x, 0, act.z);
+      tk.jumpY = act.y;
+      const speed = Math.hypot(act.vx, act.vz);
+      if (speed > 0.35 && tk.jumpY < 0.05) {
+        tk.stridePhase += dt * (8.5 + Math.min(12, speed * 1.15));
+      } else {
+        tk.stridePhase += dt * 2.2;
+      }
+      const strideBob = speed > 0.35
+        ? Math.abs(Math.sin(tk.stridePhase)) * Math.min(0.18, speed * 0.028)
+        : Math.sin(tk.stridePhase) * 0.026;
+
+      tk.medallion.position.y = 1.48 + strideBob + tk.jumpY;
+      tk.medallion.material.rotation = THREE.MathUtils.clamp(-act.vx * 0.016, -0.16, 0.16);
+
+      const shadowScale = Math.max(0.45, 1.0 - tk.jumpY * 0.22);
+      tk.shadowMesh.scale.setScalar(shadowScale);
+      tk.shadowMesh.material.opacity = Math.max(0.20, 0.65 - tk.jumpY * 0.18);
+
+      const ringHex = isHot ? 0xf97316 : isActor ? 0xf59e0b : (isBlue ? 0x2563eb : 0xdc2626);
+      tk.ringMat.color.setHex(ringHex);
+      tk.ring.scale.setScalar(isActor ? 1.24 : 1.0);
+      tk.medallion.scale.set(isActor ? 2.02 : 1.82, isActor ? 2.48 : 2.24, 1);
+      tk.fireMat.opacity = isHot ? 0.78 : 0;
+      if (tk.fireMat.opacity > 0.01) tk.fireMesh.rotation.z += dt * 2.2;
+    }
+  }
+
+  inst.notifyLiveCommit = (nextG, { showTrophyNow = false } = {}) => {
+    const ev = nextG?.events?.length ? nextG.events[nextG.events.length - 1] : null;
+    inst.trophyGroup.visible = Boolean(showTrophyNow);
+    playersGroup.visible = !showTrophyNow;
+    ballGroup.visible = !showTrophyNow;
+    ballShadow.visible = !showTrophyNow;
+    updateHudOverlayFromEvent(ev, nextG);
+  };
+
+  inst.attachLiveCtrl = (nextCtrl, { onLiveFrame: nextCb = null } = {}) => {
+    inst.liveCtrl = nextCtrl || null;
+    if (nextCb) inst.onLiveFrame = nextCb;
+  };
+
+  /**
+   * Build a fluid Multi-Phase Basketball Choreography Queue for single-step / instant-jump states!
    */
   inst.applyGameState = (nextG, { showTrophyNow = false } = {}) => {
+    // If continuous sim is actively playing, only update trophy visibility & HUD callout without overwriting live physics!
+    if (inst.liveCtrl && inst.liveCtrl.sim.playing && !showTrophyNow) {
+      inst.notifyLiveCommit(nextG, { showTrophyNow });
+      return;
+    }
     const frame = build3DFrame(nextG);
     ensurePlayerTokens(frame);
     inst.trophyGroup.visible = Boolean(showTrophyNow);
@@ -1370,54 +1596,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     }
 
     // Update HTML Broadcast Callout & Ticker Ribbon
-    const callout = calloutForEvent(ev);
-    const cw = stage.querySelector('#arena3d-callout-wrap');
-    if (cw) {
-      if (callout) {
-        cw.hidden = false;
-        cw.innerHTML = `<div class="arena3d-callout kind-${esc(callout.kind)}">${esc(callout.text)}</div>`;
-        clearTimeout(inst.calloutTimer);
-        inst.calloutTimer = setTimeout(() => { if (!inst.disposed && cw) cw.hidden = true; }, 1650);
-      } else {
-        cw.hidden = true;
-      }
-    }
-
-    const playBadges = {
-      pnr: L('PICK & ROLL', '挡拆进攻'),
-      motion: L('5-OUT MOTION', '五外跑轰'),
-      iso: L('ISO STAR-BALL', '巨星单打'),
-      post: L('PAINT POST-UP', '低位凿击'),
-      transition: L('FASTBREAK', '转换快攻'),
-      ft: L('FREE THROW', '罚球线'),
-      balanced: L('HALF-COURT SET', '阵地战术'),
-      tipoff: L('TIP-OFF', '跳球开局'),
-    };
-    const pill = stage.querySelector('#arena3d-play-pill');
-    if (pill) {
-      pill.textContent = playBadges[frame.playKey] || playBadges.balanced;
-      pill.className = `sc-play-pill ${frame.offSide === 'B' ? 'is-b' : 'is-a'}`;
-    }
-    const tickEl = stage.querySelector('#arena3d-ticker-txt');
-    if (tickEl && ev) tickEl.textContent = isZh() ? ev.textZh : ev.textEn;
-
-    const momBar = stage.querySelector('#arena3d-mom-bar');
-    if (momBar) {
-      const runSide = nextG.runSide;
-      const runPts = nextG.runPts || 0;
-      const runShift = runSide === 'A' ? Math.min(48, runPts * 3.8) : runSide === 'B' ? -Math.min(48, runPts * 3.8) : 0;
-      const heatLeftPct = (50 - Math.max(0, runShift)).toFixed(1);
-      momBar.innerHTML = `
-        <span class="sc-mom-lbl is-a">${esc(nextG.labelA)}</span>
-        <div class="sc-mom-track">
-          <div class="sc-mom-center"></div>
-          ${runSide === 'A' && runPts >= 4 ? `<div class="sc-mom-fill is-a" style="left:${heatLeftPct}%;width:${Math.abs(runShift).toFixed(1)}%"></div>` : ''}
-          ${runSide === 'B' && runPts >= 4 ? `<div class="sc-mom-fill is-b" style="left:50%;width:${Math.abs(runShift).toFixed(1)}%"></div>` : ''}
-        </div>
-        <span class="sc-mom-lbl is-b">${esc(nextG.labelB)}</span>
-        ${runPts >= 6 && runSide ? `<span class="sc-mom-fire num">🔥 ${runPts}–0</span>` : ''}
-      `;
-    }
+    updateHudOverlayFromEvent(ev, nextG, frame.playKey, frame.offSide);
   };
 
   inst.setCamMode = (nextCam) => {
@@ -1453,236 +1632,332 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     inst.lastTs = now;
     const tSec = now * 0.001;
 
-    // 1. Update All 10 Player Medallions: Athletic Sprinting, Stride Bobbing, Velocity Lean & Airborne Contact Shadows!
-    const damp = 1 - Math.exp(-7.8 * dt);
-    for (const tk of inst.tokens.values()) {
-      const prevX = tk.group.position.x;
-      const prevZ = tk.group.position.z;
-
-      if (tk.airArc) {
-        // True Airborne Rim-Driving Slam Dunk Trajectory!
-        tk.airArc.t = Math.min(1, tk.airArc.t + dt / tk.airArc.dur);
-        const u = tk.airArc.t;
-        tk.group.position.x = THREE.MathUtils.lerp(tk.airArc.sx, tk.airArc.ex, u);
-        tk.group.position.z = THREE.MathUtils.lerp(tk.airArc.sz, tk.airArc.ez, u);
-        tk.jumpY = Math.sin(u * Math.PI) * 1.95;
-        if (u >= 1) {
-          tk.airArc = null;
-          tk.jumpY = 0;
-        }
-      } else {
-        tk.group.position.x += (tk.targetX - tk.group.position.x) * damp;
-        tk.group.position.z += (tk.targetZ - tk.group.position.z) * damp;
-        if (tk.jumpY > 0 || tk.jumpVel > 0) {
-          tk.jumpY += tk.jumpVel * dt;
-          tk.jumpVel -= 19.5 * dt;
-          if (tk.jumpY <= 0) { tk.jumpY = 0; tk.jumpVel = 0; }
-        }
-      }
-
-      const vx = (tk.group.position.x - prevX) / dt;
-      const vz = (tk.group.position.z - prevZ) / dt;
-      const speed = Math.hypot(vx, vz);
-
-      // Rhythmic running stride bob when sprinting across the floor!
-      if (speed > 0.35 && tk.jumpY < 0.05) {
-        tk.stridePhase += dt * (9.5 + Math.min(10, speed * 1.1));
-      } else {
-        tk.stridePhase += dt * 2.2;
-      }
-      const strideBob = speed > 0.35 ? Math.abs(Math.sin(tk.stridePhase)) * Math.min(0.18, speed * 0.032) : Math.sin(tk.stridePhase) * 0.03;
-
-      // Medallion rises naturally with jump & stride + subtly leans in sprint direction!
-      tk.medallion.position.y = 1.48 + strideBob + tk.jumpY;
-      tk.medallion.material.rotation = THREE.MathUtils.clamp(-vx * 0.018, -0.16, 0.16);
-
-      // Realistic grounded shadow shrinks & softens as player gets airborne!
-      const shadowScale = Math.max(0.45, 1.0 - tk.jumpY * 0.22);
-      tk.shadowMesh.scale.setScalar(shadowScale);
-      tk.shadowMesh.material.opacity = Math.max(0.20, 0.65 - tk.jumpY * 0.18);
-
-      if (tk.fireMat.opacity > 0.01) {
-        tk.fireMesh.rotation.z += dt * 2.2;
-      }
-    }
-
-    // 2. Execute Multi-Phase Continuous Basketball Choreography!
     let trailActive = false;
-    if (inst.choreo && inst.choreo.idx < inst.choreo.stages.length) {
-      const ch = inst.choreo;
-      const st = ch.stages[ch.idx];
-      if (!ch.started) {
-        ch.started = true;
-        // Stage-entry one-shot triggers (jump, takeoff, ribbon draw, pass line!)
-        if (st.kind === 'pass') {
-          const fromTk = inst.tokens.get(st.fromId);
-          const toTk = inst.tokens.get(st.toId);
-          st.startV = fromTk ? new THREE.Vector3(fromTk.group.position.x, 1.45, fromTk.group.position.z) : ballGroup.position.clone();
-          st.endV = toTk ? new THREE.Vector3(toTk.targetX, 1.45, toTk.targetZ) : ballGroup.position.clone();
-          const pa = passLineGeo.attributes.position;
-          pa.setXYZ(0, st.startV.x, 0.06, st.startV.z);
-          pa.setXYZ(1, st.endV.x, 0.06, st.endV.z);
-          pa.needsUpdate = true;
-          inst.passAlpha = 0.85;
-        } else if (st.kind === 'dunk_flight') {
-          const tk = inst.tokens.get(st.actorId);
-          if (tk) {
-            const rimEdgeX = st.hoop.x - Math.sign(st.hoop.x) * 0.55;
-            tk.airArc = { sx: tk.group.position.x, sz: tk.group.position.z, ex: rimEdgeX, ez: 0, t: 0, dur: st.dur };
-            st.startV = new THREE.Vector3(tk.group.position.x, 1.7, tk.group.position.z);
-          } else {
-            st.startV = ballGroup.position.clone();
-          }
-          inst.zoomBoost = 0.95;
-        } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
-          const tk = inst.tokens.get(st.actorId);
-          if (tk) {
-            tk.jumpVel = st.isThree ? 5.2 : 4.5;
-            st.startV = new THREE.Vector3(tk.group.position.x, 2.25, tk.group.position.z);
-          } else {
-            st.startV = ballGroup.position.clone();
-          }
-          if (st.kind === 'shot_make') {
-            rebuildShotArcRibbon(st.startV, st.hoop, st.peakY, st.color);
-          }
-        } else if (st.kind === 'block_apex') {
-          const sTk = inst.tokens.get(st.actorId);
-          const dTk = inst.tokens.get(st.defId);
-          if (sTk) sTk.jumpVel = 4.6;
-          if (dTk) dTk.jumpVel = 6.8;
-          st.startV = sTk ? new THREE.Vector3(sTk.group.position.x, 1.7, sTk.group.position.z) : ballGroup.position.clone();
-        } else if (st.kind === 'steal_lunge') {
-          const fTk = inst.tokens.get(st.fromId);
-          const dTk = inst.tokens.get(st.defId);
-          st.startV = fTk ? new THREE.Vector3(fTk.group.position.x, 1.3, fTk.group.position.z) : ballGroup.position.clone();
-          st.endV = dTk ? new THREE.Vector3(dTk.targetX, 1.3, dTk.targetZ) : ballGroup.position.clone();
-          if (dTk) dTk.jumpVel = 3.2;
-        } else if (st.kind === 'rim_rebound') {
-          const rTk = inst.tokens.get(st.rebId);
-          if (rTk) rTk.jumpVel = 5.4;
-          if (st.attackLeft) inst.hoopShakeL = 0.4;
-          else inst.hoopShakeR = 0.4;
-        }
+
+    if (inst.liveCtrl && !inst.trophyGroup.visible) {
+      // === v9.0 CONTINUOUS REAL-TIME 5v5 PHYSICS STREAM (ZERO TELEPORT!) ===
+      inst.liveCtrl.tick(dt);
+      const sim = inst.liveCtrl.sim;
+
+      // 1. Update all 10 players smoothly from live steering & collision physics
+      syncTokensFromLiveSim(sim, dt);
+
+      // 2. Sync live 3D basketball position, spin & trail
+      ballGroup.position.set(sim.ball.x, sim.ball.y, sim.ball.z);
+      ballGroup.rotation.x = sim.ball.spinX;
+      ballGroup.rotation.z = sim.ball.spinZ;
+
+      if (sim.ball.mode === 'dribble' && sim.ball.y < 0.36 && inst.impactAnim.t > 0.65) {
+        inst.impactAnim = { t: 0, pos: new THREE.Vector3(sim.ball.x, 0.04, sim.ball.z), color: 0xffffff };
+      } else if (sim.ball.mode === 'pass') {
+        pushBallTrail(sim.ball.x, sim.ball.y, sim.ball.z, 0xfbbf24, 0.42);
+        trailActive = true;
+      } else if (sim.ball.mode === 'shot') {
+        pushBallTrail(sim.ball.x, sim.ball.y, sim.ball.z, 0x38bdf8, 0.70);
+        trailActive = true;
+      } else if (sim.ball.mode === 'dunk') {
+        pushBallTrail(sim.ball.x, sim.ball.y, sim.ball.z, 0xf97316, 0.78);
+        trailActive = true;
+      } else if (sim.ball.mode === 'block_deflect') {
+        pushBallTrail(sim.ball.x, sim.ball.y, sim.ball.z, 0xef4444, 0.65);
+        trailActive = true;
       }
 
-      ch.t = Math.min(1, ch.t + dt / Math.max(0.10, st.dur));
-      const u = ch.t;
-
-      if (st.kind === 'dribble') {
-        const tk = inst.tokens.get(st.actorId);
-        const px = tk ? tk.group.position.x : 0;
-        const pz = tk ? tk.group.position.z : 0;
-        // Authentic rhythmic hardwood dribble bounce!
-        const bounce = Math.abs(Math.sin(tSec * 14.5));
-        const by = 0.28 + bounce * 1.12;
-        ballGroup.position.set(px + (tk?.isBlue ? 0.48 : -0.48), by, pz + 0.25);
-        ballGroup.rotation.x += dt * 7;
-        if (bounce < 0.14 && inst.impactAnim.t > 0.65) {
-          inst.impactAnim = { t: 0, pos: new THREE.Vector3(ballGroup.position.x, 0.04, ballGroup.position.z), color: 0xffffff };
-        }
-      } else if (st.kind === 'pass') {
-        const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
-        const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
-        const by = THREE.MathUtils.lerp(st.startV.y, st.endV.y, u) + Math.sin(u * Math.PI) * 0.72;
-        ballGroup.position.set(bx, by, bz);
-        ballGroup.rotation.x += dt * 11;
-        pushBallTrail(bx, by, bz, 0xfbbf24, 0.45);
-        trailActive = true;
-      } else if (st.kind === 'dunk_flight') {
-        const tk = inst.tokens.get(st.actorId);
-        const bx = tk ? tk.group.position.x + Math.sign(st.hoop.x) * 0.35 : THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
-        const bz = tk ? tk.group.position.z : THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
-        const by = Math.min(3.7, 1.7 + Math.sin(u * Math.PI) * 2.1);
-        ballGroup.position.set(bx, by, bz);
-        ballGroup.rotation.z += dt * 9;
-        pushBallTrail(bx, by, bz, st.color, 0.75);
-        trailActive = true;
-        if (u >= 1) {
-          if (st.attackLeft) { inst.hoopShakeL = 1.25; inst.netSwishL = 1.0; }
+      // 3. Consume frame-exact visual triggers (pass lines, shot ribbons, net swish, rim clank, sparks!)
+      const fxList = inst.liveCtrl.consumePendingFx();
+      for (const fx of fxList) {
+        if (fx.kind === 'pass_line') {
+          const pa = passLineGeo.attributes.position;
+          pa.setXYZ(0, fx.x1, 0.06, fx.z1);
+          pa.setXYZ(1, fx.x2, 0.06, fx.z2);
+          pa.needsUpdate = true;
+          inst.passAlpha = 0.82;
+        } else if (fx.kind === 'shot_arc') {
+          rebuildShotArcRibbon(
+            new THREE.Vector3(fx.start.x, fx.start.y, fx.start.z),
+            new THREE.Vector3(fx.end.x, fx.end.y, fx.end.z),
+            fx.peakY,
+            fx.color || 0x38bdf8
+          );
+        } else if (fx.kind === 'zoom_boost') {
+          inst.zoomBoost = Math.max(inst.zoomBoost, fx.amount || 0.85);
+        } else if (fx.kind === 'dunk_impact') {
+          if (fx.attackLeft) { inst.hoopShakeL = 1.25; inst.netSwishL = 1.0; }
           else { inst.hoopShakeR = 1.25; inst.netSwishR = 1.0; }
-          inst.camShake = 0.56;
-          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
-          emit3DSparks(st.hoop, [0xf97316, 0xfbbf24, 0xffffff], 76, 9.8, 5.2);
-          triggerScreenBurst(st.isGreen ? 'green' : 'dunk');
-        }
-      } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
-        const bx = THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
-        const bz = THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
-        const by = (1 - u) * (1 - u) * st.startV.y + 2 * (1 - u) * u * st.peakY + u * u * st.hoop.y;
-        ballGroup.position.set(bx, Math.max(0.32, by), bz);
-        // Authentic backspin rotation!
-        ballGroup.rotation.z -= dt * (st.attackLeft ? -14 : 14);
-        ballGroup.rotation.x += dt * 4;
-        pushBallTrail(bx, by, bz, st.color || 0x94a3b8, st.kind === 'shot_make' ? 0.78 : 0.35);
-        trailActive = true;
-        if (u >= 1 && st.kind === 'shot_make') {
-          if (st.attackLeft) { inst.hoopShakeL = 0.45; inst.netSwishL = 1.0; }
+          inst.camShake = 0.54;
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(fx.hoopX, 0.08, 0), color: fx.color || 0xf97316 };
+          emit3DSparks(new THREE.Vector3(fx.hoopX, HOOP_Y, 0), [0xf97316, 0xfbbf24, 0xffffff], 76, 9.8, 5.2);
+          triggerScreenBurst(fx.isGreen ? 'green' : 'dunk');
+        } else if (fx.kind === 'make_impact') {
+          if (fx.attackLeft) { inst.hoopShakeL = 0.45; inst.netSwishL = 1.0; }
           else { inst.hoopShakeR = 0.45; inst.netSwishR = 1.0; }
-          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(fx.hoopX, 0.08, 0), color: fx.color || 0xf59e0b };
           emit3DSparks(
-            st.hoop,
-            st.isGreen ? [0x10b981, 0x34d399, 0xfef08a] : st.isThree ? [0x0ea5e9, 0x38bdf8, 0xffffff] : [0xf59e0b, 0xfde047, 0xffffff],
-            st.isGreen || st.isThree ? 72 : 42,
-            st.isThree ? 9.2 : 6.4,
+            new THREE.Vector3(fx.hoopX, HOOP_Y, 0),
+            fx.isGreen ? [0x10b981, 0x34d399, 0xfef08a] : fx.isThree ? [0x0ea5e9, 0x38bdf8, 0xffffff] : [0xf59e0b, 0xfde047, 0xffffff],
+            fx.isGreen || fx.isThree ? 72 : 42,
+            fx.isThree ? 9.2 : 6.4,
             4.8
           );
-          if (st.isGreen || st.isClutch) {
+          if (fx.isGreen || fx.isClutch) {
             inst.camShake = 0.34;
             inst.zoomBoost = 0.85;
-            triggerScreenBurst(st.isGreen ? 'green' : 'three');
+            triggerScreenBurst(fx.isGreen ? 'green' : 'three');
           }
-        }
-      } else if (st.kind === 'swish_drop') {
-        // Ball drops cleanly through the braided net and bounces once on the maple hardwood!
-        const dropY = u < 0.55
-          ? THREE.MathUtils.lerp(st.hoop.y, 0.30, (u / 0.55) * (u / 0.55))
-          : 0.30 + Math.sin(((u - 0.55) / 0.45) * Math.PI) * 0.95;
-        ballGroup.position.set(st.hoop.x - Math.sign(st.hoop.x) * (u * 0.55), dropY, 0);
-        ballGroup.rotation.x += dt * 5;
-      } else if (st.kind === 'block_apex') {
-        const bx = THREE.MathUtils.lerp(st.startV.x, st.meet.x, u);
-        const bz = THREE.MathUtils.lerp(st.startV.z, st.meet.z, u);
-        const by = THREE.MathUtils.lerp(st.startV.y, st.meet.y, u);
-        ballGroup.position.set(bx, by, bz);
-        if (u >= 1) {
+        } else if (fx.kind === 'rim_clank') {
+          if (fx.attackLeft) inst.hoopShakeL = 0.42;
+          else inst.hoopShakeR = 0.42;
+        } else if (fx.kind === 'block_impact') {
           inst.camShake = 0.45;
-          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.meet.x, 0.08, st.meet.z), color: 0xef4444 };
-          emit3DSparks(st.meet, [0xef4444, 0xfca5a5, 0xffffff], 60, 9.2, 4.2);
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(fx.x, 0.08, fx.z), color: 0xef4444 };
+          emit3DSparks(new THREE.Vector3(fx.x, fx.y || 2.8, fx.z), [0xef4444, 0xfca5a5, 0xffffff], 60, 9.2, 4.2);
           triggerScreenBurst('block');
-        }
-      } else if (st.kind === 'ricochet' || st.kind === 'rim_rebound') {
-        const bx = THREE.MathUtils.lerp(st.start.x, st.end.x, u);
-        const bz = THREE.MathUtils.lerp(st.start.z, st.end.z, u);
-        const by = (1 - u) * (1 - u) * st.start.y + 2 * (1 - u) * u * st.peakY + u * u * st.end.y;
-        ballGroup.position.set(bx, Math.max(0.30, by), bz);
-        ballGroup.rotation.x += dt * 13;
-        ballGroup.rotation.z += dt * 10;
-        if (st.kind === 'ricochet') {
-          pushBallTrail(bx, by, bz, st.color, 0.65);
-          trailActive = true;
-        }
-      } else if (st.kind === 'steal_lunge') {
-        const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
-        const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
-        ballGroup.position.set(bx, 1.35 + Math.sin(u * Math.PI) * 0.4, bz);
-        if (u >= 1) {
-          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.endV.x, 0.08, st.endV.z), color: 0xf59e0b };
-          emit3DSparks(st.endV, [0xf59e0b, 0xfef08a, 0x38bdf8], 42, 7.0, 3.2);
+        } else if (fx.kind === 'steal_impact') {
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(fx.x, 0.08, fx.z), color: 0xf59e0b };
+          emit3DSparks(new THREE.Vector3(fx.x, 1.35, fx.z), [0xf59e0b, 0xfef08a, 0x38bdf8], 42, 7.0, 3.2);
         }
       }
 
-      if (ch.t >= 1) {
-        ch.idx += 1;
-        ch.t = 0;
-        ch.started = false;
+      // 4. Lightweight mid-possession ticker & play-pill sync (only touches DOM when text actually changes!)
+      const liveTxt = isZh() ? sim.liveStatusZh : sim.liveStatusEn;
+      if (liveTxt && liveTxt !== inst._lastTickerStr) {
+        inst._lastTickerStr = liveTxt;
+        const tickEl = stage.querySelector('#arena3d-ticker-txt');
+        if (tickEl) tickEl.textContent = liveTxt;
       }
-    } else if (!inst.trophyGroup.visible) {
-      // Ambient live court life between clicks: current ball-carrier calmly dribbles on the floor!
-      const tk = inst.carrierId ? inst.tokens.get(inst.carrierId) : null;
-      if (tk) {
-        const bounce = Math.abs(Math.sin(tSec * 9.0));
-        ballGroup.position.set(tk.group.position.x + (tk.isBlue ? 0.45 : -0.45), 0.28 + bounce * 0.95, tk.group.position.z + 0.22);
-        ballGroup.rotation.x += dt * 4.5;
+      const pillSig = `${sim.liveOffSide}:${sim.livePlayKey}`;
+      if (pillSig !== inst._lastPlayPillSig) {
+        inst._lastPlayPillSig = pillSig;
+        const pill = stage.querySelector('#arena3d-play-pill');
+        if (pill) {
+          pill.textContent = PLAY_BADGES[sim.livePlayKey] || PLAY_BADGES.balanced;
+          pill.className = `sc-play-pill ${sim.liveOffSide === 'B' ? 'is-b' : 'is-a'}`;
+        }
+      }
+
+      // 5. Notify HUD clock watcher (Game Clock + 24s Shot Clock)
+      inst.onLiveFrame?.(sim);
+    } else {
+      // === LEGACY / STATIC FALLBACK MODE ===
+      const damp = 1 - Math.exp(-7.8 * dt);
+      for (const tk of inst.tokens.values()) {
+        const prevX = tk.group.position.x;
+        const prevZ = tk.group.position.z;
+
+        if (tk.airArc) {
+          tk.airArc.t = Math.min(1, tk.airArc.t + dt / tk.airArc.dur);
+          const u = tk.airArc.t;
+          tk.group.position.x = THREE.MathUtils.lerp(tk.airArc.sx, tk.airArc.ex, u);
+          tk.group.position.z = THREE.MathUtils.lerp(tk.airArc.sz, tk.airArc.ez, u);
+          tk.jumpY = Math.sin(u * Math.PI) * 1.95;
+          if (u >= 1) {
+            tk.airArc = null;
+            tk.jumpY = 0;
+          }
+        } else {
+          tk.group.position.x += (tk.targetX - tk.group.position.x) * damp;
+          tk.group.position.z += (tk.targetZ - tk.group.position.z) * damp;
+          if (tk.jumpY > 0 || tk.jumpVel > 0) {
+            tk.jumpY += tk.jumpVel * dt;
+            tk.jumpVel -= 19.5 * dt;
+            if (tk.jumpY <= 0) { tk.jumpY = 0; tk.jumpVel = 0; }
+          }
+        }
+
+        const vx = (tk.group.position.x - prevX) / dt;
+        const vz = (tk.group.position.z - prevZ) / dt;
+        const speed = Math.hypot(vx, vz);
+
+        if (speed > 0.35 && tk.jumpY < 0.05) {
+          tk.stridePhase += dt * (9.5 + Math.min(10, speed * 1.1));
+        } else {
+          tk.stridePhase += dt * 2.2;
+        }
+        const strideBob = speed > 0.35 ? Math.abs(Math.sin(tk.stridePhase)) * Math.min(0.18, speed * 0.032) : Math.sin(tk.stridePhase) * 0.03;
+
+        tk.medallion.position.y = 1.48 + strideBob + tk.jumpY;
+        tk.medallion.material.rotation = THREE.MathUtils.clamp(-vx * 0.018, -0.16, 0.16);
+
+        const shadowScale = Math.max(0.45, 1.0 - tk.jumpY * 0.22);
+        tk.shadowMesh.scale.setScalar(shadowScale);
+        tk.shadowMesh.material.opacity = Math.max(0.20, 0.65 - tk.jumpY * 0.18);
+
+        if (tk.fireMat.opacity > 0.01) {
+          tk.fireMesh.rotation.z += dt * 2.2;
+        }
+      }
+
+      if (inst.choreo && inst.choreo.idx < inst.choreo.stages.length) {
+        const ch = inst.choreo;
+        const st = ch.stages[ch.idx];
+        if (!ch.started) {
+          ch.started = true;
+          if (st.kind === 'pass') {
+            const fromTk = inst.tokens.get(st.fromId);
+            const toTk = inst.tokens.get(st.toId);
+            st.startV = fromTk ? new THREE.Vector3(fromTk.group.position.x, 1.45, fromTk.group.position.z) : ballGroup.position.clone();
+            st.endV = toTk ? new THREE.Vector3(toTk.targetX, 1.45, toTk.targetZ) : ballGroup.position.clone();
+            const pa = passLineGeo.attributes.position;
+            pa.setXYZ(0, st.startV.x, 0.06, st.startV.z);
+            pa.setXYZ(1, st.endV.x, 0.06, st.endV.z);
+            pa.needsUpdate = true;
+            inst.passAlpha = 0.85;
+          } else if (st.kind === 'dunk_flight') {
+            const tk = inst.tokens.get(st.actorId);
+            if (tk) {
+              const rimEdgeX = st.hoop.x - Math.sign(st.hoop.x) * 0.55;
+              tk.airArc = { sx: tk.group.position.x, sz: tk.group.position.z, ex: rimEdgeX, ez: 0, t: 0, dur: st.dur };
+              st.startV = new THREE.Vector3(tk.group.position.x, 1.7, tk.group.position.z);
+            } else {
+              st.startV = ballGroup.position.clone();
+            }
+            inst.zoomBoost = 0.95;
+          } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
+            const tk = inst.tokens.get(st.actorId);
+            if (tk) {
+              tk.jumpVel = st.isThree ? 5.2 : 4.5;
+              st.startV = new THREE.Vector3(tk.group.position.x, 2.25, tk.group.position.z);
+            } else {
+              st.startV = ballGroup.position.clone();
+            }
+            if (st.kind === 'shot_make') {
+              rebuildShotArcRibbon(st.startV, st.hoop, st.peakY, st.color);
+            }
+          } else if (st.kind === 'block_apex') {
+            const sTk = inst.tokens.get(st.actorId);
+            const dTk = inst.tokens.get(st.defId);
+            if (sTk) sTk.jumpVel = 4.6;
+            if (dTk) dTk.jumpVel = 6.8;
+            st.startV = sTk ? new THREE.Vector3(sTk.group.position.x, 1.7, sTk.group.position.z) : ballGroup.position.clone();
+          } else if (st.kind === 'steal_lunge') {
+            const fTk = inst.tokens.get(st.fromId);
+            const dTk = inst.tokens.get(st.defId);
+            st.startV = fTk ? new THREE.Vector3(fTk.group.position.x, 1.3, fTk.group.position.z) : ballGroup.position.clone();
+            st.endV = dTk ? new THREE.Vector3(dTk.targetX, 1.3, dTk.targetZ) : ballGroup.position.clone();
+            if (dTk) dTk.jumpVel = 3.2;
+          } else if (st.kind === 'rim_rebound') {
+            const rTk = inst.tokens.get(st.rebId);
+            if (rTk) rTk.jumpVel = 5.4;
+            if (st.attackLeft) inst.hoopShakeL = 0.4;
+            else inst.hoopShakeR = 0.4;
+          }
+        }
+
+        ch.t = Math.min(1, ch.t + dt / Math.max(0.10, st.dur));
+        const u = ch.t;
+
+        if (st.kind === 'dribble') {
+          const tk = inst.tokens.get(st.actorId);
+          const px = tk ? tk.group.position.x : 0;
+          const pz = tk ? tk.group.position.z : 0;
+          const bounce = Math.abs(Math.sin(tSec * 14.5));
+          const by = 0.28 + bounce * 1.12;
+          ballGroup.position.set(px + (tk?.isBlue ? 0.48 : -0.48), by, pz + 0.25);
+          ballGroup.rotation.x += dt * 7;
+          if (bounce < 0.14 && inst.impactAnim.t > 0.65) {
+            inst.impactAnim = { t: 0, pos: new THREE.Vector3(ballGroup.position.x, 0.04, ballGroup.position.z), color: 0xffffff };
+          }
+        } else if (st.kind === 'pass') {
+          const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
+          const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
+          const by = THREE.MathUtils.lerp(st.startV.y, st.endV.y, u) + Math.sin(u * Math.PI) * 0.72;
+          ballGroup.position.set(bx, by, bz);
+          ballGroup.rotation.x += dt * 11;
+          pushBallTrail(bx, by, bz, 0xfbbf24, 0.45);
+          trailActive = true;
+        } else if (st.kind === 'dunk_flight') {
+          const tk = inst.tokens.get(st.actorId);
+          const bx = tk ? tk.group.position.x + Math.sign(st.hoop.x) * 0.35 : THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
+          const bz = tk ? tk.group.position.z : THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
+          const by = Math.min(3.7, 1.7 + Math.sin(u * Math.PI) * 2.1);
+          ballGroup.position.set(bx, by, bz);
+          ballGroup.rotation.z += dt * 9;
+          pushBallTrail(bx, by, bz, st.color, 0.75);
+          trailActive = true;
+          if (u >= 1) {
+            if (st.attackLeft) { inst.hoopShakeL = 1.25; inst.netSwishL = 1.0; }
+            else { inst.hoopShakeR = 1.25; inst.netSwishR = 1.0; }
+            inst.camShake = 0.56;
+            inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
+            emit3DSparks(st.hoop, [0xf97316, 0xfbbf24, 0xffffff], 76, 9.8, 5.2);
+            triggerScreenBurst(st.isGreen ? 'green' : 'dunk');
+          }
+        } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
+          const bx = THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
+          const bz = THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
+          const by = (1 - u) * (1 - u) * st.startV.y + 2 * (1 - u) * u * st.peakY + u * u * st.hoop.y;
+          ballGroup.position.set(bx, Math.max(0.32, by), bz);
+          ballGroup.rotation.z -= dt * (st.attackLeft ? -14 : 14);
+          ballGroup.rotation.x += dt * 4;
+          pushBallTrail(bx, by, bz, st.color || 0x94a3b8, st.kind === 'shot_make' ? 0.78 : 0.35);
+          trailActive = true;
+          if (u >= 1 && st.kind === 'shot_make') {
+            if (st.attackLeft) { inst.hoopShakeL = 0.45; inst.netSwishL = 1.0; }
+            else { inst.hoopShakeR = 0.45; inst.netSwishR = 1.0; }
+            inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
+            emit3DSparks(
+              st.hoop,
+              st.isGreen ? [0x10b981, 0x34d399, 0xfef08a] : st.isThree ? [0x0ea5e9, 0x38bdf8, 0xffffff] : [0xf59e0b, 0xfde047, 0xffffff],
+              st.isGreen || st.isThree ? 72 : 42,
+              st.isThree ? 9.2 : 6.4,
+              4.8
+            );
+            if (st.isGreen || st.isClutch) {
+              inst.camShake = 0.34;
+              inst.zoomBoost = 0.85;
+              triggerScreenBurst(st.isGreen ? 'green' : 'three');
+            }
+          }
+        } else if (st.kind === 'swish_drop') {
+          const dropY = u < 0.55
+            ? THREE.MathUtils.lerp(st.hoop.y, 0.30, (u / 0.55) * (u / 0.55))
+            : 0.30 + Math.sin(((u - 0.55) / 0.45) * Math.PI) * 0.95;
+          ballGroup.position.set(st.hoop.x - Math.sign(st.hoop.x) * (u * 0.55), dropY, 0);
+          ballGroup.rotation.x += dt * 5;
+        } else if (st.kind === 'block_apex') {
+          const bx = THREE.MathUtils.lerp(st.startV.x, st.meet.x, u);
+          const bz = THREE.MathUtils.lerp(st.startV.z, st.meet.z, u);
+          const by = THREE.MathUtils.lerp(st.startV.y, st.meet.y, u);
+          ballGroup.position.set(bx, by, bz);
+          if (u >= 1) {
+            inst.camShake = 0.45;
+            inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.meet.x, 0.08, st.meet.z), color: 0xef4444 };
+            emit3DSparks(st.meet, [0xef4444, 0xfca5a5, 0xffffff], 60, 9.2, 4.2);
+            triggerScreenBurst('block');
+          }
+        } else if (st.kind === 'ricochet' || st.kind === 'rim_rebound') {
+          const bx = THREE.MathUtils.lerp(st.start.x, st.end.x, u);
+          const bz = THREE.MathUtils.lerp(st.start.z, st.end.z, u);
+          const by = (1 - u) * (1 - u) * st.start.y + 2 * (1 - u) * u * st.peakY + u * u * st.end.y;
+          ballGroup.position.set(bx, Math.max(0.30, by), bz);
+          ballGroup.rotation.x += dt * 13;
+          ballGroup.rotation.z += dt * 10;
+          if (st.kind === 'ricochet') {
+            pushBallTrail(bx, by, bz, st.color, 0.65);
+            trailActive = true;
+          }
+        } else if (st.kind === 'steal_lunge') {
+          const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
+          const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
+          ballGroup.position.set(bx, 1.35 + Math.sin(u * Math.PI) * 0.4, bz);
+          if (u >= 1) {
+            inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.endV.x, 0.08, st.endV.z), color: 0xf59e0b };
+            emit3DSparks(st.endV, [0xf59e0b, 0xfef08a, 0x38bdf8], 42, 7.0, 3.2);
+          }
+        }
+
+        if (ch.t >= 1) {
+          ch.idx += 1;
+          ch.t = 0;
+          ch.started = false;
+        }
+      } else if (!inst.trophyGroup.visible) {
+        const tk = inst.carrierId ? inst.tokens.get(inst.carrierId) : null;
+        if (tk) {
+          const bounce = Math.abs(Math.sin(tSec * 9.0));
+          ballGroup.position.set(tk.group.position.x + (tk.isBlue ? 0.45 : -0.45), 0.28 + bounce * 0.95, tk.group.position.z + 0.22);
+          ballGroup.rotation.x += dt * 4.5;
+        }
       }
     }
 
@@ -1841,6 +2116,20 @@ export function updateArena3D(mountEl, g, opts = {}) {
   const inst = activeInstances.get(mountEl);
   if (!inst || inst.disposed) return false;
   inst.applyGameState(g, opts);
+  return true;
+}
+
+export function attachArena3DLiveSim(mountEl, liveCtrl, opts = {}) {
+  const inst = activeInstances.get(mountEl);
+  if (!inst || inst.disposed) return false;
+  inst.attachLiveCtrl(liveCtrl, opts);
+  return true;
+}
+
+export function notifyArena3DLiveCommit(mountEl, g, opts = {}) {
+  const inst = activeInstances.get(mountEl);
+  if (!inst || inst.disposed) return false;
+  inst.notifyLiveCommit(g, opts);
   return true;
 }
 

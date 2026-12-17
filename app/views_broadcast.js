@@ -13,8 +13,18 @@ import { SLOTS_5V5, SLOTS_8MAN, evaluateSlotPositionFit } from './sim5v5.js';
 import { L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
 import { renderTeamLogoHtml } from './teamLogos.js';
-import { renderSimCastCourtHtml, updateSimCastCourt } from './simcastCourt.js';
-import { disposeArena3D, isWebGLSupported, mountArena3D, renderArena3DShellHtml, setArena3DCamMode, updateArena3D } from './arena3d.js';
+import { renderSimCastCourtHtml, updateSimCastCourt, mountSimCastContinuous, disposeSimCastContinuous } from './simcastCourt.js';
+import {
+  attachArena3DLiveSim,
+  disposeArena3D,
+  isWebGLSupported,
+  mountArena3D,
+  notifyArena3DLiveCommit,
+  renderArena3DShellHtml,
+  setArena3DCamMode,
+  updateArena3D,
+} from './arena3d.js';
+import { createLiveMatchSim, LIVE_SPEED_PRESETS } from './liveMatchSim.js';
 import { cancelActiveShotMeter, launchShotMeterOverlay, renderPlayCallDeckHtml } from './arenaGameplay.js';
 import { playBroadcastEventSfx, playSfx } from './gameAudio.js';
 import { celebrateChampionConfetti, triggerArenaShake } from './gameFx.js';
@@ -39,14 +49,16 @@ import {
   stepNextPossession,
 } from './pbpEngine.js';
 
-let liveTickTimer = null;
+let activeLiveSimCtrl = null;
 let broadcastKeyHandler = null;
 let lastMountedArenaEl = null;
 
 export function stopBroadcastPlayback() {
-  if (liveTickTimer) {
-    clearInterval(liveTickTimer);
-    liveTickTimer = null;
+  if (activeLiveSimCtrl) {
+    activeLiveSimCtrl.setPlaying(false);
+  }
+  if (lastMountedArenaEl) {
+    disposeSimCastContinuous(lastMountedArenaEl);
   }
   cancelActiveShotMeter();
   if (broadcastKeyHandler && typeof window !== 'undefined') {
@@ -71,6 +83,15 @@ function fmtMin(sec) {
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.round(sec || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function fmtLiveClock(sec) {
+  const val = Math.max(0, Number(sec) || 0);
+  if (val < 60) {
+    return `0:${val < 10 ? '0' : ''}${val.toFixed(1)}`;
+  }
+  const s = Math.floor(val);
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
@@ -375,8 +396,11 @@ function renderPlayByPlayFeed(g, filter) {
   `;
 }
 
-function renderScoreboardHtml(g, logoHtmlA = '', logoHtmlB = '') {
+function renderScoreboardHtml(g, logoHtmlA = '', logoHtmlB = '', { displayClockSec = null, displayShotClock = null, speedMult = 2 } = {}) {
   const qCols = Math.max(4, g.quarterScoresA.length);
+  const clkVal = displayClockSec !== null ? displayClockSec : g.clockSec;
+  const scVal = displayShotClock !== null ? Math.ceil(displayShotClock) : (g._isSecondChancePoss ? 14 : 24);
+  const scCls = scVal <= 4 ? 'is-crit' : scVal <= 7 ? 'is-warn' : '';
   return `
     <div class="pbp-scoreboard" id="pbp-sb-mount">
       <div class="pbp-sb-side is-a">
@@ -390,8 +414,10 @@ function renderScoreboardHtml(g, logoHtmlA = '', logoHtmlB = '') {
 
       <div class="pbp-sb-center">
         <div class="pbp-sb-clock-pill num">
-          <span class="pbp-sb-q">${g.finished ? L('FINAL', '终场') : qTag(g.quarter)}</span>
-          <span class="pbp-sb-time">${g.finished ? `G${g.gameNumber}` : fmtClock(g.clockSec)}</span>
+          <span class="pbp-sb-q" id="pbp-live-q">${g.finished ? L('FINAL', '终场') : qTag(g.quarter)}</span>
+          <span class="pbp-sb-time" id="pbp-live-clock">${g.finished ? `G${g.gameNumber}` : fmtLiveClock(clkVal)}</span>
+          ${!g.finished ? `<span class="pbp-sb-shotclock ${scCls}" id="pbp-live-shotclock" title="${L('24-Second Shot Clock', '24秒进攻倒计时')}">${String(Math.max(0, Math.min(24, scVal))).padStart(2, '0')}</span>` : ''}
+          ${!g.finished ? `<span class="pbp-sb-speed-tag" id="pbp-live-speed-tag">${speedMult}×</span>` : ''}
         </div>
         <div class="pbp-linescore-wrap">
           <table class="pbp-linescore num">
@@ -554,6 +580,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   if (series._camMode === undefined) series._camMode = '2k';
   if (series._viewMode === undefined) series._viewMode = '3d';
   if (series.arcadeClutch === undefined) series.arcadeClutch = true;
+  if (!series.speedMult) series.speedMult = 2; // Default 2x True Sim (48m NBA game in 24 real minutes!)
   const use3DArena = series._viewMode !== '2d' && isWebGLSupported();
 
   const myCoachSide = userSide === 'both' ? series._uiCoachTab : (userSide === 'B' ? 'B' : 'A');
@@ -703,7 +730,11 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
 
     liveDeckHtml = `
       <div class="pbp-live-arena" id="pbp-live-arena">
-        ${renderScoreboardHtml(g, logoHtmlA, logoHtmlB)}
+        ${renderScoreboardHtml(g, logoHtmlA, logoHtmlB, {
+          displayClockSec: (!isInspectingOld && series._liveCtrl && series._liveCtrl.sim.g === g) ? series._liveCtrl.sim.displayClockSec : g.clockSec,
+          displayShotClock: (!isInspectingOld && series._liveCtrl && series._liveCtrl.sim.g === g) ? series._liveCtrl.sim.displayShotClock : (g._isSecondChancePoss ? 14 : 24),
+          speedMult: series.speedMult || 2,
+        })}
 
         <div class="pbp-controls-strip">
           ${isLivePlayable ? `
@@ -712,10 +743,12 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
                 ${series.playing ? `⏸ ${L('Pause', '暂停直播')}` : `▶ ${L('Play Live', '继续直播')}`}
               </button>
               <button type="button" class="lab-btn lab-btn-sm" id="btn-pbp-step1" title="${L('Advance 1 possession', '单回合步进')}">+1 ${L('Play', '回合')}</button>
-              <div class="draft-seg" role="group" aria-label="Broadcast Speed">
-                <button type="button" class="draft-seg-btn ${series.speedMs >= 800 ? 'active' : ''}" data-pbp-speed="900">1×</button>
-                <button type="button" class="draft-seg-btn ${series.speedMs >= 350 && series.speedMs < 800 ? 'active' : ''}" data-pbp-speed="450">2×</button>
-                <button type="button" class="draft-seg-btn ${series.speedMs < 350 ? 'active' : ''}" data-pbp-speed="170">4×</button>
+              <div class="draft-seg pbp-speed-seg" role="group" aria-label="Real-Time Basketball Speed">
+                ${LIVE_SPEED_PRESETS.map((sp) => `
+                  <button type="button" class="draft-seg-btn ${(series.speedMult || 2) === sp.mult ? 'active' : ''}" data-pbp-speed="${sp.mult}" title="${esc(L(`${sp.label} Continuous Sim (${sp.subEn})`, `${sp.label} 连续模拟（${sp.subZh}）`))}">
+                    ${sp.label}<span class="pbp-spd-sub"> ${esc(L(sp.subEn.split(' ')[0], sp.subZh.replace(/[^0-9分]/g, '')))}</span>
+                  </button>
+                `).join('')}
               </div>
               <button type="button" class="lab-btn lab-btn-sm" id="btn-pbp-sim-q">${L('End Qtr', '打完本节')}</button>
               <button type="button" class="lab-btn lab-btn-sm" id="btn-pbp-clutch">${L('→ Clutch', '直达末节关键时刻')}</button>
@@ -815,11 +848,13 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
   const prevScrollHeight = prevScrollEl ? prevScrollEl.scrollHeight : 0;
 
-  // Cleanly dispose any previous 3D WebGL renderer before replacing DOM
+  // Cleanly dispose any previous 3D WebGL renderer or 2D loop before replacing DOM
   if (lastMountedArenaEl && lastMountedArenaEl !== mountEl) {
     disposeArena3D(lastMountedArenaEl);
+    disposeSimCastContinuous(lastMountedArenaEl);
   }
   disposeArena3D(mountEl);
+  disposeSimCastContinuous(mountEl);
 
   mountEl.innerHTML = `
     <div class="pbp-studio-shell">
@@ -830,14 +865,6 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     </div>
   `;
 
-  if (displayGame && use3DArena) {
-    const ok3d = mountArena3D(mountEl, displayGame, {
-      camMode: series._camMode || '2k',
-      showTrophy: Boolean(series.seriesWinner && displayGame.finished),
-    });
-    if (ok3d) lastMountedArenaEl = mountEl;
-  }
-
   if (prevScrollTop > 24) {
     const nextScrollEl = mountEl.querySelector('#pbp-feed-scroll');
     if (nextScrollEl) {
@@ -846,16 +873,15 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   }
 
   /* ===================================================
-     INTERACTIVE EVENT WIRING & INCREMENTAL LIVE TICK LOOP
+     INTERACTIVE EVENT WIRING & v9.0 CONTINUOUS 60FPS SIM
      =================================================== */
   const repaintStudio = () => renderCoachBroadcastStudio(mountEl, cfg, cb);
 
-  // Seamless in-place DOM patch during live playback ticks:
-  // Zero avatar re-fetch/flicker, glides all 10 SimCast players smoothly & fires live arena SFX!
   const triggerPlayFeedback = (g) => {
     const latestEv = g.events && g.events.length ? g.events[g.events.length - 1] : null;
     if (!latestEv) return;
-    playBroadcastEventSfx(latestEv, g, { speedMs: series.speedMs || 450 });
+    const approxSpeedMs = series.speedMult >= 8 ? 200 : series.speedMult >= 4 ? 380 : 600;
+    playBroadcastEventSfx(latestEv, g, { speedMs: approxSpeedMs });
     if (latestEv.type === 'dunk' || latestEv.type === 'block' || latestEv.type === 'and1' || (latestEv.type === 'made_3' && latestEv.isClutch)) {
       triggerArenaShake(mountEl.querySelector('#simcast-court-mount'), latestEv.type === 'dunk' ? 'heavy' : 'med');
     }
@@ -877,13 +903,97 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     }
   };
 
-  const patchLiveTickInPlace = (g) => {
+  // Reusable sub-button binder so in-place lineup refreshes never tear down the 3D WebGL arena!
+  const bindSubPanelHandlers = () => {
+    mountEl.querySelectorAll('[data-sub-in-side][data-sub-in-id]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        stopBroadcastPlayback();
+        series.playing = false;
+        const side = btn.dataset.subInSide;
+        const bid = btn.dataset.subInId;
+        if (series._subPickBenchId === bid && series._subPickSide === side) {
+          series._subPickBenchId = null;
+          series._subPickSide = null;
+        } else {
+          series._subPickBenchId = bid;
+          series._subPickSide = side;
+        }
+        repaintStudio();
+      })
+    );
+
+    mountEl.querySelectorAll('[data-sub-out-side][data-sub-out-slot]').forEach((row) =>
+      row.addEventListener('click', () => {
+        if (!series.activeGame || series.activeGame.finished || !series._subPickBenchId) return;
+        const side = row.dataset.subOutSide;
+        const slotIdx = Number(row.dataset.subOutSlot);
+        if (side !== series._subPickSide) return;
+        const ok = makeManualSubstitution(series.activeGame, side, slotIdx, series._subPickBenchId);
+        series._subPickBenchId = null;
+        series._subPickSide = null;
+        if (ok) {
+          series._liveCtrl?.syncActorsWithLineups?.(false);
+          playSfx('swap');
+          cb?.showToast?.(L('Substitution complete!', '换人调整已生效！'));
+        }
+        repaintStudio();
+      })
+    );
+  };
+
+  // Smooth ~10Hz in-place Game Clock & 24s Shot Clock HUD updater (ZERO DOM thrash!)
+  let lastHudClockStr = '';
+  let lastHudShotStr = '';
+  let lastHudQStr = '';
+  const syncLiveClocksInPlace = (sim) => {
+    if (!sim || !mountEl.isConnected) return;
+    const qStr = sim.g.finished ? L('FINAL', '终场') : qTag(sim.displayQuarter);
+    const clkStr = sim.g.finished ? `G${sim.g.gameNumber}` : fmtLiveClock(sim.displayClockSec);
+    const scNum = Math.max(0, Math.min(24, Math.ceil(sim.displayShotClock)));
+    const scStr = String(scNum).padStart(2, '0');
+
+    if (qStr !== lastHudQStr) {
+      lastHudQStr = qStr;
+      const qEl = mountEl.querySelector('#pbp-live-q');
+      if (qEl) qEl.textContent = qStr;
+    }
+    if (clkStr !== lastHudClockStr) {
+      lastHudClockStr = clkStr;
+      const cEl = mountEl.querySelector('#pbp-live-clock');
+      if (cEl) cEl.textContent = clkStr;
+    }
+    if (scStr !== lastHudShotStr) {
+      lastHudShotStr = scStr;
+      const sEl = mountEl.querySelector('#pbp-live-shotclock');
+      if (sEl) {
+        sEl.textContent = scStr;
+        sEl.classList.toggle('is-crit', scNum <= 4);
+        sEl.classList.toggle('is-warn', scNum > 4 && scNum <= 7);
+      }
+    }
+  };
+
+  const patchLiveTickInPlace = (g, { fromContinuousCommit = false } = {}) => {
     const sbMount = mountEl.querySelector('#pbp-sb-mount');
-    if (sbMount) sbMount.outerHTML = renderScoreboardHtml(g, logoHtmlA, logoHtmlB);
+    if (sbMount) {
+      const ctrl = series._liveCtrl && series._liveCtrl.sim.g === g ? series._liveCtrl : null;
+      sbMount.outerHTML = renderScoreboardHtml(g, logoHtmlA, logoHtmlB, {
+        displayClockSec: ctrl ? ctrl.sim.displayClockSec : g.clockSec,
+        displayShotClock: ctrl ? ctrl.sim.displayShotClock : (g._isSecondChancePoss ? 14 : 24),
+        speedMult: series.speedMult || 2,
+      });
+      lastHudClockStr = '';
+      lastHudShotStr = '';
+      lastHudQStr = '';
+    }
 
     if (use3DArena) {
-      updateArena3D(mountEl, g, { showTrophyNow: Boolean(series.seriesWinner && g.finished) });
-    } else {
+      if (fromContinuousCommit) {
+        notifyArena3DLiveCommit(mountEl, g, { showTrophyNow: Boolean(series.seriesWinner && g.finished) });
+      } else {
+        updateArena3D(mountEl, g, { showTrophyNow: Boolean(series.seriesWinner && g.finished) });
+      }
+    } else if (!fromContinuousCommit) {
       updateSimCastCourt(mountEl, g);
     }
     triggerPlayFeedback(g);
@@ -926,7 +1036,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     const cmpMount = mountEl.querySelector('#pbp-live-compare-mount');
     if (cmpMount) cmpMount.outerHTML = renderLiveTeamCompareStrip(g);
 
-    // Patch on-court player stats/stamina/fouls in place unless a substitution changed who's on the floor!
+    // Patch on-court player stats/stamina/fouls in place — AND on auto-subs, patch ONLY `#pbp-courts-mount`
+    // so the continuous 3D WebGL hardwood arena NEVER flashes or tears down during a 48-minute game!
     let lineupChanged = false;
     for (const side of ['A', 'B']) {
       const card = mountEl.querySelector(`.pbp-court-card[data-court-side="${side}"]`);
@@ -964,8 +1075,14 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     }
 
     if (lineupChanged) {
-      repaintStudio();
-      return;
+      const courtsCol = mountEl.querySelector('#pbp-courts-mount');
+      const isLivePlayableNow = !g.finished && !isInspectingOld;
+      if (courtsCol) {
+        courtsCol.innerHTML =
+          renderOnCourtPanel(g, 'A', g.labelA, isLivePlayableNow && (userSide === 'A' || userSide === 'both'), series._subPickSide === 'A' ? series._subPickBenchId : null, logoHtmlA)
+          + renderOnCourtPanel(g, 'B', g.labelB, isLivePlayableNow && (userSide === 'B' || userSide === 'both'), series._subPickSide === 'B' ? series._subPickBenchId : null, logoHtmlB);
+        bindSubPanelHandlers();
+      }
     }
 
     // Update live timeout count label on Timeout button
@@ -1004,11 +1121,12 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     const prev = previewNextShooter(g);
     if (!meterHost || !prev) {
       stepNextPossession(g);
+      series._liveCtrl?.syncAfterInstantStep?.();
       patchLiveTickInPlace(g);
       return;
     }
-    stopBroadcastPlayback();
     const wasPlaying = series.playing;
+    stopBroadcastPlayback();
     series.playing = false;
     const isUserOff = userSide === 'both' || g.possession === myCoachSide;
     launchShotMeterOverlay({
@@ -1025,6 +1143,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
           shooterId,
           zone,
         });
+        series._liveCtrl?.syncAfterInstantStep?.();
         if (series.activeGame.finished) {
           recordCompletedSeriesGame(series, series.activeGame);
           triggerPlayFeedback(series.activeGame);
@@ -1035,67 +1154,86 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
           patchLiveTickInPlace(series.activeGame);
           if (autoResume && wasPlaying) {
             series.playing = true;
-            startLiveLoop();
+            series._liveCtrl?.setPlaying(true);
+            const ptBtn = mountEl.querySelector('#btn-pbp-playtoggle');
+            if (ptBtn) {
+              ptBtn.className = 'lab-btn lab-btn-red lab-btn-sm';
+              ptBtn.textContent = `⏸ ${L('Pause', '暂停直播')}`;
+            }
           }
         }
       },
     });
   };
 
-  const startLiveLoop = () => {
-    stopBroadcastPlayback();
-    if (!series.activeGame || series.activeGame.finished) {
-      series.playing = false;
-      return;
+  // Obtain or reuse the continuous 60fps 5v5 Match Simulation Controller for the active live game!
+  let liveCtrl = null;
+  if (displayGame && !displayGame.finished && !isInspectingOld) {
+    if (!series._liveCtrl || series._liveCtrl.sim.g !== displayGame || series._liveCtrl.sim.disposed) {
+      series._liveCtrl?.dispose?.();
+      series._liveCtrl = createLiveMatchSim(displayGame, {
+        speedMult: series.speedMult || 2,
+      });
     }
-    series.playing = true;
-    liveTickTimer = setInterval(() => {
-      if (!series.activeGame || series.activeGame.finished || !series.playing) {
-        stopBroadcastPlayback();
+    liveCtrl = series._liveCtrl;
+    liveCtrl.setSpeed(series.speedMult || 2);
+    liveCtrl.sim.onCommitPossession = (committedG) => {
+      if (committedG.finished) {
         series.playing = false;
-        if (series.activeGame?.finished) {
-          recordCompletedSeriesGame(series, series.activeGame);
-          cb?.onSeriesUpdated?.(series);
-        }
-        repaintStudio();
-        return;
-      }
-      // Auto-trigger interactive NBA 2K Clutch Shot Meter in final 90s of close Q4/OT when user has ball!
-      const g = series.activeGame;
-      const isUserPoss = userSide === 'both' || g.possession === myCoachSide;
-      if (
-        series.arcadeClutch !== false &&
-        isUserPoss &&
-        g.quarter >= 4 &&
-        g.clockSec <= 90 &&
-        g.clockSec > 3 &&
-        Math.abs(g.scoreA - g.scoreB) <= 6 &&
-        (g.possCount - (series._lastAutoClutchPoss || -99)) >= 3
-      ) {
-        series._lastAutoClutchPoss = g.possCount;
-        triggerInteractiveShotMoment({ autoResume: true });
-        return;
-      }
-      stepNextPossession(series.activeGame);
-      if (series.activeGame.finished) {
-        stopBroadcastPlayback();
-        series.playing = false;
-        recordCompletedSeriesGame(series, series.activeGame);
-        triggerPlayFeedback(series.activeGame);
+        liveCtrl.setPlaying(false);
+        recordCompletedSeriesGame(series, committedG);
+        triggerPlayFeedback(committedG);
         celebrateIfChampion();
         cb?.onSeriesUpdated?.(series);
         repaintStudio();
-      } else {
-        patchLiveTickInPlace(series.activeGame);
+        return;
       }
-    }, series.speedMs || 450);
-  };
+      patchLiveTickInPlace(committedG, { fromContinuousCommit: true });
 
-  // Keep live timer synced if currently playing across re-renders
-  if (series.playing && series.activeGame && !series.activeGame.finished && !isInspectingOld) {
-    startLiveLoop();
+      // Auto-trigger interactive NBA 2K Clutch Shot Meter in final 90s of close Q4/OT when user has ball!
+      const isUserPoss = userSide === 'both' || committedG.possession === myCoachSide;
+      if (
+        series.playing &&
+        series.arcadeClutch !== false &&
+        isUserPoss &&
+        committedG.quarter >= 4 &&
+        committedG.clockSec <= 90 &&
+        committedG.clockSec > 3 &&
+        Math.abs(committedG.scoreA - committedG.scoreB) <= 6 &&
+        (committedG.possCount - (series._lastAutoClutchPoss || -99)) >= 3
+      ) {
+        series._lastAutoClutchPoss = committedG.possCount;
+        triggerInteractiveShotMoment({ autoResume: true });
+      }
+    };
+    liveCtrl.sim.onVisualEvent = (fx) => {
+      if (fx.kind === 'whistle') playSfx('whistle', { volume: 0.65 });
+      else if (fx.kind === 'rim_clank') playSfx('clank', { volume: 0.62 });
+    };
+    liveCtrl.sim.onQuarterBreak = () => {
+      playSfx('buzzer', { dur: 0.45 });
+    };
+    liveCtrl.sim.onGameFinished = () => {
+      series.playing = false;
+    };
+    activeLiveSimCtrl = liveCtrl;
+    liveCtrl.setPlaying(Boolean(series.playing));
   } else {
-    stopBroadcastPlayback();
+    if (activeLiveSimCtrl) activeLiveSimCtrl.setPlaying(false);
+  }
+
+  // Mount 3D WebGL Arena OR 2D Tactical Hardwood wired directly into the continuous 60fps engine!
+  if (displayGame && use3DArena) {
+    const ok3d = mountArena3D(mountEl, displayGame, {
+      camMode: series._camMode || '2k',
+      showTrophy: Boolean(series.seriesWinner && displayGame.finished),
+      liveCtrl,
+      onLiveFrame: syncLiveClocksInPlace,
+    });
+    if (ok3d) lastMountedArenaEl = mountEl;
+  } else if (displayGame && liveCtrl) {
+    mountSimCastContinuous(mountEl, liveCtrl, { onLiveFrame: syncLiveClocksInPlace });
+    lastMountedArenaEl = mountEl;
   }
 
   // Inspect completed game pill or return to live game
@@ -1152,8 +1290,10 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     cb?.onShareSeriesPoster?.(series);
   });
 
-  // Locker Room: Tip-Off Live Play-by-Play Game N
+  // Locker Room: Tip-Off Continuous Live Full-Game Basketball (Starts at Q1 12:00 Tip-Off!)
   mountEl.querySelector('#btn-pbp-tipoff')?.addEventListener('click', () => {
+    series._liveCtrl?.dispose?.();
+    series._liveCtrl = null;
     const g = createLiveGameState({
       rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
       coachA: series.coachA, coachB: series.coachB,
@@ -1167,8 +1307,6 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     series.playing = true;
     series._subPickBenchId = null;
     series._subPickSide = null;
-    // Step 1 opening possession right away so user immediately sees live action!
-    stepNextPossession(g);
     playSfx('whistle', { volume: 0.7 });
     repaintStudio();
   });
@@ -1176,6 +1314,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   // Locker Room: Instant Sim Game N (full authentic possession-by-possession simulation!)
   mountEl.querySelector('#btn-pbp-instant-game')?.addEventListener('click', () => {
     stopBroadcastPlayback();
+    series._liveCtrl?.dispose?.();
+    series._liveCtrl = null;
     const g = createLiveGameState({
       rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
       coachA: series.coachA, coachB: series.coachB,
@@ -1197,6 +1337,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   // Locker Room: Fast-Sim Remaining Best-of-7 Series (with real AI Coach adaptations between each game!)
   mountEl.querySelector('#btn-pbp-sim-rest')?.addEventListener('click', () => {
     stopBroadcastPlayback();
+    series._liveCtrl?.dispose?.();
+    series._liveCtrl = null;
     let guard = 0;
     while (!series.seriesWinner && guard < 7) {
       const gn = series.games.length + 1;
@@ -1219,13 +1361,22 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     repaintStudio();
   });
 
-  // Live Playback Controls
+  // Live Playback Controls (In-Place Play/Pause & Speed Gear-Shifting — ZERO 3D Canvas Flicker!)
   mountEl.querySelector('#btn-pbp-playtoggle')?.addEventListener('click', () => {
     if (!series.activeGame || series.activeGame.finished) return;
     series.playing = !series.playing;
-    if (series.playing) series.huddleOpen = false;
     playSfx('click');
-    repaintStudio();
+    if (series.playing && series.huddleOpen) {
+      series.huddleOpen = false;
+      repaintStudio();
+      return;
+    }
+    series._liveCtrl?.setPlaying(series.playing);
+    const ptBtn = mountEl.querySelector('#btn-pbp-playtoggle');
+    if (ptBtn) {
+      ptBtn.className = `lab-btn ${series.playing ? 'lab-btn-red' : 'lab-btn-primary'} lab-btn-sm`;
+      ptBtn.textContent = series.playing ? `⏸ ${L('Pause', '暂停直播')}` : `▶ ${L('Play Live', '继续直播')}`;
+    }
   });
 
   mountEl.querySelector('#btn-pbp-step1')?.addEventListener('click', () => {
@@ -1233,6 +1384,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     stopBroadcastPlayback();
     series.playing = false;
     stepNextPossession(series.activeGame);
+    series._liveCtrl?.syncAfterInstantStep?.();
     if (series.activeGame.finished) {
       recordCompletedSeriesGame(series, series.activeGame);
       triggerPlayFeedback(series.activeGame);
@@ -1241,13 +1393,25 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       repaintStudio();
     } else {
       patchLiveTickInPlace(series.activeGame);
+      const ptBtn = mountEl.querySelector('#btn-pbp-playtoggle');
+      if (ptBtn) {
+        ptBtn.className = 'lab-btn lab-btn-primary lab-btn-sm';
+        ptBtn.textContent = `▶ ${L('Play Live', '继续直播')}`;
+      }
     }
   });
 
   mountEl.querySelectorAll('[data-pbp-speed]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      series.speedMs = Number(btn.dataset.pbpSpeed) || 450;
-      repaintStudio();
+      const nextMult = Number(btn.dataset.pbpSpeed) || 2;
+      series.speedMult = nextMult;
+      series._liveCtrl?.setSpeed(nextMult);
+      mountEl.querySelectorAll('[data-pbp-speed]').forEach((b) =>
+        b.classList.toggle('active', Number(b.dataset.pbpSpeed) === nextMult)
+      );
+      const spdTag = mountEl.querySelector('#pbp-live-speed-tag');
+      if (spdTag) spdTag.textContent = `${nextMult}×`;
+      playSfx('click', { pitch: 0.95 + nextMult * 0.05 });
     })
   );
 
@@ -1256,6 +1420,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     stopBroadcastPlayback();
     series.playing = false;
     simQuarter(series.activeGame);
+    series._liveCtrl?.syncAfterInstantStep?.('quarter_start');
     if (series.activeGame.finished) {
       recordCompletedSeriesGame(series, series.activeGame);
       cb?.onSeriesUpdated?.(series);
@@ -1268,6 +1433,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     stopBroadcastPlayback();
     series.playing = false;
     simToClutch(series.activeGame);
+    series._liveCtrl?.syncAfterInstantStep?.('made');
     if (series.activeGame.finished) {
       recordCompletedSeriesGame(series, series.activeGame);
       cb?.onSeriesUpdated?.(series);
@@ -1280,6 +1446,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     stopBroadcastPlayback();
     series.playing = false;
     simRestOfGame(series.activeGame);
+    series._liveCtrl?.syncAfterInstantStep?.('made');
     recordCompletedSeriesGame(series, series.activeGame);
     playSfx('buzzer', { dur: 0.55 });
     celebrateIfChampion();
@@ -1311,39 +1478,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   });
 
   // Manual Bench Substitutions (2-step click: Sub In bench player -> click starter slot!)
-  mountEl.querySelectorAll('[data-sub-in-side][data-sub-in-id]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      stopBroadcastPlayback();
-      series.playing = false;
-      const side = btn.dataset.subInSide;
-      const bid = btn.dataset.subInId;
-      if (series._subPickBenchId === bid && series._subPickSide === side) {
-        series._subPickBenchId = null;
-        series._subPickSide = null;
-      } else {
-        series._subPickBenchId = bid;
-        series._subPickSide = side;
-      }
-      repaintStudio();
-    })
-  );
-
-  mountEl.querySelectorAll('[data-sub-out-side][data-sub-out-slot]').forEach((row) =>
-    row.addEventListener('click', () => {
-      if (!series.activeGame || series.activeGame.finished || !series._subPickBenchId) return;
-      const side = row.dataset.subOutSide;
-      const slotIdx = Number(row.dataset.subOutSlot);
-      if (side !== series._subPickSide) return;
-      const ok = makeManualSubstitution(series.activeGame, side, slotIdx, series._subPickBenchId);
-      series._subPickBenchId = null;
-      series._subPickSide = null;
-      if (ok) {
-        playSfx('swap');
-        cb?.showToast?.(L('Substitution complete!', '换人调整已生效！'));
-      }
-      repaintStudio();
-    })
-  );
+  bindSubPanelHandlers();
 
   // Play-by-Play Filter Pills
   mountEl.querySelectorAll('[data-pbp-filter]').forEach((btn) =>
@@ -1433,6 +1568,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   // Post-Game -> Enter Next Game Locker Room
   mountEl.querySelector('#btn-pbp-next-locker')?.addEventListener('click', () => {
     stopBroadcastPlayback();
+    series._liveCtrl?.dispose?.();
+    series._liveCtrl = null;
     series.activeGame = null;
     series.inspectGameIdx = -1;
     series.playing = false;
@@ -1443,6 +1580,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   // Series Complete -> Play New Best-of-7 Series
   mountEl.querySelector('#btn-pbp-new-series')?.addEventListener('click', () => {
     stopBroadcastPlayback();
+    series._liveCtrl?.dispose?.();
+    series._liveCtrl = null;
     const fresh = createCoachSeriesState({ coachA: series.coachA, coachB: series.coachB, aiSide: effectiveAiSide });
     Object.assign(series, fresh);
     repaintStudio();
