@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v60-0';
+const CACHE_VERSION = 'psi-v14-v61-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;

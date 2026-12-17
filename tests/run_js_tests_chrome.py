@@ -1457,17 +1457,20 @@ async function runTest(name, fn) {
     cancelActiveShotMeter();
     aHost.remove();
 
-    // 4. Pack-Rip Overlay + Drag-Drop Attributes in Spin-Draft
-    triggerPackRipOverlay({ tm: 'CHI', year: 1996, teamTitle: 'Chicago Bulls', accentColor: '#CE1141' });
-    assert(Boolean(document.querySelector('.packrip-overlay .packrip-img-top')), 'Pack-rip top foil failed to mount');
-    dismissPackRip();
+    // 4. v6.1 Inline Looping Mystery Pack Stage (Sealed -> Leapt-Out Franchise Card) + Drag-Drop Attributes
     const dHost = document.createElement('div');
     document.body.appendChild(dHost);
     const ds = createInitialDraftState(8);
-    ds.currentSpin = { tm: 'LAL', year: null, side: 'A', tier: 1 };
     const dSt = { data: { db, players: db.players, ranked, byId }, activeView: 'arena', arenaTab: 'draft', draft: ds };
     const dCb = { rerender: () => renderDraftArena(dHost, dSt, dCb), showToast: () => {} };
     renderDraftArena(dHost, dSt, dCb);
+    assert(Boolean(dHost.querySelector('.pack-pull-arena.is-sealed #pack-hero-pouch')), 'Expected sealed Mystery Pack Hero Pouch');
+    assert(dHost.querySelectorAll('.pack-loop-track .pack-loop-chip').length === 60, 'Expected seamless 2x30 looping franchise carousel');
+
+    ds.currentSpin = { tm: 'LAL', year: null, side: 'A', tier: 1 };
+    renderDraftArena(dHost, dSt, dCb);
+    assert(Boolean(dHost.querySelector('.pack-pull-arena.is-opened #pack-leapt-card')), 'Expected Franchise Card leaping out of opened pouch');
+    assert(Boolean(dHost.querySelector('.pack-torn-pouch .pack-pouch-img')), 'Expected torn metallic pouch beneath leapt card');
     assert(dHost.querySelectorAll('.draft-tc-card[data-drag-pid]').length >= 8, 'Missing draggable candidate cards');
     assert(dHost.querySelectorAll('.court-slot-card[data-drop-side="A"]').length === 8, 'Expected 8 drop-ready slots on Team A');
     stopDraftTimers();

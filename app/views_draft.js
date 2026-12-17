@@ -33,7 +33,7 @@ import {
 import { createCoachSeriesState } from './pbpEngine.js';
 import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broadcast.js';
 import { playSfx } from './gameAudio.js';
-import { bindHoloCards, burstParticles, dismissDraftWalkout, dismissPackRip, getPlayerCardTier, triggerDraftWalkout, triggerPackRipOverlay } from './gameFx.js';
+import { bindHoloCards, burstParticles, dismissDraftWalkout, dismissPackRip, getPlayerCardTier, triggerDraftWalkout } from './gameFx.js';
 import { bindDraftCardDragDrop, cancelActiveCardDrag, spawnComboPops } from './cardDrag.js';
 
 const FRANCHISE_COLORS = {
@@ -1322,6 +1322,17 @@ export function renderDraftArena(container, state, cb) {
       ? resolveTeamLogoUrl(d.currentSpin.tm, d.spinRule === 'team_year' ? d.currentSpin.year : null)
       : '';
 
+    // Seamless infinite looping carousel of all 30 real NBA franchise logos gliding behind the Mystery Pack!
+    const loopItemsHtml = franchises.map((f) => `
+      <span class="pack-loop-chip" style="--chip-col:${franchiseColor(f.id)}">
+        ${renderTeamLogoHtml(f.id, { size: 'xs' })}
+        <span class="num">${esc(f.id)}</span>
+      </span>
+    `).join('');
+
+    const isCharging = Boolean(d.spinning || d.decelerating);
+    const packStageCls = isCharging ? 'is-charging' : hasLanded ? 'is-opened' : 'is-sealed';
+
     wheelStageHtml = `
       <div class="sheet sheet-ink draft-wheel-stage">
         <div class="draft-turn-bar">
@@ -1331,47 +1342,76 @@ export function renderDraftArena(container, state, cb) {
           ${d.aiLog.length && d.opponentMode === 'ai' ? `<span class="draft-ai-ticker">${esc(formatAiLogEntry(d.aiLog[d.aiLog.length - 1]))}</span>` : ''}
         </div>
 
-        <div class="draft-drum-arena ${d.spinning ? 'is-spinning' : ''} ${hasLanded ? 'is-landed' : ''}">
-          <div class="draft-drum-bezel ${isSingleDrum ? 'is-centered' : ''}" id="draft-drum-bezel" style="--team-accent:${wheelColor}">
-            <div class="draft-drum-pointer-top" aria-hidden="true">▼</div>
-            <div class="draft-drum-stripe" id="draft-drum-stripe" style="background:${wheelColor}"></div>
-            ${isSingleDrum ? `<div class="draft-drum-ghost num" id="draft-ghost-left">${esc(frAt(-2))} · ${esc(frAt(-1))}</div>` : ''}
-            <div class="draft-drum-core">
-              <div class="draft-drum-logo-box" id="draft-wheel-logo-wrap" ${drumLogoUrl ? '' : 'hidden'}>
-                <img class="team-logo team-logo-xl" id="draft-wheel-logo" src="${esc(drumLogoUrl)}" alt="${esc(drumDisplayCode)}" decoding="async" />
+        <div class="pack-pull-arena ${packStageCls}" id="draft-drum-bezel" style="--team-accent:${wheelColor}">
+          <!-- Continuous 60fps Looping Franchise Carousel Backdrop -->
+          <div class="pack-loop-backdrop" aria-hidden="true">
+            <div class="pack-loop-track">${loopItemsHtml}${loopItemsHtml}</div>
+          </div>
+          <div class="pack-stage-rays" aria-hidden="true"></div>
+
+          <div class="pack-pull-center">
+            ${hasLanded ? `
+              <!-- STATE 3: TORN METALLIC POUCH + PULLED FRANCHISE CARD LEAPING STRAIGHT OUT! -->
+              <div class="pack-opened-scene">
+                <div class="pack-leapt-card holo-card" id="pack-leapt-card" style="--team-accent:${wheelColor}">
+                  <div class="pack-leapt-beam" aria-hidden="true"></div>
+                  <div class="pack-leapt-top">
+                    <span class="pack-leapt-badge">${d.spinRule === 'team_year' && d.currentSpin?.year ? `${d.currentSpin.year} ${L('SEASON', '赛季')}` : L('FRANCHISE PULL', '卡包抽出球队')}</span>
+                    ${d.currentSpin?.tier ? `<span class="pack-leapt-tier num">T${d.currentSpin.tier}</span>` : ''}
+                  </div>
+                  <div class="pack-leapt-logo-wrap">
+                    ${drumLogoUrl ? `<img class="team-logo team-logo-xl" id="draft-wheel-logo" src="${esc(drumLogoUrl)}" alt="${esc(drumDisplayCode)}" decoding="async" />` : ''}
+                  </div>
+                  <div class="pack-leapt-code num" id="draft-wheel-code">${esc(drumDisplayCode)}</div>
+                  <div class="pack-leapt-name" id="draft-wheel-name">${esc(drumDisplayName)}</div>
+                </div>
+                <div class="pack-torn-pouch" aria-hidden="true">
+                  <div class="pack-mouth-glow"></div>
+                  <img class="pack-pouch-img" src="./assets/game/pack_foil_body.webp" alt="" draggable="false" />
+                </div>
               </div>
-              <div class="draft-drum-readout ${isSingleDrum ? 'is-centered' : ''}">
-                <div class="draft-drum-code num" id="draft-wheel-code">${esc(drumDisplayCode)}</div>
-                <div class="draft-drum-name" id="draft-wheel-name">${esc(drumDisplayName)}</div>
+            ` : `
+              <!-- STATE 1 & 2: INTERACTIVE MYSTERY METALLIC PACK (CLICK OR SWIPE TO TEAR OPEN!) -->
+              <div class="pack-hero-pouch ${canAct && !isCharging ? 'is-interactive' : ''}" id="pack-hero-pouch" role="button" tabindex="${canAct && !isCharging ? '0' : '-1'}" aria-label="${esc(L('Rip Open Mystery NBA Franchise Pack', '撕开神秘 NBA 球队卡包'))}">
+                <div class="pack-hero-top" id="pack-hero-top">
+                  <img class="pack-pouch-img" src="./assets/game/pack_foil_top.webp" alt="" draggable="false" />
+                  <div class="pack-hero-tear-tag">
+                    ${isCharging
+                      ? `⚡ ${L('TEARING PACK…', '正在撕开卡包…')}`
+                      : `✂ ${L('CLICK / SLIDE TO RIP', '点击或滑动撕开')} →`}
+                  </div>
+                </div>
+                <div class="pack-hero-body">
+                  <img class="pack-pouch-img" src="./assets/game/pack_foil_body.webp" alt="" draggable="false" />
+                  <div class="pack-hero-mystery">
+                    <span class="pack-mystery-q num" id="draft-wheel-code">${isCharging ? esc(drumDisplayCode) : '?'}</span>
+                    <span class="pack-mystery-sub" id="draft-wheel-name">${isCharging ? esc(drumDisplayName) : (d.spinRule === 'team_year' ? L('MYSTERY TEAM × YEAR', '神秘球队 × 赛季') : L('MYSTERY FRANCHISE', '神秘 NBA 球队'))}</span>
+                    ${d.spinRule === 'team_year' ? `<span class="pack-mystery-yr num" id="draft-wheel-year">${d.currentSpin?.year || '1977–27'}</span>` : ''}
+                  </div>
+                </div>
               </div>
-            </div>
-            ${isSingleDrum ? `<div class="draft-drum-ghost num" id="draft-ghost-right">${esc(frAt(1))} · ${esc(frAt(2))}</div>` : ''}
-            ${d.spinRule === 'team_year' ? `
-              <div class="draft-drum-divider"></div>
-              <div class="draft-drum-year-box">
-                <div class="kpi-k" style="color:#93C5FD">${L('SEASON', '赛季年份')}</div>
-                <div class="draft-drum-year num" id="draft-wheel-year">${d.currentSpin?.year || '1977–27'}</div>
-              </div>
-            ` : ''}
-            <div class="draft-drum-pointer-bot" aria-hidden="true">▲</div>
+            `}
           </div>
 
-          <div class="draft-wheel-btns">
-            ${d.spinning ? `
-              <button type="button" class="lab-btn lab-btn-red draft-spin-cta" id="btn-wheel-stop">
-                ■ ${L('STOP WHEEL!', '点击停止！')}
-              </button>
+          <div class="pack-pull-actions">
+            ${hasLanded ? `
+              <div class="pack-pulled-cta-hint">
+                <strong>✨ ${L(`${drumDisplayName} Unlocked!`, `已抽出 ${drumDisplayName}！`)}</strong>
+                <span>${L('Click or drag any player card below onto your hardwood court ↓', '点击或直接拖拽下方球星卡放入你的木地板阵容 ↓')}</span>
+              </div>
+              <div class="pack-action-row">
+                ${canAct && d.fairMode !== 'snake' ? `
+                  <button type="button" class="lab-btn" id="btn-wheel-reroll" ${myRerolls <= 0 ? 'disabled' : ''}>
+                    ↻ ${L(`Rip New Pack (${myRerolls} left)`, `重抽一包（剩 ${myRerolls} 次）`)}
+                  </button>
+                ` : ''}
+              </div>
             ` : `
-              <button type="button" class="lab-btn lab-btn-primary draft-spin-cta" id="btn-wheel-spin" ${(!canAct || d.decelerating || hasLanded) ? 'disabled' : ''}>
-                ▶ ${d.decelerating ? L('Landing…', '减速定格中…') : hasLanded ? L('Pick a Player Below ↓', '请在下方选择球星 ↓') : L('SPIN WHEEL', '开始抽签')}
+              <button type="button" class="lab-btn lab-btn-primary draft-spin-cta pack-rip-main-btn" id="btn-wheel-spin" ${(!canAct || isCharging) ? 'disabled' : ''}>
+                ✨ ${isCharging ? L('Ripping Mystery Pack…', '正在撕开神秘卡包…') : L('RIP MYSTERY PACK', '撕开卡包抽队')}
               </button>
+              <span class="pack-kbd-hint">${L('Click Pack, Swipe Seal, or Press Space', '点击卡包 / 滑动封条 / 按空格立即抽卡')}</span>
             `}
-            ${hasLanded && canAct && d.fairMode !== 'snake' ? `
-              <button type="button" class="lab-btn" id="btn-wheel-reroll" ${myRerolls <= 0 ? 'disabled' : ''}>
-                ↻ ${L(`Reroll (${myRerolls} left)`, `重抽一次（剩 ${myRerolls} 次）`)}
-              </button>
-            ` : ''}
-            <span class="sheet-sub draft-kbd-hint" style="text-align:center">${L('Shortcut: Press Space to Spin / Stop', '快捷键：按空格键快速开始 / 停止')}</span>
           </div>
         </div>
 
@@ -2138,110 +2178,114 @@ export function renderDraftArena(container, state, cb) {
     return move;
   };
 
-  const startSpin = () => {
+  // --- 1-Click Dramatic Mystery Pack Rip-Out Engine! ---
+  // Pack charges with ascending energy ticks -> tears serrated gold foil strip off -> Franchise Card LEAPS OUT!
+  const ripMysteryPack = () => {
     if (!canAct || d.spinning || d.decelerating || !franchises.length) return;
     stopSpinAnimation();
     d.spinning = true;
-    d.decelerating = false;
+    d.decelerating = true;
     d.swapSource = null;
-    d.currentSpin = { tm: franchises[0].id, year: d.spinRule === 'team_year' ? 2001 : null, side: mySide };
     d.searchQuery = '';
     d.posFilter = 'all';
-    cb.rerender();
 
-    // High-speed broadcast drum tick (zero full re-render, silky 60fps + synced wooden ratchet audio!)
-    let idx = Math.floor(Math.random() * franchises.length);
-    let tickCount = 0;
-    spinIntervalId = setInterval(() => {
-      idx = (idx + 1 + Math.floor(Math.random() * 5)) % franchises.length;
-      const fr = franchises[idx];
-      const yr = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
-      d.currentSpin = { tm: fr.id, year: yr, side: mySide };
-      updateDrumDom(fr.id, yr);
-      tickCount += 1;
-      if (tickCount % 2 === 1) playSfx('tick', { pitch: 1.12, volume: 0.65 });
-    }, 52);
-  };
-
-  const stopSpin = () => {
-    if (!d.spinning || !franchises.length) return;
-    stopSpinAnimation();
-    d.spinning = false;
-    d.decelerating = true;
-
-    // Pick authentic parity-aware final target (Tier-Matched / Snake Shared / Chaos Random; deterministic seeded in Async Challenge)
+    // Pick authentic parity-aware target immediately (kept hidden until the foil tears!)
     const target = pickNextSpinForSide(mySide || 'A');
     d.lastRerolledKey = '';
+    d.currentSpin = { tm: franchises[0].id, year: d.spinRule === 'team_year' ? 2001 : null, side: mySide };
+    cb.rerender();
 
-    // Physical 5-stage ease-out deceleration with slowing ratchet pitch -> dramatic team-color lock-in!
-    const steps = [55, 130, 235, 370, 540];
-    const pitches = [1.08, 0.96, 0.86, 0.74, 1.0];
-    steps.forEach((delay, stepIdx) => {
+    // 4 rapid ascending energy charge pulses -> FOIL TEAR at 420ms -> FRANCHISE LEAPS OUT at 660ms!
+    const chargeTimings = [45, 130, 225, 330];
+    const chargePitches = [0.85, 0.98, 1.12, 1.28];
+    chargeTimings.forEach((ms, i) => {
       const tid = setTimeout(() => {
-        if (stepIdx < steps.length - 1) {
-          const rf = franchises[Math.floor(Math.random() * franchises.length)];
-          const ry = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
-          updateDrumDom(rf.id, ry);
-          playSfx('tick', { pitch: pitches[stepIdx], volume: 0.85 });
-        } else {
-          d.decelerating = false;
-          d.currentSpin = { tm: target.tm, year: target.year || null, tier: target.tier || null, side: mySide };
-          playSfx('land');
-          const bezelRect = document.getElementById('draft-drum-bezel')?.getBoundingClientRect?.();
-          if (bezelRect && bezelRect.width > 0) {
-            burstParticles({
-              x: bezelRect.left + bezelRect.width * 0.5,
-              y: bezelRect.top + bezelRect.height * 0.5,
-              colors: [franchiseColor(target.tm), '#F59E0B', '#FFFFFF'],
-              count: 26,
-              spread: 6.5,
-            });
-          }
-
-          // Snake Shared Wheel (vs AI): on AI-first rounds, AI takes 1st pick from the shared landed pool!
-          const snakeOrder = snakeFirstOrderFor(rSize);
-          if (
-            d.fairMode === 'snake' &&
-            d.opponentMode === 'ai' &&
-            !d.challengeInfo &&
-            snakeOrder[d.snakeRound || 0] === 'B' &&
-            !d.snakeRoundDoneFirst &&
-            firstOpenSlot(d.rosterB) >= 0
-          ) {
-            const excl = getAllExcludedIds(d);
-            const aiMove = runAiPickFromPool(target, excl, false);
-            d.snakeRoundDoneFirst = true;
-            if (aiMove) {
-              const pNm = playerShortName(aiMove.cand.player);
-              const spLbl = target.year ? `${target.year} ${target.tm}` : target.tm;
-              cb.showToast?.(L(
-                `Snake R${(d.snakeRound || 0) + 1} (AI First): AI took ${pNm} from ${spLbl} — now pick from the same pool!`,
-                `蛇形第 ${(d.snakeRound || 0) + 1} 轮（AI 先手）：AI 从 ${spLbl} 抢选 ${pNm} — 轮到你从同池选人！`
-              ));
-            }
-          }
-
-          if (d.opponentMode === 'online') {
-            pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
-          }
-          const landedFrObj = franchises.find((f) => f.id === target.tm);
-          const landedEraObj = resolveEraIdentity(target.tm, target.year || null);
-          const packTitle = (isZh() ? landedEraObj?.zh : landedEraObj?.en) || franchiseShortName(target.tm, franchises) || landedFrObj?.name || target.tm;
-          cb.rerender();
-          triggerPackRipOverlay({
-            tm: target.tm,
-            year: target.year || null,
-            teamTitle: packTitle,
-            accentColor: franchiseColor(target.tm),
-          });
-        }
-      }, delay);
+        const rf = franchises[Math.floor(Math.random() * franchises.length)];
+        const ry = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
+        updateDrumDom(rf.id, ry);
+        playSfx('tick', { pitch: chargePitches[i], volume: 0.85 });
+      }, ms);
       decelTimeoutIds.push(tid);
     });
+
+    // Climax: Tear the serrated gold top strip right off the inline pouch!
+    const tearTid = setTimeout(() => {
+      playSfx('packRip');
+      const stageEl = document.getElementById('draft-drum-bezel');
+      if (stageEl) {
+        stageEl.style.setProperty('--team-accent', franchiseColor(target.tm));
+        stageEl.classList.add('is-ripping-climax');
+      }
+      const pouchRect = document.getElementById('pack-hero-pouch')?.getBoundingClientRect?.();
+      if (pouchRect && pouchRect.width > 0) {
+        burstParticles({
+          x: pouchRect.left + pouchRect.width * 0.5,
+          y: pouchRect.top + pouchRect.height * 0.22,
+          colors: [franchiseColor(target.tm), '#F59E0B', '#FDE047', '#FFFFFF'],
+          count: 54,
+          spread: 9.8,
+        });
+      }
+    }, 420);
+    decelTimeoutIds.push(tearTid);
+
+    // Reveal: Pulled Franchise Card physically leaps out of the opened pouch + candidate cards fan in!
+    const revealTid = setTimeout(() => {
+      d.spinning = false;
+      d.decelerating = false;
+      d.currentSpin = { tm: target.tm, year: target.year || null, tier: target.tier || null, side: mySide };
+      playSfx('land');
+
+      // Snake Shared Wheel (vs AI): on AI-first rounds, AI takes 1st pick from the shared pulled pack!
+      const snakeOrder = snakeFirstOrderFor(rSize);
+      if (
+        d.fairMode === 'snake' &&
+        d.opponentMode === 'ai' &&
+        !d.challengeInfo &&
+        snakeOrder[d.snakeRound || 0] === 'B' &&
+        !d.snakeRoundDoneFirst &&
+        firstOpenSlot(d.rosterB) >= 0
+      ) {
+        const excl = getAllExcludedIds(d);
+        const aiMove = runAiPickFromPool(target, excl, false);
+        d.snakeRoundDoneFirst = true;
+        if (aiMove) {
+          const pNm = playerShortName(aiMove.cand.player);
+          const spLbl = target.year ? `${target.year} ${target.tm}` : target.tm;
+          cb.showToast?.(L(
+            `Snake R${(d.snakeRound || 0) + 1} (AI First): AI took ${pNm} from ${spLbl} — now pick from the same pack!`,
+            `蛇形第 ${(d.snakeRound || 0) + 1} 轮（AI 先手）：AI 从 ${spLbl} 抢选 ${pNm} — 轮到你从同包选人！`
+          ));
+        }
+      }
+
+      if (d.opponentMode === 'online') {
+        pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
+      }
+      cb.rerender();
+    }, 670);
+    decelTimeoutIds.push(revealTid);
   };
 
-  document.getElementById('btn-wheel-spin')?.addEventListener('click', startSpin);
-  document.getElementById('btn-wheel-stop')?.addEventListener('click', stopSpin);
+  document.getElementById('btn-wheel-spin')?.addEventListener('click', ripMysteryPack);
+  const heroPouchEl = document.getElementById('pack-hero-pouch');
+  if (heroPouchEl && canAct && !d.spinning && !d.decelerating) {
+    let swipeX = null;
+    heroPouchEl.addEventListener('pointerdown', (e) => { swipeX = e.clientX; });
+    heroPouchEl.addEventListener('pointermove', (e) => {
+      if (swipeX !== null && Math.abs(e.clientX - swipeX) > 24) {
+        swipeX = null;
+        ripMysteryPack();
+      }
+    });
+    heroPouchEl.addEventListener('click', ripMysteryPack);
+    heroPouchEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        ripMysteryPack();
+      }
+    });
+  }
   document.getElementById('btn-wheel-reroll')?.addEventListener('click', () => {
     if (!canAct || myRerolls <= 0 || d.fairMode === 'snake') return;
     d.lastRerolledKey = spinKey(d.currentSpin);
@@ -2253,10 +2297,10 @@ export function renderDraftArena(container, state, cb) {
       d.rerollUsedA = (d.rerollUsedA || 0) + 1;
     }
     d.currentSpin = null;
-    startSpin();
+    ripMysteryPack();
   });
 
-  // Spacebar shortcut for tactile SPIN / STOP
+  // Spacebar shortcut to rip open a Mystery Pack
   if (keyHandlerBound) window.removeEventListener('keydown', keyHandlerBound);
   keyHandlerBound = (e) => {
     if (e.code !== 'Space') return;
@@ -2267,12 +2311,9 @@ export function renderDraftArena(container, state, cb) {
       : ((state.view === 'gm' && (state.gmTab || 'draft') === 'draft') ||
          (state.activeView === 'arena' && (state.arenaTab || 'draft') === 'draft'));
     if (!isActiveDraft) return;
-    if (d.spinning) {
+    if (canAct && !d.spinning && !d.decelerating && !d.currentSpin) {
       e.preventDefault();
-      stopSpin();
-    } else if (canAct && !d.decelerating && !d.currentSpin) {
-      e.preventDefault();
-      startSpin();
+      ripMysteryPack();
     }
   };
   window.addEventListener('keydown', keyHandlerBound);
