@@ -195,10 +195,21 @@
   animation: tcCardPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .draft-tc-card.tier-goat {
-  background: linear-gradient(155deg, #FFFDF7 0%, #FEF2F2 56%, #FFFBEB 100%);
+  background:
+    linear-gradient(155deg, rgba(255, 253, 247, 0.86) 0%, rgba(254, 242, 242, 0.82) 55%, rgba(255, 251, 235, 0.86) 100%),
+    url('./assets/game/foil_darkmatter.webp') center / cover no-repeat;
 }
 .draft-tc-card.tier-legend {
-  background: linear-gradient(155deg, #FFFFFF 0%, #F5F3FF 58%, #ECFEFF 100%);
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(245, 243, 255, 0.82) 58%, rgba(236, 254, 255, 0.86) 100%),
+    url('./assets/game/foil_opal.webp') center / cover no-repeat;
+}
+.draft-tc-card[data-drag-pid] {
+  cursor: grab;
+  touch-action: pan-y;
+}
+.draft-tc-card[data-drag-pid]:active {
+  cursor: grabbing;
 }
 .draft-tc-card.tier-allstar {
   background: linear-gradient(155deg, #FFFFFF 0%, #FFFBEB 65%, #FEF3C7 100%);
@@ -323,17 +334,11 @@
   padding: 14px 10px 14px;
   margin-top: 8px;
   overflow: hidden;
-  border: 1.5px solid rgba(146, 94, 42, 0.45);
+  border: 2px solid rgba(120, 72, 22, 0.52);
   background:
-    repeating-linear-gradient(
-      90deg,
-      rgba(120, 66, 18, 0.055) 0px,
-      rgba(120, 66, 18, 0.055) 2px,
-      transparent 2px,
-      transparent 28px
-    ),
-    linear-gradient(180deg, #E7BE84 0%, #DCA968 52%, #CF9755 100%);
-  box-shadow: inset 0 0 36px rgba(92, 49, 12, 0.22);
+    radial-gradient(circle at 50% 45%, rgba(255, 248, 225, 0.16), rgba(45, 22, 4, 0.24)),
+    url('./assets/game/hardwood_maple.webp') center / 340px repeat;
+  box-shadow: inset 0 0 36px rgba(92, 49, 12, 0.28), 0 6px 18px rgba(15, 23, 42, 0.10);
 }
 
 /* Pure-CSS Half-Court Markings (Zero raw <svg> inside Draft Board -> 100% XSS test compliant!) */
@@ -1052,5 +1057,598 @@
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   NBA PSI v6.0 — 3D WEBGL ARENA, PLAY-CALLING CARDS, NBA 2K SHOT METER,
+   METALLIC TEAR-TO-OPEN PACK RIP & MARVEL SNAP / BALATRO DRAG-DROP PHYSICS
+   ========================================================================== */
+
+/* --- 9. Real-Time 3D WebGL Arena Viewport & Broadcast HUD --- */
+.arena3d-stage {
+  margin: 12px 0 8px;
+  border-radius: 15px;
+  overflow: hidden;
+  border: 1.5px solid #1E293B;
+  background: #070C17;
+  box-shadow: 0 14px 36px rgba(7, 12, 23, 0.34);
+}
+.arena3d-viewport {
+  position: relative;
+  width: 100%;
+  height: 365px;
+  background: radial-gradient(circle at 50% 45%, #162238 0%, #070C17 100%);
+  overflow: hidden;
+  user-select: none;
+}
+.arena3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.arena3d-hud-tl {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.arena3d-badge-3d {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(200, 16, 46, 0.90);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  box-shadow: 0 2px 10px rgba(200, 16, 46, 0.45);
+}
+.arena3d-cam-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+}
+.arena3d-cam-btn {
+  border: none;
+  background: transparent;
+  color: #CBD5E1;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.arena3d-cam-btn:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.12);
+}
+.arena3d-cam-btn.active {
+  background: #1D428A;
+  color: #FFFFFF;
+}
+.arena3d-hud-tr {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+}
+.arena3d-orbit-hint {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #CBD5E1;
+  font-size: 10.5px;
+  font-weight: 700;
+  backdrop-filter: blur(4px);
+}
+.arena3d-trophy-pill {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #B45309, #F59E0B);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.45);
+}
+
+.arena3d-callout-wrap {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+}
+.arena3d-callout {
+  padding: 6px 18px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #FFFFFF;
+  background: rgba(15, 23, 42, 0.92);
+  border: 2px solid #FBBF24;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+  animation: calloutBounceIn 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.arena3d-callout.kind-green { background: #065F46; border-color: #34D399; box-shadow: 0 0 28px rgba(16, 185, 129, 0.65); }
+.arena3d-callout.kind-dunk { background: #9A3412; border-color: #FDBA74; }
+.arena3d-callout.kind-three { background: #0C4A6E; border-color: #38BDF8; }
+.arena3d-callout.kind-block { background: #7F1D1D; border-color: #FCA5A5; }
+.arena3d-callout.kind-steal { background: #78350F; border-color: #FDE047; }
+@keyframes calloutBounceIn {
+  0% { opacity: 0; transform: scale(0.65) translateY(-10px); }
+  65% { opacity: 1; transform: scale(1.06) translateY(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* --- 10. 4-Card Live Play-Calling Deck + Arcade Shot CTA --- */
+.playdeck-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
+  border: 1.5px solid rgba(59, 130, 246, 0.34);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+}
+.playdeck-cards {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.play-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #F8FAFC;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.play-card:hover {
+  transform: translateY(-3px) rotate(-1deg);
+  background: rgba(59, 130, 246, 0.20);
+  border-color: #60A5FA;
+  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.32);
+}
+.play-card.role-def:hover {
+  background: rgba(239, 68, 68, 0.20);
+  border-color: #F87171;
+  box-shadow: 0 6px 16px rgba(239, 68, 68, 0.32);
+}
+.play-card.is-queued {
+  transform: translateY(-2px) scale(1.03);
+  background: linear-gradient(110deg, #1D428A, #2563EB);
+  border-color: #FBBF24;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.45);
+}
+.play-card.role-def.is-queued {
+  background: linear-gradient(110deg, #991B1B, #DC2626);
+}
+.play-card-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 10px;
+  color: #CBD5E1;
+}
+.play-card-armed {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #F59E0B;
+  color: #0F172A;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.playdeck-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.arcade-shot-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 15px;
+  border-radius: 10px;
+  border: 1.5px solid #34D399;
+  background: linear-gradient(110deg, #059669 0%, #10B981 100%);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.42);
+  transition: transform 140ms ease, box-shadow 160ms ease;
+}
+.arcade-shot-cta.is-def {
+  border-color: #FCA5A5;
+  background: linear-gradient(110deg, #B91C1C 0%, #EF4444 100%);
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.42);
+}
+.arcade-shot-cta:hover {
+  transform: translateY(-2px) scale(1.03);
+}
+.arcade-shot-cta:active {
+  transform: translateY(1px) scale(0.97);
+}
+
+/* --- 11. NBA 2K Curved Arc Shot Timing Meter Overlay --- */
+.arena3d-meter-mount {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+.shotmeter-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 50%, rgba(7, 12, 23, 0.45), rgba(7, 12, 23, 0.76));
+  backdrop-filter: blur(3px);
+  cursor: pointer;
+  animation: walkoutBgIn 140ms ease-out;
+}
+.shotmeter-card {
+  width: min(370px, 92%);
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 2px solid #38BDF8;
+  color: #FFFFFF;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
+}
+.shotmeter-overlay.is-green .shotmeter-card {
+  border-color: #34D399;
+  box-shadow: 0 0 36px rgba(16, 185, 129, 0.72);
+}
+.shotmeter-overlay.is-late .shotmeter-card {
+  border-color: #EF4444;
+}
+.shotmeter-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.shotmeter-kicker {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #FBBF24;
+  text-transform: uppercase;
+}
+.shotmeter-name {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.shotmeter-track {
+  position: relative;
+  height: 22px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #991B1B 0%, #D97706 42%, #D97706 88%, #991B1B 100%);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+.shotmeter-green-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, #059669, #34D399, #059669);
+  box-shadow: 0 0 16px #34D399;
+}
+.shotmeter-needle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 7px;
+  margin-left: -3.5px;
+  border-radius: 4px;
+  background: #FFFFFF;
+  box-shadow: 0 0 12px #FFFFFF;
+}
+.shotmeter-needle.in-green {
+  background: #FDE047;
+  box-shadow: 0 0 18px #34D399, 0 0 8px #FDE047;
+}
+.shotmeter-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  color: #94A3B8;
+  margin-top: 5px;
+}
+.shotmeter-result {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #E2E8F0;
+}
+
+/* --- 12. Interactive Tear-to-Open Metallic Booster Pack Overlay --- */
+.packrip-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9992;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(15, 23, 42, 0.86) 0%, rgba(4, 7, 16, 0.95) 100%);
+  backdrop-filter: blur(7px);
+  animation: walkoutBgIn 180ms ease-out;
+}
+.packrip-glow {
+  position: absolute;
+  width: 440px;
+  height: 440px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--pack-accent, #1D428A) 0%, rgba(245, 158, 11, 0.35) 35%, transparent 70%);
+  opacity: 0.52;
+  filter: blur(26px);
+  pointer-events: none;
+}
+.packrip-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.packrip-kicker {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #FDE68A;
+  text-shadow: 0 2px 12px rgba(245, 158, 11, 0.55);
+}
+.packrip-pouch {
+  position: relative;
+  width: 245px;
+  cursor: pointer;
+  user-select: none;
+  filter: drop-shadow(0 24px 44px rgba(0, 0, 0, 0.72));
+  animation: packHoverFloat 2.2s ease-in-out infinite;
+}
+.packrip-top-wrap,
+.packrip-body-wrap {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+}
+.packrip-img-top,
+.packrip-img-body {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.packrip-tear-guide {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  z-index: 3;
+  white-space: nowrap;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.96);
+  color: #0F172A;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.75);
+}
+.packrip-emblem-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-bottom: 18px;
+  pointer-events: none;
+}
+.packrip-emblem-overlay .team-logo {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65));
+  transform: scale(1.25);
+}
+.packrip-tm-code {
+  margin-top: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(253, 224, 71, 0.6);
+  color: #FFFFFF;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.packrip-tm-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #F8FAFC;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+  line-height: 1.2;
+}
+.packrip-skip-btn {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.10);
+  color: #E2E8F0;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.packrip-overlay.is-ripped .packrip-top-wrap {
+  animation: packTopTearOff 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.packrip-overlay.is-ripped .packrip-body-wrap {
+  animation: packBodyFlashOut 420ms ease-in forwards;
+}
+@keyframes packHoverFloat {
+  0%, 100% { transform: translateY(0) rotate(-1deg); }
+  50% { transform: translateY(-7px) rotate(1deg); }
+}
+@keyframes packTopTearOff {
+  0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate(115px, -60px) rotate(24deg); opacity: 0; }
+}
+@keyframes packBodyFlashOut {
+  0% { transform: scale(1); filter: brightness(1); opacity: 1; }
+  45% { transform: scale(1.08); filter: brightness(2.0); opacity: 1; }
+  100% { transform: scale(0.92) translateY(30px); opacity: 0; }
+}
+
+/* --- 13. Marvel Snap / Hearthstone / Balatro Drag-Drop & Combo Pops --- */
+.drag-tether-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9994;
+}
+.drag-ghost-card {
+  position: fixed !important;
+  z-index: 9995 !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.45), 0 0 0 2px #FBBF24 !important;
+  opacity: 0.96;
+}
+.is-drag-origin {
+  opacity: 0.35 !important;
+  transform: scale(0.95) !important;
+}
+.court-slot-card.is-drop-ready {
+  border-style: solid !important;
+  animation: dropPulseGlow 900ms ease-in-out infinite;
+}
+.court-slot-card.drop-tier-natural.is-drop-ready {
+  border-color: #10B981 !important;
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.58) !important;
+}
+.court-slot-card.drop-tier-flex.is-drop-ready {
+  border-color: #F59E0B !important;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.52) !important;
+}
+.court-slot-card.drop-tier-hard_oop.is-drop-ready {
+  border-color: #EF4444 !important;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.52) !important;
+}
+.court-slot-card.is-drop-hover {
+  transform: scale(1.07) translateY(-3px) !important;
+  background: rgba(16, 185, 129, 0.28) !important;
+}
+.court-slot-card.drop-tier-hard_oop.is-drop-hover {
+  background: rgba(239, 68, 68, 0.28) !important;
+}
+@keyframes dropPulseGlow {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.16); }
+}
+
+.balatro-combo-pop {
+  position: fixed;
+  z-index: 9996;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #FFFFFF;
+  background: linear-gradient(110deg, #B45309, #F59E0B);
+  border: 2px solid #FEF08A;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  white-space: nowrap;
+  animation: balatroPopFloat 1120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.balatro-combo-pop.kind-green { background: linear-gradient(110deg, #047857, #10B981); border-color: #A7F3D0; }
+.balatro-combo-pop.kind-goat { background: linear-gradient(110deg, #991B1B, #7C3AED); border-color: #FDE047; }
+@keyframes balatroPopFloat {
+  0% { opacity: 0; transform: translate(-50%, -20%) scale(0.5) rotate(-8deg); }
+  22% { opacity: 1; transform: translate(-50%, -65%) scale(1.14) rotate(3deg); }
+  75% { opacity: 1; transform: translate(-50%, -110%) scale(1.0) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -145%) scale(0.92); }
+}
+
+@media (max-width: 720px) {
+  .arena3d-viewport {
+    height: 248px;
+  }
+  .arena3d-orbit-hint {
+    display: none;
+  }
+  .arena3d-hud-tr {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+  }
+  .arena3d-callout {
+    font-size: 15px;
+    padding: 4px 12px;
+  }
+  .playdeck-bar {
+    padding: 8px;
+    gap: 8px;
+  }
+  .play-card {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+  .play-card-key {
+    display: none;
+  }
+  .arcade-shot-cta {
+    width: 100%;
+    justify-content: center;
+  }
+  .packrip-pouch {
+    width: 210px;
   }
 }

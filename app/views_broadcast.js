@@ -14,10 +14,13 @@ import { L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
 import { renderTeamLogoHtml } from './teamLogos.js';
 import { renderSimCastCourtHtml, updateSimCastCourt } from './simcastCourt.js';
+import { disposeArena3D, isWebGLSupported, mountArena3D, renderArena3DShellHtml, setArena3DCamMode, updateArena3D } from './arena3d.js';
+import { cancelActiveShotMeter, launchShotMeterOverlay, renderPlayCallDeckHtml } from './arenaGameplay.js';
 import { playBroadcastEventSfx, playSfx } from './gameAudio.js';
 import { celebrateChampionConfetti, triggerArenaShake } from './gameFx.js';
 import {
   DEFENSIVE_SCHEMES,
+  LIVE_PLAY_CARDS,
   OFFENSIVE_SYSTEMS,
   PACE_MODES,
   ROTATION_MODES,
@@ -27,6 +30,8 @@ import {
   createCoachSeriesState,
   createLiveGameState,
   makeManualSubstitution,
+  previewNextShooter,
+  queueLivePlayCall,
   recordCompletedSeriesGame,
   simQuarter,
   simRestOfGame,
@@ -35,11 +40,18 @@ import {
 } from './pbpEngine.js';
 
 let liveTickTimer = null;
+let broadcastKeyHandler = null;
+let lastMountedArenaEl = null;
 
 export function stopBroadcastPlayback() {
   if (liveTickTimer) {
     clearInterval(liveTickTimer);
     liveTickTimer = null;
+  }
+  cancelActiveShotMeter();
+  if (broadcastKeyHandler && typeof window !== 'undefined') {
+    window.removeEventListener('keydown', broadcastKeyHandler);
+    broadcastKeyHandler = null;
   }
 }
 
@@ -539,6 +551,10 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   if (!series._uiCoachTab) series._uiCoachTab = userSide === 'B' ? 'B' : 'A';
   if (series._subPickBenchId === undefined) series._subPickBenchId = null;
   if (series._subPickSide === undefined) series._subPickSide = null;
+  if (series._camMode === undefined) series._camMode = '2k';
+  if (series._viewMode === undefined) series._viewMode = '3d';
+  if (series.arcadeClutch === undefined) series.arcadeClutch = true;
+  const use3DArena = series._viewMode !== '2d' && isWebGLSupported();
 
   const myCoachSide = userSide === 'both' ? series._uiCoachTab : (userSide === 'B' ? 'B' : 'A');
   const nextGameNum = series.games.length + 1;
@@ -754,7 +770,15 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
           </div>
         ` : ''}
 
-        ${renderSimCastCourtHtml(g)}
+        ${use3DArena
+          ? renderArena3DShellHtml(g, { camMode: series._camMode, showTrophy: Boolean(series.seriesWinner && g.finished) })
+          : `<div style="position:relative">
+              ${isWebGLSupported() ? `<button type="button" class="arena3d-cam-btn" data-toggle-3d="1" style="position:absolute;top:14px;right:14px;z-index:5;background:rgba(15,23,42,0.85);color:#fff;border:1px solid rgba(255,255,255,0.22)">🎥 ${L('Switch to 3D Arena', '切换 3D 实景球馆')}</button>` : ''}
+              ${renderSimCastCourtHtml(g)}
+              <div class="arena3d-meter-mount" id="arena3d-meter-mount"></div>
+            </div>`}
+
+        ${renderPlayCallDeckHtml(g, myCoachSide, { arcadeClutch: series.arcadeClutch !== false, isLivePlayable })}
 
         <div class="pbp-stage-grid">
           <div class="pbp-courts-col" id="pbp-courts-mount">
@@ -791,6 +815,12 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
   const prevScrollHeight = prevScrollEl ? prevScrollEl.scrollHeight : 0;
 
+  // Cleanly dispose any previous 3D WebGL renderer before replacing DOM
+  if (lastMountedArenaEl && lastMountedArenaEl !== mountEl) {
+    disposeArena3D(lastMountedArenaEl);
+  }
+  disposeArena3D(mountEl);
+
   mountEl.innerHTML = `
     <div class="pbp-studio-shell">
       ${seriesScoreHtml}
@@ -799,6 +829,14 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       ${liveDeckHtml}
     </div>
   `;
+
+  if (displayGame && use3DArena) {
+    const ok3d = mountArena3D(mountEl, displayGame, {
+      camMode: series._camMode || '2k',
+      showTrophy: Boolean(series.seriesWinner && displayGame.finished),
+    });
+    if (ok3d) lastMountedArenaEl = mountEl;
+  }
 
   if (prevScrollTop > 24) {
     const nextScrollEl = mountEl.querySelector('#pbp-feed-scroll');
@@ -843,8 +881,37 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     const sbMount = mountEl.querySelector('#pbp-sb-mount');
     if (sbMount) sbMount.outerHTML = renderScoreboardHtml(g, logoHtmlA, logoHtmlB);
 
-    updateSimCastCourt(mountEl, g);
+    if (use3DArena) {
+      updateArena3D(mountEl, g, { showTrophyNow: Boolean(series.seriesWinner && g.finished) });
+    } else {
+      updateSimCastCourt(mountEl, g);
+    }
     triggerPlayFeedback(g);
+
+    // Keep 4-Card Play Deck armed/active state synced cleanly!
+    const deckEl = mountEl.querySelector('#arena-playdeck-bar');
+    if (deckEl) {
+      const qPlay = myCoachSide === 'B' ? g.queuedPlayB : g.queuedPlayA;
+      deckEl.querySelectorAll('.play-card[data-playcall]').forEach((btn) => {
+        const isQ = btn.dataset.playcall === qPlay;
+        btn.classList.toggle('is-queued', isQ);
+        const existingArm = btn.querySelector('.play-card-armed');
+        if (isQ && !existingArm) {
+          const sp = document.createElement('span');
+          sp.className = 'play-card-armed';
+          sp.textContent = L('ARMED', '已就绪');
+          btn.appendChild(sp);
+        } else if (!isQ && existingArm) {
+          existingArm.remove();
+        }
+      });
+      const shotBtn = deckEl.querySelector('#btn-arcade-take-shot');
+      if (shotBtn) {
+        const isUserP = userSide === 'both' || g.possession === myCoachSide;
+        shotBtn.classList.toggle('is-def', !isUserP);
+        shotBtn.innerHTML = `<span class="arcade-shot-icon">${isUserP ? '🎯' : '✋'}</span><span>${isUserP ? L('TAKE THE SHOT!', '亲自出手 (绿条)!') : L('CONTEST / SWAT!', '亲自封盖干扰!')}</span>`;
+      }
+    }
 
     const feedEl = mountEl.querySelector('#pbp-feed-scroll');
     if (feedEl) {
@@ -930,6 +997,51 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     }
   };
 
+  const triggerInteractiveShotMoment = ({ autoResume = false } = {}) => {
+    const g = series.activeGame;
+    if (!g || g.finished) return;
+    const meterHost = mountEl.querySelector('#arena3d-meter-mount');
+    const prev = previewNextShooter(g);
+    if (!meterHost || !prev) {
+      stepNextPossession(g);
+      patchLiveTickInPlace(g);
+      return;
+    }
+    stopBroadcastPlayback();
+    const wasPlaying = series.playing;
+    series.playing = false;
+    const isUserOff = userSide === 'both' || g.possession === myCoachSide;
+    launchShotMeterOverlay({
+      hostEl: meterHost,
+      shooter: prev.shooter,
+      zone: prev.zone,
+      greenWidth: prev.greenWidth,
+      mode: isUserOff ? 'shoot' : 'defend',
+      onResolve: ({ timing, defContest, shooterId, zone }) => {
+        if (!series.activeGame || series.activeGame.finished) return;
+        stepNextPossession(series.activeGame, {
+          shotTiming: isUserOff ? timing : null,
+          defContest: isUserOff ? null : defContest,
+          shooterId,
+          zone,
+        });
+        if (series.activeGame.finished) {
+          recordCompletedSeriesGame(series, series.activeGame);
+          triggerPlayFeedback(series.activeGame);
+          celebrateIfChampion();
+          cb?.onSeriesUpdated?.(series);
+          repaintStudio();
+        } else {
+          patchLiveTickInPlace(series.activeGame);
+          if (autoResume && wasPlaying) {
+            series.playing = true;
+            startLiveLoop();
+          }
+        }
+      },
+    });
+  };
+
   const startLiveLoop = () => {
     stopBroadcastPlayback();
     if (!series.activeGame || series.activeGame.finished) {
@@ -946,6 +1058,22 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
           cb?.onSeriesUpdated?.(series);
         }
         repaintStudio();
+        return;
+      }
+      // Auto-trigger interactive NBA 2K Clutch Shot Meter in final 90s of close Q4/OT when user has ball!
+      const g = series.activeGame;
+      const isUserPoss = userSide === 'both' || g.possession === myCoachSide;
+      if (
+        series.arcadeClutch !== false &&
+        isUserPoss &&
+        g.quarter >= 4 &&
+        g.clockSec <= 90 &&
+        g.clockSec > 3 &&
+        Math.abs(g.scoreA - g.scoreB) <= 6 &&
+        (g.possCount - (series._lastAutoClutchPoss || -99)) >= 3
+      ) {
+        series._lastAutoClutchPoss = g.possCount;
+        triggerInteractiveShotMoment({ autoResume: true });
         return;
       }
       stepNextPossession(series.activeGame);
@@ -1224,6 +1352,83 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       repaintStudio();
     })
   );
+
+  // 3D Arena Camera Presets & 3D <-> 2D Switcher
+  mountEl.querySelectorAll('.arena3d-cam-btn[data-cam]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      series._camMode = btn.dataset.cam;
+      playSfx('click', { pitch: 1.1 });
+      setArena3DCamMode(mountEl, series._camMode);
+    })
+  );
+  mountEl.querySelector('[data-toggle-2d]')?.addEventListener('click', () => {
+    series._viewMode = '2d';
+    playSfx('click');
+    repaintStudio();
+  });
+  mountEl.querySelector('[data-toggle-3d]')?.addEventListener('click', () => {
+    series._viewMode = '3d';
+    playSfx('click');
+    repaintStudio();
+  });
+
+  // 4-Card Interactive Live Play-Calling Deck + Arcade Shot Meter CTA + Hotkeys 1..4
+  const armPlayCard = (playId) => {
+    if (!series.activeGame || series.activeGame.finished) return;
+    const curQ = myCoachSide === 'B' ? series.activeGame.queuedPlayB : series.activeGame.queuedPlayA;
+    const nextQ = curQ === playId ? null : playId;
+    queueLivePlayCall(series.activeGame, myCoachSide, nextQ);
+    playSfx(nextQ ? 'draftSlam' : 'click', { volume: 0.78 });
+    const deckEl = mountEl.querySelector('#arena-playdeck-bar');
+    if (deckEl) {
+      deckEl.querySelectorAll('.play-card[data-playcall]').forEach((b) => {
+        const isQ = b.dataset.playcall === nextQ;
+        b.classList.toggle('is-queued', isQ);
+        const arm = b.querySelector('.play-card-armed');
+        if (isQ && !arm) {
+          const sp = document.createElement('span');
+          sp.className = 'play-card-armed';
+          sp.textContent = L('ARMED', '已就绪');
+          b.appendChild(sp);
+        } else if (!isQ && arm) {
+          arm.remove();
+        }
+      });
+    }
+  };
+  mountEl.querySelectorAll('.play-card[data-playcall]').forEach((btn) =>
+    btn.addEventListener('click', () => armPlayCard(btn.dataset.playcall))
+  );
+  mountEl.querySelector('#btn-arcade-take-shot')?.addEventListener('click', () => {
+    triggerInteractiveShotMoment({ autoResume: false });
+  });
+  mountEl.querySelector('#btn-arcade-clutch-toggle')?.addEventListener('click', () => {
+    series.arcadeClutch = !(series.arcadeClutch !== false);
+    playSfx('click');
+    repaintStudio();
+  });
+
+  if (broadcastKeyHandler && typeof window !== 'undefined') {
+    window.removeEventListener('keydown', broadcastKeyHandler);
+    broadcastKeyHandler = null;
+  }
+  if (displayGame && !displayGame.finished && !isInspectingOld && typeof window !== 'undefined') {
+    broadcastKeyHandler = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!mountEl.isConnected) {
+        window.removeEventListener('keydown', broadcastKeyHandler);
+        broadcastKeyHandler = null;
+        return;
+      }
+      const match = LIVE_PLAY_CARDS.find((c) => c.key === e.key);
+      if (match) {
+        e.preventDefault();
+        armPlayCard(match.id);
+      }
+    };
+    window.addEventListener('keydown', broadcastKeyHandler);
+  }
 
   // Post-Game -> Enter Next Game Locker Room
   mountEl.querySelector('#btn-pbp-next-locker')?.addEventListener('click', () => {

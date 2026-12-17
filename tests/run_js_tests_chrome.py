@@ -84,8 +84,8 @@ import {
   pickSmartAiDraftMove, pickTieredSpin, pickValidTeamYearSpin, shouldAiReroll, simulateDraftPkSeries
 } from '/app/fitEngine.js';
 import {
-  adaptAiCoachBetweenGames, applyCoachPlanUpdate, callCoachTimeout, createCoachSeriesState,
-  createLiveGameState, makeManualSubstitution, recordCompletedSeriesGame, simQuarter, simRestOfGame,
+  LIVE_PLAY_CARDS, adaptAiCoachBetweenGames, applyCoachPlanUpdate, callCoachTimeout, createCoachSeriesState,
+  createLiveGameState, makeManualSubstitution, previewNextShooter, queueLivePlayCall, recordCompletedSeriesGame, simQuarter, simRestOfGame,
   stepNextPossession
 } from '/app/pbpEngine.js';
 import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/views_draft.js';
@@ -94,8 +94,11 @@ import {
   renderTeamLogoHtml, resolveEraIdentity, resolveTeamLogoUrl
 } from '/app/teamLogos.js';
 import { isSfxMuted, playBroadcastEventSfx, playSfx, setSfxMuted, toggleSfxMuted } from '/app/gameAudio.js';
-import { dismissDraftWalkout, getPlayerCardTier, triggerDraftWalkout } from '/app/gameFx.js';
+import { dismissDraftWalkout, dismissPackRip, getPlayerCardTier, triggerDraftWalkout, triggerPackRipOverlay } from '/app/gameFx.js';
 import { renderSimCastCourtHtml, updateSimCastCourt } from '/app/simcastCourt.js';
+import { renderArena3DShellHtml } from '/app/arena3d.js';
+import { cancelActiveShotMeter, launchShotMeterOverlay, renderPlayCallDeckHtml } from '/app/arenaGameplay.js';
+import { GLTFLoader } from '/app/vendor/three/GLTFLoader.js';
 import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
@@ -1391,6 +1394,84 @@ async function runTest(name, fn) {
     assert(Boolean(scHost.querySelector('#sc-fx-layer .sc-ball')), 'SimCast court missing animated basketball element');
     assert(Boolean(firstTokenRef), 'Missing initial token ref');
     scHost.remove();
+  });
+
+  await runTest('v6.0 Interactive 3D Arena: Blender GLB Loader, Live Play Cards, Green Release Shot Meter, Pack-Rip & Drag-Drop', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+    setSfxMuted(true);
+
+    // 1. Self-hosted Three.js GLTFLoader parses all 3 real Blender 5.2 .glb models cleanly!
+    const loader = new GLTFLoader();
+    for (const modelPath of ['/app/assets/models/pro_basketball.glb', '/app/assets/models/nba_hoop.glb', '/app/assets/models/larry_trophy.glb']) {
+      const gltf = await new Promise((resolve, reject) => loader.load(modelPath, resolve, undefined, reject));
+      let meshCount = 0;
+      gltf.scene.traverse((o) => { if (o.isMesh) meshCount++; });
+      assert(meshCount >= 1, `Blender GLB ${modelPath} loaded with 0 meshes`);
+    }
+
+    // 2. Interactive Live Play-Calling Cards + Green Release Shot Timing override inside pbpEngine!
+    const rA = [
+      { id: 'curryst01', ver: 2016, tm: 'GSW' }, { id: 'thompkl01', ver: 2016, tm: 'GSW' },
+      { id: 'duranke01', ver: 2017, tm: 'GSW' }, { id: 'greendr01', ver: 2016, tm: 'GSW' },
+      { id: 'jokicni01', ver: 2023, tm: 'DEN' }, { id: 'iguodan01', ver: 2016, tm: 'GSW' },
+      { id: 'ginobma01', ver: 2008, tm: 'SAS' }, { id: 'rodmade01', ver: 1996, tm: 'CHI' },
+    ];
+    const rB = [
+      { id: 'paulch01', ver: 2008, tm: 'NOP' }, { id: 'jordami01', ver: 1996, tm: 'CHI' },
+      { id: 'pippesc01', ver: 1996, tm: 'CHI' }, { id: 'duncati01', ver: 2003, tm: 'SAS' },
+      { id: 'olajuha01', ver: 1994, tm: 'HOU' }, { id: 'kerrst01', ver: 1996, tm: 'CHI' },
+      { id: 'horryro01', ver: 2002, tm: 'LAL' }, { id: 'mutomdi01', ver: 2001, tm: 'PHI' },
+    ];
+    const g = createLiveGameState({ rosterA: rA, rosterB: rB, labelA: 'Blue', labelB: 'Red', byId, seed: 20270601, gameNumber: 1 });
+    g.possession = 'A';
+    assert(LIVE_PLAY_CARDS.length === 4, 'Expected 4 Live Play Cards');
+    queueLivePlayCall(g, 'A', 'three_flare');
+    assert(g.queuedPlayA === 'three_flare', 'Play call not queued');
+    const prev = previewNextShooter(g);
+    assert(prev && prev.zone === 'three' && prev.greenWidth >= 0.11, `Unexpected previewNextShooter: ${JSON.stringify(prev)}`);
+
+    // Execute Green Release shot timing across 20 trials -> >= 75% makes!
+    let greenMakes = 0;
+    for (let t = 0; t < 20; t++) {
+      const gt = createLiveGameState({ rosterA: rA, rosterB: rB, labelA: 'Blue', labelB: 'Red', byId, seed: 20270601 + t * 37, gameNumber: 1 });
+      gt.possession = 'A';
+      queueLivePlayCall(gt, 'A', 'three_flare');
+      const ev = stepNextPossession(gt, { shotTiming: 'green', shooterId: 'curryst01', zone: 'three' });
+      assert(gt.queuedPlayA === null, 'Queued play call was not consumed after possession');
+      if (ev && (ev.type === 'made_3' || ev.type === 'and1' || ev.deltaA > 0)) greenMakes++;
+    }
+    assert(greenMakes >= 14, `Expected >=14/20 Green Release Curry 3s, got ${greenMakes}/20`);
+
+    // 3. 3D Arena Shell, Play Deck & Interactive Shot Meter Overlay mount/unmount cleanly
+    const aHost = document.createElement('div');
+    aHost.innerHTML = renderArena3DShellHtml(g, { camMode: '2k' }) + renderPlayCallDeckHtml(g, 'A', { arcadeClutch: true, isLivePlayable: true });
+    document.body.appendChild(aHost);
+    assert(Boolean(aHost.querySelector('#arena3d-canvas')), 'Missing #arena3d-canvas');
+    assert(aHost.querySelectorAll('.arena3d-cam-btn[data-cam]').length === 3, 'Expected 3 camera angle buttons');
+    assert(aHost.querySelectorAll('.play-card[data-playcall]').length === 4, 'Expected 4 live play-calling cards');
+    assert(Boolean(aHost.querySelector('#btn-arcade-take-shot')), 'Missing #btn-arcade-take-shot CTA');
+
+    const meterHost = aHost.querySelector('#arena3d-meter-mount');
+    launchShotMeterOverlay({ hostEl: meterHost, shooter: prev.shooter, zone: 'three', greenWidth: 0.2, onResolve: () => {} });
+    assert(Boolean(meterHost.querySelector('.shotmeter-overlay')), 'Shot meter overlay failed to mount');
+    cancelActiveShotMeter();
+    aHost.remove();
+
+    // 4. Pack-Rip Overlay + Drag-Drop Attributes in Spin-Draft
+    triggerPackRipOverlay({ tm: 'CHI', year: 1996, teamTitle: 'Chicago Bulls', accentColor: '#CE1141' });
+    assert(Boolean(document.querySelector('.packrip-overlay .packrip-img-top')), 'Pack-rip top foil failed to mount');
+    dismissPackRip();
+    const dHost = document.createElement('div');
+    document.body.appendChild(dHost);
+    const ds = createInitialDraftState(8);
+    ds.currentSpin = { tm: 'LAL', year: null, side: 'A', tier: 1 };
+    const dSt = { data: { db, players: db.players, ranked, byId }, activeView: 'arena', arenaTab: 'draft', draft: ds };
+    const dCb = { rerender: () => renderDraftArena(dHost, dSt, dCb), showToast: () => {} };
+    renderDraftArena(dHost, dSt, dCb);
+    assert(dHost.querySelectorAll('.draft-tc-card[data-drag-pid]').length >= 8, 'Missing draggable candidate cards');
+    assert(dHost.querySelectorAll('.court-slot-card[data-drop-side="A"]').length === 8, 'Expected 8 drop-ready slots on Team A');
+    stopDraftTimers();
+    dHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

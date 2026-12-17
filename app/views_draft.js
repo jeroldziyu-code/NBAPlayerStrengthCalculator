@@ -33,7 +33,8 @@ import {
 import { createCoachSeriesState } from './pbpEngine.js';
 import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broadcast.js';
 import { playSfx } from './gameAudio.js';
-import { bindHoloCards, burstParticles, dismissDraftWalkout, getPlayerCardTier, triggerDraftWalkout } from './gameFx.js';
+import { bindHoloCards, burstParticles, dismissDraftWalkout, dismissPackRip, getPlayerCardTier, triggerDraftWalkout, triggerPackRipOverlay } from './gameFx.js';
+import { bindDraftCardDragDrop, cancelActiveCardDrag, spawnComboPops } from './cardDrag.js';
 
 const FRANCHISE_COLORS = {
   ATL: '#C8102E', BOS: '#007A33', BKN: '#111827', CHA: '#00788C', CHI: '#CE1141',
@@ -165,6 +166,8 @@ export function stopDraftTimers() {
   stopSpinAnimation();
   stopBroadcastPlayback();
   dismissDraftWalkout();
+  dismissPackRip();
+  cancelActiveCardDrag();
   if (pollTimeoutId) {
     clearTimeout(pollTimeoutId);
     pollTimeoutId = null;
@@ -620,9 +623,9 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
       : '';
     if (!inst) {
       return `
-        <div class="court-slot-card is-empty ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere && swapSource?.side === side ? 'is-swappable' : ''}" ${swapAttrs}>
+        <div class="court-slot-card is-empty ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere && swapSource?.side === side ? 'is-swappable' : ''}" data-drop-side="${side}" data-drop-idx="${idx}" ${swapAttrs}>
           <span class="draft-slot-pos ${isBenchSlot ? 'is-bench' : ''}">${slotName}</span>
-          <span style="font-size:10.5px;opacity:0.86;line-height:1.25">${swapSource?.side === side ? L(`Move to ${slotName} ⇄`, `移至 ${slotName} ⇄`) : (isBenchSlot ? L(`Open ${slotName}`, `待选 ${slotName}`) : L(`Draft ${slotName}`, `待选 ${slotName}`))}</span>
+          <span style="font-size:10.5px;opacity:0.86;line-height:1.25">${swapSource?.side === side ? L(`Move to ${slotName} ⇄`, `移至 ${slotName} ⇄`) : (isBenchSlot ? L(`Drop / Draft ${slotName}`, `拖入/待选 ${slotName}`) : L(`Drop / Draft ${slotName}`, `拖入/待选 ${slotName}`))}</span>
         </div>`;
     }
     const tier = getPlayerCardTier(inst.pkScore);
@@ -1169,7 +1172,7 @@ export function renderDraftArena(container, state, cb) {
 
       const tier = getPlayerCardTier(inst.pkScore);
       return `
-        <div class="draft-tc-card holo-card tier-${tier.id}">
+        <div class="draft-tc-card holo-card tier-${tier.id}" data-drag-pid="${esc(p.id)}" data-drag-ver="${esc(chosenVer)}">
           <div class="draft-tc-top">
             <div class="draft-tc-ovr-col">
               <span class="draft-tc-ovr num">${inst.pkScore.toFixed(0)}</span>
@@ -2221,7 +2224,16 @@ export function renderDraftArena(container, state, cb) {
           if (d.opponentMode === 'online') {
             pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
           }
+          const landedFrObj = franchises.find((f) => f.id === target.tm);
+          const landedEraObj = resolveEraIdentity(target.tm, target.year || null);
+          const packTitle = (isZh() ? landedEraObj?.zh : landedEraObj?.en) || franchiseShortName(target.tm, franchises) || landedFrObj?.name || target.tm;
           cb.rerender();
+          triggerPackRipOverlay({
+            tm: target.tm,
+            year: target.year || null,
+            teamTitle: packTitle,
+            accentColor: franchiseColor(target.tm),
+          });
         }
       }, delay);
       decelTimeoutIds.push(tid);
@@ -2265,6 +2277,189 @@ export function renderDraftArena(container, state, cb) {
   };
   window.addEventListener('keydown', keyHandlerBound);
 
+  // Shared commit helper used by BOTH click (.btn-pick-cand) AND Marvel Snap-style drag-and-drop onto court slots!
+  const commitCandidatePick = async (pid, rawVer, overrideSlotIdx = null, dropAnchorEl = null) => {
+    if (!mySide || !myRoster || !d.currentSpin) return;
+    const ver = (rawVer === 'prime' || String(rawVer).startsWith('team_prime:')) ? rawVer : Number(rawVer);
+    const pickedInst = resolvePlayerInstance({ id: pid, ver, tm: d.currentSpin.tm }, byId, { officialBaseline: true });
+    let slotIdx;
+    if (overrideSlotIdx !== null && overrideSlotIdx >= 0 && overrideSlotIdx < rSize && !myRoster[overrideSlotIdx]) {
+      slotIdx = overrideSlotIdx;
+    } else {
+      slotIdx = d.selectedSlotIdx >= 0 && !myRoster[d.selectedSlotIdx]
+        ? d.selectedSlotIdx
+        : bestOpenSlotForPlayer(pickedInst || byId.get(pid), myRoster);
+    }
+    if (slotIdx < 0) return;
+
+    const landedSpin = { ...d.currentSpin };
+    const prevRoster = myRoster.slice();
+    const prevEval = evaluateLineupFit5v5(prevRoster.slice(0, 5), byId, d.ruleset);
+    const nextRoster = myRoster.slice();
+    nextRoster[slotIdx] = { id: pid, ver, tm: landedSpin.tm };
+    setRosterForSide(d, mySide, nextRoster);
+
+    if (d.opponentMode === 'online') {
+      const res = await pushLocalSideToRoom(state, cb, null);
+      if (!res.ok) {
+        if (!res.conflict) {
+          setRosterForSide(d, mySide, prevRoster);
+          cb.showToast?.(L('Network error syncing pick — please retry.', '同步选秀网络异常，请重试。'));
+          cb.rerender();
+        }
+        return;
+      }
+    }
+
+    const usedArr = mySide === 'B' ? d.usedSpinsB : d.usedSpinsA;
+    if (Array.isArray(usedArr)) usedArr.push(spinKey(landedSpin));
+
+    d.searchQuery = '';
+    d.posFilter = 'all';
+    d.selectedSlotIdx = null;
+    d.swapSource = null;
+    d.seriesResult = null;
+    d.seriesRunIdx = 0;
+
+    // Opponent response in AI or Hot-Seat mode (with Snake Shared Pool + Tier-Matched + Tactical AI Reroll!)
+    if (d.opponentMode === 'ai' && !d.challengeInfo) {
+      if (d.fairMode === 'snake') {
+        if (!d.snakeRoundDoneFirst) {
+          const excl = getAllExcludedIds(d);
+          if (firstOpenSlot(d.rosterB) >= 0) {
+            runAiPickFromPool(landedSpin, excl, false);
+          }
+        }
+        d.snakeRound = (d.snakeRound || 0) + 1;
+        d.snakeRoundDoneFirst = false;
+        d.currentSpin = null;
+      } else {
+        d.currentSpin = null;
+        const aiOpen = firstOpenSlot(d.rosterB);
+        if (aiOpen >= 0) {
+          const excl = getAllExcludedIds(d);
+          let aiSpin = pickNextSpinForSide('B');
+          let aiPool = getPoolForSpin(aiSpin, excl);
+          let move = pickSmartAiDraftMove(d.rosterB, aiPool, byId, {
+            fitWeight: d.fitWeight,
+            ruleset: d.ruleset,
+            lockExactYear: d.spinRule === 'team_year',
+          });
+          let aiRerolled = false;
+          if (d.rerollsB > 0 && shouldAiReroll(d.rosterB, move, byId, d.ruleset)) {
+            const prevKey = spinKey(aiSpin);
+            d.rerollsB -= 1;
+            d.rerollUsedB = (d.rerollUsedB || 0) + 1;
+            const altSpin = pickNextSpinForSide('B', prevKey);
+            const altPool = getPoolForSpin(altSpin, excl);
+            const altMove = pickSmartAiDraftMove(d.rosterB, altPool, byId, {
+              fitWeight: d.fitWeight,
+              ruleset: d.ruleset,
+              lockExactYear: d.spinRule === 'team_year',
+            });
+            if (altMove) {
+              aiSpin = altSpin;
+              move = altMove;
+              aiRerolled = true;
+            }
+          }
+          if (move) {
+            if (Array.isArray(d.usedSpinsB)) d.usedSpinsB.push(spinKey(aiSpin));
+            d.rosterB[move.slotIdx] = { id: move.id, ver: move.ver, tm: aiSpin.tm };
+            d.aiLog.push({
+              tm: aiSpin.tm,
+              year: aiSpin.year || null,
+              pid: move.id,
+              player: move.cand.player,
+              slotIdx: move.slotIdx,
+              grade: move.previewEval.grade.grade,
+              rerolled: aiRerolled,
+            });
+          }
+        }
+      }
+    } else if (d.opponentMode === 'hotseat') {
+      if (d.fairMode === 'snake') {
+        if (!d.snakeRoundDoneFirst) {
+          d.snakeRoundDoneFirst = true;
+          const nextSide = mySide === 'A' ? 'B' : 'A';
+          d.activeSide = nextSide;
+          d.currentSpin = { ...landedSpin, side: nextSide };
+        } else {
+          const snakeOrder = snakeFirstOrderFor(rSize);
+          d.snakeRound = (d.snakeRound || 0) + 1;
+          d.snakeRoundDoneFirst = false;
+          d.currentSpin = null;
+          if (d.snakeRound < rSize) {
+            d.activeSide = snakeOrder[d.snakeRound];
+          }
+        }
+      } else {
+        d.currentSpin = null;
+        const nextSide = mySide === 'A' ? 'B' : 'A';
+        if (getRosterForSide(d, nextSide).filter(Boolean).length < rSize) {
+          d.activeSide = nextSide;
+        }
+      }
+    } else {
+      d.currentSpin = null;
+    }
+
+    // Balatro-style sequential synergy pops + Walkout Reveal!
+    const nextEval = evaluateLineupFit5v5(nextRoster.slice(0, 5), byId, d.ruleset);
+    const comboChips = [];
+    if (pickedInst) {
+      const t = getPlayerCardTier(pickedInst.pkScore);
+      if (t.id === 'goat') comboChips.push({ text: L('⚡ DARK MATTER!', '⚡ 暗物质神迹！'), kind: 'goat' });
+      else if (t.id === 'legend') comboChips.push({ text: L('✨ GALAXY OPAL!', '✨ 银河蛋白石！'), kind: 'goat' });
+    }
+    if ((nextEval.teammatePairs?.length || 0) > (prevEval.teammatePairs?.length || 0)) {
+      comboChips.push({ text: L('⚡ +3.6 TEAMMATE CHEM!', '⚡ +3.6 队友默契连线！'), kind: 'gold' });
+    }
+    if (nextEval.fitIndex >= 82 && nextEval.fitIndex > prevEval.fitIndex + 2) {
+      comboChips.push({ text: L(`🔥 FIT ${nextEval.grade.grade}!`, `🔥 适配飙升 ${nextEval.grade.grade}！`), kind: 'green' });
+    }
+
+    if (pickedInst && pickedInst.player) {
+      triggerDraftWalkout({
+        player: pickedInst.player,
+        inst: pickedInst,
+        slotName: SLOTS_8MAN[slotIdx] || 'PG',
+        tm: landedSpin.tm,
+        year: typeof ver === 'number' ? ver : null,
+        side: mySide,
+        accentColor: franchiseColor(landedSpin.tm),
+      });
+    }
+    cb.rerender();
+    if (comboChips.length) {
+      const targetBoard = dropAnchorEl && dropAnchorEl.isConnected
+        ? dropAnchorEl
+        : container.querySelector(`.draft-court-stage.${mySide === 'B' ? 'is-b' : 'is-a'}`);
+      if (targetBoard) spawnComboPops(targetBoard, comboChips);
+    }
+  };
+
+  // Direct Drag-to-Swap between any two slots on a controllable board!
+  const commitDirectSwap = async (side, srcIdx, dstIdx) => {
+    d.swapSource = { side, idx: srcIdx };
+    await handleSlotSwap(side, dstIdx);
+  };
+
+  const wireDragDropInteractions = () => {
+    bindDraftCardDragDrop(container, {
+      mySide: mySide || 'A',
+      evaluateFitTier: (pid, rawVer, slotIdx) => {
+        if (slotIdx >= 5) return 'natural';
+        const ver = (rawVer === 'prime' || String(rawVer).startsWith('team_prime:')) ? rawVer : Number(rawVer);
+        const inst = resolvePlayerInstance({ id: pid, ver, tm: d.currentSpin?.tm }, byId, { officialBaseline: true });
+        return evaluateSlotPositionFit(inst || byId.get(pid), SLOTS_5V5[slotIdx] || 'SF').tier;
+      },
+      onDraftCardToSlot: (pid, rawVer, slotIdx, slotEl) => commitCandidatePick(pid, rawVer, slotIdx, slotEl),
+      onSwapSlots: (side, srcIdx, dstIdx) => commitDirectSwap(side, srcIdx, dstIdx),
+    });
+  };
+
   // Candidate Filters, IME-Safe Search & Commit Player Pick
   const wireCandidateListActions = () => {
     const listRoot = document.getElementById('draft-cand-list-mount');
@@ -2277,145 +2472,7 @@ export function renderDraftArena(container, state, cb) {
       })
     );
     listRoot.querySelectorAll('.btn-pick-cand').forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        if (!mySide || !myRoster || !d.currentSpin) return;
-        const pid = btn.dataset.pid;
-        const rawVer = btn.dataset.ver;
-        const ver = (rawVer === 'prime' || rawVer.startsWith('team_prime:')) ? rawVer : Number(rawVer);
-        const pickedInst = resolvePlayerInstance({ id: pid, ver, tm: d.currentSpin.tm }, byId, { officialBaseline: true });
-        const slotIdx = d.selectedSlotIdx >= 0 && !myRoster[d.selectedSlotIdx]
-          ? d.selectedSlotIdx
-          : bestOpenSlotForPlayer(pickedInst || byId.get(pid), myRoster);
-        if (slotIdx < 0) return;
-
-        const landedSpin = { ...d.currentSpin };
-        const prevRoster = myRoster.slice();
-        const nextRoster = myRoster.slice();
-        nextRoster[slotIdx] = { id: pid, ver, tm: landedSpin.tm };
-        setRosterForSide(d, mySide, nextRoster);
-
-        if (d.opponentMode === 'online') {
-          const res = await pushLocalSideToRoom(state, cb, null);
-          if (!res.ok) {
-            if (!res.conflict) {
-              setRosterForSide(d, mySide, prevRoster);
-              cb.showToast?.(L('Network error syncing pick — please retry.', '同步选秀网络异常，请重试。'));
-              cb.rerender();
-            }
-            return;
-          }
-        }
-
-        const usedArr = mySide === 'B' ? d.usedSpinsB : d.usedSpinsA;
-        if (Array.isArray(usedArr)) usedArr.push(spinKey(landedSpin));
-
-        d.searchQuery = '';
-        d.posFilter = 'all';
-        d.selectedSlotIdx = null;
-        d.swapSource = null;
-        d.seriesResult = null;
-        d.seriesRunIdx = 0;
-
-        // Opponent response in AI or Hot-Seat mode (with Snake Shared Pool + Tier-Matched + Tactical AI Reroll!)
-        if (d.opponentMode === 'ai' && !d.challengeInfo) {
-          if (d.fairMode === 'snake') {
-            if (!d.snakeRoundDoneFirst) {
-              // User picked 1st on this round (R1, R4, R5) -> AI picks 2nd from the exact same landed pool!
-              const excl = getAllExcludedIds(d);
-              if (firstOpenSlot(d.rosterB) >= 0) {
-                runAiPickFromPool(landedSpin, excl, false);
-              }
-            }
-            d.snakeRound = (d.snakeRound || 0) + 1;
-            d.snakeRoundDoneFirst = false;
-            d.currentSpin = null;
-          } else {
-            d.currentSpin = null;
-            const aiOpen = firstOpenSlot(d.rosterB);
-            if (aiOpen >= 0) {
-              const excl = getAllExcludedIds(d);
-              let aiSpin = pickNextSpinForSide('B');
-              let aiPool = getPoolForSpin(aiSpin, excl);
-              let move = pickSmartAiDraftMove(d.rosterB, aiPool, byId, {
-                fitWeight: d.fitWeight,
-                ruleset: d.ruleset,
-                lockExactYear: d.spinRule === 'team_year',
-              });
-              let aiRerolled = false;
-              if (d.rerollsB > 0 && shouldAiReroll(d.rosterB, move, byId, d.ruleset)) {
-                const prevKey = spinKey(aiSpin);
-                d.rerollsB -= 1;
-                d.rerollUsedB = (d.rerollUsedB || 0) + 1;
-                const altSpin = pickNextSpinForSide('B', prevKey);
-                const altPool = getPoolForSpin(altSpin, excl);
-                const altMove = pickSmartAiDraftMove(d.rosterB, altPool, byId, {
-                  fitWeight: d.fitWeight,
-                  ruleset: d.ruleset,
-                  lockExactYear: d.spinRule === 'team_year',
-                });
-                if (altMove) {
-                  aiSpin = altSpin;
-                  move = altMove;
-                  aiRerolled = true;
-                }
-              }
-              if (move) {
-                if (Array.isArray(d.usedSpinsB)) d.usedSpinsB.push(spinKey(aiSpin));
-                d.rosterB[move.slotIdx] = { id: move.id, ver: move.ver, tm: aiSpin.tm };
-                d.aiLog.push({
-                  tm: aiSpin.tm,
-                  year: aiSpin.year || null,
-                  pid: move.id,
-                  player: move.cand.player,
-                  slotIdx: move.slotIdx,
-                  grade: move.previewEval.grade.grade,
-                  rerolled: aiRerolled,
-                });
-              }
-            }
-          }
-        } else if (d.opponentMode === 'hotseat') {
-          if (d.fairMode === 'snake') {
-            if (!d.snakeRoundDoneFirst) {
-              // Keep exact same landed pool open for the second picker!
-              d.snakeRoundDoneFirst = true;
-              const nextSide = mySide === 'A' ? 'B' : 'A';
-              d.activeSide = nextSide;
-              d.currentSpin = { ...landedSpin, side: nextSide };
-            } else {
-              // Both players finished this shared round -> advance snake round!
-              const snakeOrder = snakeFirstOrderFor(rSize);
-              d.snakeRound = (d.snakeRound || 0) + 1;
-              d.snakeRoundDoneFirst = false;
-              d.currentSpin = null;
-              if (d.snakeRound < rSize) {
-                d.activeSide = snakeOrder[d.snakeRound];
-              }
-            }
-          } else {
-            d.currentSpin = null;
-            const nextSide = mySide === 'A' ? 'B' : 'A';
-            if (getRosterForSide(d, nextSide).filter(Boolean).length < rSize) {
-              d.activeSide = nextSide;
-            }
-          }
-        } else {
-          d.currentSpin = null;
-        }
-
-        if (pickedInst && pickedInst.player) {
-          triggerDraftWalkout({
-            player: pickedInst.player,
-            inst: pickedInst,
-            slotName: SLOTS_8MAN[slotIdx] || 'PG',
-            tm: landedSpin.tm,
-            year: typeof ver === 'number' ? ver : null,
-            side: mySide,
-            accentColor: franchiseColor(landedSpin.tm),
-          });
-        }
-        cb.rerender();
-      })
+      btn.addEventListener('click', () => commitCandidatePick(btn.dataset.pid, btn.dataset.ver))
     );
   };
 
@@ -2428,10 +2485,12 @@ export function renderDraftArena(container, state, cb) {
     listRoot.innerHTML = renderCandidateRowsHtml(filtered);
     wireCandidateListActions();
     bindHoloCards(listRoot, '.holo-card');
+    wireDragDropInteractions();
   }
 
   wireCandidateListActions();
   bindHoloCards(container, '.holo-card');
+  wireDragDropInteractions();
 
   const searchInp = document.getElementById('draft-cand-search');
   if (searchInp) {

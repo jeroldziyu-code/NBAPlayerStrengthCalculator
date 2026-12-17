@@ -887,6 +887,40 @@ class TestV30PlatformUnification(unittest.TestCase):
             self.assertNotIn("onclick=", src.lower(), f"CSP violation: inline onclick= in {fname}")
             self.assertNotIn("onerror=", src.lower(), f"CSP violation: inline onerror= in {fname}")
 
+    def test_v60_blender_glb_models_threejs_vendor_and_game_textures(self):
+        # 1. All 3 Blender 5.2 GLB models exist and begin with valid glTF 2.0 binary magic header (`glTF`)
+        models_dir = ROOT / "app" / "assets" / "models"
+        for mname in ("pro_basketball.glb", "nba_hoop.glb", "larry_trophy.glb"):
+            fp = models_dir / mname
+            self.assertTrue(fp.exists() and fp.stat().st_size > 10000, f"Missing/corrupt Blender GLB: {fp}")
+            self.assertEqual(fp.read_bytes()[:4], b"glTF", f"Invalid GLB binary header in {mname}")
+
+        # 2. Bespoke Nano Banana & procedural WebP game textures exist
+        game_dir = ROOT / "app" / "assets" / "game"
+        for gname in ("hardwood_maple.webp", "pack_foil_full.webp", "pack_foil_top.webp", "pack_foil_body.webp", "foil_darkmatter.webp", "foil_opal.webp"):
+            fp = game_dir / gname
+            self.assertTrue(fp.exists() and fp.stat().st_size > 4000, f"Missing/tiny game texture: {fp}")
+
+        # 3. Self-hosted Three.js r169 vendor files exist with zero external bare `'three'` imports
+        vdir = ROOT / "app" / "vendor" / "three"
+        for vf in ("three.module.min.js", "GLTFLoader.js", "BufferGeometryUtils.js"):
+            fp = vdir / vf
+            self.assertTrue(fp.exists() and fp.stat().st_size > 10000, f"Missing Three.js vendor file: {fp}")
+        gltf_txt = (vdir / "GLTFLoader.js").read_text(encoding="utf-8")
+        self.assertNotIn("from 'three'", gltf_txt)
+
+        # 4. SW precache, Netlify headers, and strict CSP checks for all new v6.0 modules
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        for rel in ("./arena3d.js", "./arenaGameplay.js", "./cardDrag.js", "./vendor/three/three.module.min.js", "/assets/models/", "/assets/game/"):
+            self.assertIn(rel, sw_txt, f"Missing {rel} in app/sw.js")
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        for hdr in ('for = "/assets/models/*"', 'for = "/assets/game/*"', 'for = "/vendor/*"'):
+            self.assertIn(hdr, toml_txt, f"Missing {hdr} in netlify.toml")
+        for fname in ("arena3d.js", "arenaGameplay.js", "cardDrag.js"):
+            src = (ROOT / "app" / fname).read_text(encoding="utf-8")
+            self.assertNotIn("onclick=", src.lower(), f"CSP violation in {fname}")
+            self.assertNotIn("onerror=", src.lower(), f"CSP violation in {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

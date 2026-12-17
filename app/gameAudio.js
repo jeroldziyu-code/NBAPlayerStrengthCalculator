@@ -307,6 +307,39 @@ export function playSfx(name, opts = {}) {
         break;
       }
 
+      case 'packRip': {
+        // Crisp foil tear zip + glittering pack-burst chord!
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 2600, endFreq: 5600, q: 1.4, dur: 0.22, gain: 0.16 * vol, attack: 0.008 });
+        playTone(ctx, { type: 'sine', freq: 165, endFreq: 54, dur: 0.28, gain: 0.24 * vol, start: 0.12, attack: 0.005 });
+        [587.33, 880, 1174.66, 1760].forEach((f, idx) => {
+          playTone(ctx, { type: 'triangle', freq: f, start: 0.14 + idx * 0.045, dur: 0.34, gain: (0.08 - idx * 0.008) * vol, attack: 0.01 });
+        });
+        break;
+      }
+
+      case 'greenRelease': {
+        // Iconic NBA 2K Green Release crystalline chime!
+        playTone(ctx, { type: 'sine', freq: 880, dur: 0.14, gain: 0.14 * vol, attack: 0.003 });
+        playTone(ctx, { type: 'triangle', freq: 1318.5, dur: 0.20, gain: 0.12 * vol, start: 0.045, attack: 0.004 });
+        playTone(ctx, { type: 'sine', freq: 1760, dur: 0.32, gain: 0.11 * vol, start: 0.09, attack: 0.005 });
+        break;
+      }
+
+      case 'cardLift': {
+        playFilteredNoise(ctx, { filterType: 'highpass', freq: 2100, q: 1.2, dur: 0.045, gain: 0.06 * vol, attack: 0.002 });
+        playTone(ctx, { type: 'sine', freq: 380, endFreq: 540, dur: 0.055, gain: 0.065 * vol, attack: 0.003 });
+        break;
+      }
+
+      case 'comboPop': {
+        // Balatro-style ascending harmonic pitch pop for sequential synergy multipliers!
+        const step = Math.max(0, Math.min(8, Number(opts.step ?? 0)));
+        const baseFreq = 440 * Math.pow(1.12246, step); // ascending whole-tone / pentatonic climb!
+        playTone(ctx, { type: 'triangle', freq: baseFreq, endFreq: baseFreq * 1.06, dur: 0.13, gain: 0.11 * vol, attack: 0.004 });
+        playTone(ctx, { type: 'sine', freq: baseFreq * 1.5, dur: 0.15, gain: 0.06 * vol, start: 0.025, attack: 0.004 });
+        break;
+      }
+
       default:
         return false;
     }

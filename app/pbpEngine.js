@@ -550,7 +550,45 @@ export function createLiveGameState({
     textZh: `跳球开始！第 ${gameNumber} 场正式打响 —— ${tipOffSide === 'A' ? labelA : labelB} 赢得首波球权！`,
   });
 
+  // v6.0 Live Interactive Play-Calling Queue (consumed cleanly on the very next possession!)
+  g.queuedPlayA = null;
+  g.queuedPlayB = null;
   return g;
+}
+
+export const LIVE_PLAY_CARDS = [
+  { id: 'iso_alpha', key: '1', icon: '🔥', en: 'ISO ALPHA', zh: '巨星单打', descEn: 'Clear out for your #1 scorer', descZh: '清空一侧给头号球星单打', role: 'off' },
+  { id: 'pnr_lob', key: '2', icon: '🌀', en: 'P&R LOB', zh: '挡拆空接', descEn: 'High screen + rim roll lob', descZh: '高位挡拆顺下暴扣/传球', role: 'off' },
+  { id: 'three_flare', key: '3', icon: '💦', en: '3PT FLARE', zh: '三分跑位', descEn: 'Flare screen for top shooter', descZh: '无球掩护给顶级射手三分', role: 'off' },
+  { id: 'lockdown', key: '4', icon: '🔒', en: 'LOCKDOWN', zh: '死亡防守', descEn: 'Spike steals, blocks & contest', descZh: '下回合防守断球盖帽拉满', role: 'def' },
+];
+
+export function queueLivePlayCall(g, side, playId) {
+  if (!g || g.finished) return false;
+  if (side === 'B') g.queuedPlayB = playId || null;
+  else g.queuedPlayA = playId || null;
+  return true;
+}
+
+export function previewNextShooter(g) {
+  if (!g || g.finished) return null;
+  const offSide = g.possession || 'A';
+  const offCourt = getOnCourt(g, offSide);
+  if (!offCourt.length) return null;
+  const qPlay = offSide === 'A' ? g.queuedPlayA : g.queuedPlayB;
+  let sorted = offCourt.slice().sort((a, b) => b.usageWt - a.usageWt);
+  if (qPlay === 'three_flare') {
+    sorted = offCourt.slice().sort((a, b) => (b.grav3 * 1.4 + b.fg3pt) - (a.grav3 * 1.4 + a.fg3pt));
+  } else if (qPlay === 'pnr_lob') {
+    sorted = offCourt.slice().sort((a, b) => ((b.isBig ? 1.0 : 0) + b.fgRim) - ((a.isBig ? 1.0 : 0) + a.fgRim));
+  }
+  const shooter = sorted[0];
+  const zone = qPlay === 'three_flare' ? 'three' : qPlay === 'pnr_lob' ? 'rim' : (shooter.p3 >= 0.32 ? 'three' : shooter.pRim >= 0.45 ? 'rim' : 'mid');
+  // Green window width scales with real shooter quality & stamina (wider for hot Curry, tighter for tired role player!)
+  const baseSkill = zone === 'three' ? shooter.fg3pt : zone === 'rim' ? shooter.fgRim : shooter.fgMid;
+  const staMod = shooter.stamina < 60 ? -0.04 : 0.02;
+  const greenWidth = clamp(0.14 + (baseSkill - 0.36) * 0.42 + staMod + (shooter.hotStreak >= 2 ? 0.035 : 0), 0.11, 0.28);
+  return { shooter, side: offSide, zone, greenWidth };
 }
 
 function nextRand(g) {
@@ -596,6 +634,7 @@ function pushEvent(g, ev) {
     isDunk: Boolean(ev.isDunk),
     isFastbreak: Boolean(ev.isFastbreak),
     isClutch: Boolean(ev.isClutch),
+    isGreen: Boolean(ev.isGreen),
     textEn: ev.textEn || '',
     textZh: ev.textZh || '',
   };
@@ -1076,7 +1115,7 @@ function recordFoul(g, defSide, fouler) {
 /* ===================================================
    SINGLE-POSSESSION STEPPER (HEART OF THE ENGINE)
    =================================================== */
-export function stepNextPossession(g) {
+export function stepNextPossession(g, overrides = null) {
   if (g.finished) return null;
   const rng = () => nextRand(g);
 
@@ -1087,6 +1126,18 @@ export function stepNextPossession(g) {
 
   const offSide = g.possession;
   const defSide = offSide === 'A' ? 'B' : 'A';
+  const activeOffCall = offSide === 'A' ? g.queuedPlayA : g.queuedPlayB;
+  const activeDefCall = defSide === 'A' ? g.queuedPlayA : g.queuedPlayB;
+  if (activeOffCall && activeOffCall !== 'lockdown') {
+    if (offSide === 'A') g.queuedPlayA = null;
+    else g.queuedPlayB = null;
+  }
+  if (activeDefCall === 'lockdown') {
+    if (defSide === 'A') g.queuedPlayA = null;
+    else g.queuedPlayB = null;
+  }
+  const shotTiming = overrides?.shotTiming || null; // 'green' | 'good' | 'late' | null
+  const defContest = overrides?.defContest || null; // 'swat' | 'tight' | null
   const offCoach = getSideCoach(g, offSide);
   const defCoach = getSideCoach(g, defSide);
   const offCourt = getOnCourt(g, offSide);
@@ -1179,9 +1230,15 @@ export function stepNextPossession(g) {
     targetStar = sortedOffStars[0];
   }
 
-  // Choose Play Type (Transition vs Half-court tactical call)
+  // Choose Play Type (Transition vs Interactive Play Card vs Half-court tactical call)
   let playType;
-  if (isFastbreak) {
+  if (activeOffCall === 'iso_alpha') {
+    playType = 'iso';
+  } else if (activeOffCall === 'pnr_lob') {
+    playType = 'pnr';
+  } else if (activeOffCall === 'three_flare') {
+    playType = 'motion';
+  } else if (isFastbreak) {
     playType = 'transition';
   } else {
     const pw = offMod.offSys.playWeights;
@@ -1193,13 +1250,17 @@ export function stepNextPossession(g) {
     playType = pickWeighted(keys, (k) => adj[k], rng);
   }
 
-  // Choose Primary Ball Handler & Shooter based on Play Type + Coaching Focus
+  // Choose Primary Ball Handler & Shooter based on Play Type + Coaching Focus + Interactive Play Card
   const handler = pickWeighted(offCourt, (p) => p.playWt * (p.onCourtSlot <= 1 ? 1.35 : 0.85), rng);
-  const shooter = pickWeighted(offCourt, (p) => {
+  const forcedShooter = overrides?.shooterId ? offCourt.find((p) => p.id === overrides.shooterId) : null;
+  const shooter = forcedShooter || pickWeighted(offCourt, (p) => {
     let w = p.usageWt * (0.78 + p.stamina / 380);
     if (p.hotStreak >= 2) w *= 1.16;
     if (p.hotStreak <= -2) w *= 0.88;
     if (isClutch && p.id === sortedOffStars[0]?.id) w *= 1.18;
+    if (activeOffCall === 'iso_alpha' && p.id === sortedOffStars[0]?.id) w *= 2.8;
+    if (activeOffCall === 'three_flare') w *= (0.4 + p.grav3 * 2.6);
+    if (activeOffCall === 'pnr_lob' && p.isBig) w *= 2.2;
     if (playType === 'post') w *= p.isBig ? 1.95 : 0.45;
     else if (playType === 'iso') w *= p.id === sortedOffStars[0]?.id ? 1.32 : p.id === sortedOffStars[1]?.id ? 1.18 : 0.72;
     else if (playType === 'motion') w *= (0.75 + p.grav3 * 0.95);
@@ -1221,13 +1282,14 @@ export function stepNextPossession(g) {
     primaryDef = shooter.isBig ? bestRimProtector : bestPerimDefender;
   }
 
-  // 1. CHECK FOR TURNOVER / LIVE-BALL STEAL
+  // 1. CHECK FOR TURNOVER / LIVE-BALL STEAL (skipped when player manually launches a timed Shot Meter release!)
   const blitzTargetBoost = (targetStar && shooter.id === targetStar.id && defCoach.defense === 'blitz') ? 1.38 : 1.0;
+  const lockdownTovBoost = activeDefCall === 'lockdown' ? 1.48 : 1.0;
   const fatigueTov = shooter.stamina < 60 ? (60 - shooter.stamina) * 0.0012 : 0;
-  const tovProb = clamp(
-    (shooter.tovBase + offMod.tovPenalty + fatigueTov) * offMod.offSys.tovMult * defMod.defSys.stealMult * blitzTargetBoost * (isFastbreak ? 0.85 : 1.0),
+  const tovProb = shotTiming ? 0 : clamp(
+    (shooter.tovBase + offMod.tovPenalty + fatigueTov) * offMod.offSys.tovMult * defMod.defSys.stealMult * blitzTargetBoost * lockdownTovBoost * (isFastbreak ? 0.85 : 1.0),
     0.055,
-    0.25
+    0.29
   );
 
   if (rng() < tovProb) {
@@ -1311,7 +1373,13 @@ export function stepNextPossession(g) {
   }
   if (shooter.yr < 1980 && g.ruleset !== 'pace2020s') w3 = 0;
 
-  const zone = pickWeighted(['rim', 'mid', 'three'], (z) => (z === 'rim' ? wRim : z === 'mid' ? wMid : w3), rng);
+  const zone = overrides?.zone
+    ? overrides.zone
+    : activeOffCall === 'three_flare' && w3 > 0
+      ? 'three'
+      : activeOffCall === 'pnr_lob'
+        ? 'rim'
+        : pickWeighted(['rim', 'mid', 'three'], (z) => (z === 'rim' ? wRim : z === 'mid' ? wMid : w3), rng);
 
   // 3. CHECK NON-SHOOTING BONUS FOUL OR SHOOTING FOUL
   const teamFoulsDef = defSide === 'A' ? g.teamFoulsA : g.teamFoulsB;
@@ -1382,10 +1450,15 @@ export function stepNextPossession(g) {
   const clutchMod = isClutch ? clamp(shooter.poElev * 0.020, -0.025, 0.038) : 0;
   const fastbreakBonus = isFastbreak && zone === 'rim' ? 0.085 : isFastbreak ? 0.030 : 0;
 
+  const playCallBonus = activeOffCall === 'three_flare' || activeOffCall === 'pnr_lob' || activeOffCall === 'iso_alpha' ? 0.045 : 0;
+  const lockdownPen = activeDefCall === 'lockdown' ? -0.075 : 0;
+  const timingAdj = shotTiming === 'green' ? 0.28 : shotTiming === 'good' ? 0.04 : shotTiming === 'late' ? -0.15 : 0;
+  const contestAdj = defContest === 'swat' ? -0.14 : defContest === 'tight' ? -0.06 : 0;
+
   const makeProb = clamp(
-    baseFg + offMod.offFgMod - teamDefImpact - primDefImpact - rimHelpFactor + blitzFgAdj - fatiguePen + defFatigueBonus + streakMod + clutchMod + fastbreakBonus,
-    zone === 'three' ? 0.22 : 0.24,
-    zone === 'rim' ? 0.82 : zone === 'mid' ? 0.64 : 0.52
+    baseFg + offMod.offFgMod - teamDefImpact - primDefImpact - rimHelpFactor + blitzFgAdj - fatiguePen + defFatigueBonus + streakMod + clutchMod + fastbreakBonus + playCallBonus + lockdownPen + timingAdj + contestAdj,
+    shotTiming === 'green' ? 0.84 : (zone === 'three' ? 0.20 : 0.22),
+    shotTiming === 'green' ? 0.97 : (zone === 'rim' ? 0.84 : zone === 'mid' ? 0.68 : 0.56)
   );
 
   // Check if shooting foul occurred!
@@ -1474,10 +1547,10 @@ export function stepNextPossession(g) {
   // 5. CHECK FOR BLOCKED SHOT (BEFORE NORMAL MAKE/MISS)
   const blocker = zone === 'rim' ? (rng() < 0.65 ? bestRimProtector : primaryDef) : primaryDef;
   const blkBase = zone === 'rim' ? 0.082 : zone === 'mid' ? 0.026 : 0.008;
-  const blkProb = clamp(
-    blkBase * (1.0 + Math.max(-0.5, blocker.rimDef) * 0.34) * defMod.defSys.blockMult * (isFastbreak ? 0.7 : 1.0),
+  const blkProb = shotTiming === 'green' ? 0 : clamp(
+    blkBase * (1.0 + Math.max(-0.5, blocker.rimDef) * 0.34) * defMod.defSys.blockMult * (activeDefCall === 'lockdown' ? 1.55 : 1.0) * (defContest === 'swat' ? 2.4 : 1.0) * (isFastbreak ? 0.7 : 1.0),
     0.004,
-    0.22
+    0.34
   );
 
   shooter.stats.fga += 1;
@@ -1528,14 +1601,16 @@ export function stepNextPossession(g) {
     const assister = maybeAssignAssist(offCourt, shooter, handler, playType, offMod.offSys.astMult, rng);
     addScore(g, offSide, pts, { isPaint: zone === 'rim', isFastbreak, isSecondChance: Boolean(g._isSecondChancePoss), scorer: shooter });
 
-    const isDunk = zone === 'rim' && shooter.isDunker && rng() < (isFastbreak ? 0.68 : 0.38);
+    const isDunk = zone === 'rim' && shooter.isDunker && rng() < (activeOffCall === 'pnr_lob' ? 0.82 : isFastbreak ? 0.68 : 0.38);
     const evType = isDunk ? 'dunk' : zone === 'three' ? 'made_3' : 'made_2';
-    const subTag = isClutch ? 'CLUTCH' : isDunk ? 'DUNK' : zone === 'three' ? '3PT' : playType === 'post' ? 'POST' : playType === 'pnr' ? 'P&R' : '2PT';
-    const isHl = isClutch || isDunk || zone === 'three' || isFastbreak || shooter.hotStreak >= 3;
+    const subTag = shotTiming === 'green' ? 'GREEN!' : isClutch ? 'CLUTCH' : isDunk ? 'DUNK' : zone === 'three' ? '3PT' : playType === 'post' ? 'POST' : playType === 'pnr' ? 'P&R' : '2PT';
+    const isHl = shotTiming === 'green' || isClutch || isDunk || zone === 'three' || isFastbreak || shooter.hotStreak >= 3;
     const narr = buildMadeShotCommentary({
       shooter, assister, primaryDef, zone, playType, isDunk, isFastbreak, isClutch,
       scoreA: g.scoreA, scoreB: g.scoreB, rng,
     });
+    const greenPrefixEn = shotTiming === 'green' ? '💚 GREEN RELEASE! ' : '';
+    const greenPrefixZh = shotTiming === 'green' ? '💚 完美绿条出手！' : '';
     pushEvent(g, {
       offSide,
       type: evType,
@@ -1545,14 +1620,15 @@ export function stepNextPossession(g) {
       isDunk,
       isFastbreak,
       isClutch,
+      isGreen: shotTiming === 'green',
       deltaA: offSide === 'A' ? pts : 0,
       deltaB: offSide === 'B' ? pts : 0,
       shooterId: shooter.id,
       assisterId: assister?.id || null,
       defenderId: primaryDef.id,
       isHighlight: isHl,
-      textEn: narr.en,
-      textZh: narr.zh,
+      textEn: greenPrefixEn + narr.en,
+      textZh: greenPrefixZh + narr.zh,
     });
     g._isSecondChancePoss = false;
     g.possession = defSide;

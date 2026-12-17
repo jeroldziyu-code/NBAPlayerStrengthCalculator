@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v50-0';
+const CACHE_VERSION = 'psi-v14-v60-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -27,6 +27,12 @@ const APP_SHELL_URLS = [
   './gameAudio.js',
   './gameFx.js',
   './simcastCourt.js',
+  './arena3d.js',
+  './arenaGameplay.js',
+  './cardDrag.js',
+  './vendor/three/three.module.min.js',
+  './vendor/three/GLTFLoader.js',
+  './vendor/three/BufferGeometryUtils.js',
   './headshots.js',
   './teamLogos.js',
   './sim5v5.js',
@@ -111,12 +117,15 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname.endsWith('.mp4')) return;
 
-  // 1. Immutable content-hashed data chunks, self-hosted WOFF2 fonts, team logos & archived WebP portraits -> Cache-First
+  // 1. Immutable content-hashed data chunks, self-hosted WOFF2 fonts, team logos, 3D GLB models, game textures & archived WebP portraits -> Cache-First
   if (
     url.pathname.includes('/data/chunks/') ||
     url.pathname.includes('/assets/fonts/') ||
     url.pathname.includes('/assets/logos/') ||
-    url.pathname.includes('/assets/portraits/')
+    url.pathname.includes('/assets/portraits/') ||
+    url.pathname.includes('/assets/models/') ||
+    url.pathname.includes('/assets/game/') ||
+    url.pathname.includes('/vendor/')
   ) {
     event.respondWith(
       caches.open(CHUNK_CACHE).then((cache) =>

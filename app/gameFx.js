@@ -376,3 +376,114 @@ export function triggerDraftWalkout({
   // Crisp, arcade-paced reveal (~1.25s for GOAT/Opal legends, ~0.88s for standard picks — never sluggish!)
   activeWalkoutTimer = setTimeout(dismissDraftWalkout, isElite ? 1280 : 880);
 }
+
+/* ===================================================
+   6. INTERACTIVE TEAR-TO-OPEN METALLIC FRANCHISE PACK
+   =================================================== */
+let activePackEl = null;
+
+export function dismissPackRip() {
+  if (activePackEl) {
+    activePackEl.remove();
+    activePackEl = null;
+  }
+}
+
+export function triggerPackRipOverlay({
+  tm = 'LAL',
+  year = null,
+  teamTitle = '',
+  accentColor = '#1D428A',
+  onOpened,
+} = {}) {
+  if (typeof document === 'undefined') {
+    onOpened?.();
+    return;
+  }
+  dismissPackRip();
+  if (prefersReducedMotion()) {
+    playSfx('packRip');
+    onOpened?.();
+    return;
+  }
+
+  const era = resolveEraIdentity(tm, year);
+  const dispCode = era?.code || tm;
+  const logoHtml = renderTeamLogoHtml(tm, { year, size: 'lg' });
+
+  const overlay = document.createElement('div');
+  overlay.className = 'packrip-overlay';
+  overlay.style.setProperty('--pack-accent', accentColor);
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-label', L('Open Franchise Legend Pack', '撕开球队传奇卡包'));
+  overlay.innerHTML = `
+    <div class="packrip-glow" aria-hidden="true"></div>
+    <div class="packrip-stage">
+      <div class="packrip-kicker">${esc(L('FRANCHISE BOOSTER PACK UNLOCKED', '球队传奇卡包已解锁'))}</div>
+      <div class="packrip-pouch" id="packrip-pouch" role="button" tabindex="0">
+        <div class="packrip-top-wrap" id="packrip-top-wrap">
+          <img class="packrip-img-top" src="./assets/game/pack_foil_top.webp" alt="" draggable="false" />
+          <div class="packrip-tear-guide">✂ ${esc(L('SLIDE OR CLICK TO RIP OPEN', '滑动或点击撕开封条'))} →</div>
+        </div>
+        <div class="packrip-body-wrap">
+          <img class="packrip-img-body" src="./assets/game/pack_foil_body.webp" alt="" draggable="false" />
+          <div class="packrip-emblem-overlay">
+            ${logoHtml}
+            <div class="packrip-tm-code num">${esc(dispCode)}${year ? ` '${String(year).slice(-2)}` : ''}</div>
+            <div class="packrip-tm-name">${esc(teamTitle || dispCode)}</div>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="packrip-skip-btn" id="packrip-skip-btn">${esc(L('Click Pack or Press Space to Tear Open', '点击卡包 / 滑动封条 / 按空格撕开'))}</button>
+    </div>
+  `;
+
+  let ripped = false;
+  let swipeStartX = null;
+
+  const ripNow = () => {
+    if (ripped) return;
+    ripped = true;
+    window.removeEventListener('keydown', onKey);
+    playSfx('packRip');
+    overlay.classList.add('is-ripped');
+    const r = overlay.querySelector('#packrip-pouch')?.getBoundingClientRect();
+    const cx = r ? r.left + r.width * 0.5 : (window.innerWidth || 1280) * 0.5;
+    const cy = r ? r.top + r.height * 0.25 : (window.innerHeight || 800) * 0.4;
+    burstParticles({
+      x: cx,
+      y: cy,
+      colors: [accentColor, '#F59E0B', '#FDE047', '#FFFFFF', '#38BDF8'],
+      count: 58,
+      spread: 10.5,
+    });
+    setTimeout(() => {
+      dismissPackRip();
+      onOpened?.();
+    }, 460);
+  };
+
+  const onKey = (e) => {
+    if (e.code === 'Space' || e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      ripNow();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
+  const pouch = overlay.querySelector('#packrip-pouch');
+  pouch?.addEventListener('pointerdown', (e) => { swipeStartX = e.clientX; });
+  pouch?.addEventListener('pointermove', (e) => {
+    if (swipeStartX !== null && Math.abs(e.clientX - swipeStartX) > 28) {
+      ripNow();
+    }
+  });
+  pouch?.addEventListener('click', ripNow);
+  overlay.querySelector('#packrip-skip-btn')?.addEventListener('click', ripNow);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) ripNow();
+  });
+
+  document.body.appendChild(overlay);
+  activePackEl = overlay;
+}
