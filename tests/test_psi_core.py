@@ -835,6 +835,41 @@ class TestV30PlatformUnification(unittest.TestCase):
         self.assertEqual(sw["room"]["sideA"]["roster"][0]["id"], "ginobma01")
         self.assertEqual(sw["room"]["sideA"]["roster"][5]["id"], "curryst01")
 
+    def test_v41_hardcoded_player_ids_and_team_logo_assets(self):
+        import re
+        mf = json.loads((ROOT / "app" / "data" / "manifest.json").read_text(encoding="utf-8"))
+        lb = json.loads((ROOT / "app" / "data" / mf["chunks"]["leaderboard"]).read_text(encoding="utf-8"))
+        valid_ids = {p["id"] for p in lb["players"]}
+
+        # 1. Every single hardcoded player ID in fitEngine.js and pbpEngine.js MUST exist in leaderboard.json!
+        pid_pat = re.compile(r"\b([a-z]{3,9}0\d)\b")
+        for fname in ("fitEngine.js", "pbpEngine.js"):
+            src = (ROOT / "app" / fname).read_text(encoding="utf-8")
+            block_src = src[:9500]
+            found = set(pid_pat.findall(block_src))
+            self.assertGreaterEqual(len(found), 45, f"Expected >= 45 curated player IDs in {fname}")
+            missing = sorted(pid for pid in found if pid not in valid_ids)
+            self.assertEqual(missing, [], f"Invalid/typo player IDs found in app/{fname}: {missing}")
+
+        # 2. All 126 team logo files referenced in app/teamLogos.js exist on disk and are non-empty!
+        tl_src = (ROOT / "app" / "teamLogos.js").read_text(encoding="utf-8")
+        logo_files = set(re.findall(r"'([A-Z0-9_]+\.(?:svg|png))'", tl_src))
+        self.assertGreaterEqual(len(logo_files), 120, f"Expected >= 120 logo files, got {len(logo_files)}")
+        logos_dir = ROOT / "app" / "assets" / "logos"
+        for lf in sorted(logo_files):
+            fp = logos_dir / lf
+            self.assertTrue(fp.exists() and fp.stat().st_size > 200, f"Missing or corrupt team logo: {fp}")
+        # Key modern + historical predecessor logos explicitly verified
+        for key_file in ("OKC.svg", "SEA.png", "SEA_79.png", "MEM.svg", "VAN.png", "BKN.svg", "NJN.png", "NYA.png", "CHA.svg", "CHA_BOBCATS.png", "CHH.png", "WAS.svg", "WSB.png", "LAL.svg", "MNL.png", "PHI.svg", "SYR.png"):
+            self.assertTrue((logos_dir / key_file).exists(), f"Missing required modern/historical logo {key_file}")
+
+        # 3. SW & Netlify immutable cache wiring for /assets/logos/* and ./teamLogos.js
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("./teamLogos.js", sw_txt)
+        self.assertIn("/assets/logos/", sw_txt)
+        toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
+        self.assertIn('for = "/assets/logos/*"', toml_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

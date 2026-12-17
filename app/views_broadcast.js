@@ -9,9 +9,10 @@
  *  - Full 8-Man Live Box Score (MIN, PTS, REB, AST, STL, BLK, TO, PF, FG, 3P, FT, +/-, STA) & Post-Game Film Room
  */
 
-import { SLOTS_5V5, SLOTS_8MAN } from './sim5v5.js';
+import { SLOTS_5V5, SLOTS_8MAN, evaluateSlotPositionFit } from './sim5v5.js';
 import { L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import {
   DEFENSIVE_SCHEMES,
   OFFENSIVE_SYSTEMS,
@@ -71,38 +72,91 @@ function staminaColor(sta) {
 function renderWinProbSparklineSvg(timeline, labelA, labelB) {
   const pts = Array.isArray(timeline) && timeline.length >= 2
     ? timeline
-    : [{ elapsed: 0, winProbA: 0.5 }, { elapsed: 2880, winProbA: 0.5 }];
+    : [{ elapsed: 0, winProbA: timeline?.[0]?.winProbA ?? 0.5 }, { elapsed: 2880, winProbA: timeline?.[0]?.winProbA ?? 0.5 }];
   const W = 420;
   const H = 64;
+  const midY = H / 2;
   const maxT = Math.max(2880, pts[pts.length - 1].elapsed || 2880);
   const toX = (el) => ((el / maxT) * (W - 16) + 8).toFixed(1);
   const toY = (wp) => (H - 8 - wp * (H - 16)).toFixed(1);
 
   const lineD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.elapsed)},${toY(pt.winProbA)}`).join(' ');
+  const firstX = toX(pts[0].elapsed);
   const last = pts[pts.length - 1];
   const lastPctA = Math.round((last.winProbA ?? 0.5) * 100);
   const lx = toX(last.elapsed);
   const ly = toY(last.winProbA ?? 0.5);
-  const dotCol = lastPctA >= 50 ? '#1D428A' : '#C8102E';
+  const areaD = `${lineD} L${lx},${midY} L${firstX},${midY} Z`;
+  const dotCol = lastPctA >= 50 ? '#3B82F6' : '#EF4444';
 
   return `
     <div class="pbp-wp-wrap">
       <div class="pbp-wp-head">
-        <span class="kpi-k">${L('LIVE WIN PROBABILITY', '实时胜率走势')}</span>
-        <span class="num" style="font-size:11.5px;font-weight:700">
-          <span style="color:var(--blue)">${esc(labelA)} ${lastPctA}%</span>
-          ·
-          <span style="color:var(--red)">${100 - lastPctA}% ${esc(labelB)}</span>
+        <span class="kpi-k">${L('LIVE WIN PROB', '实时胜率')}</span>
+        <span class="pbp-wp-teams num">
+          <span class="pbp-wp-side is-a" title="${esc(labelA)}"><span class="pbp-wp-nm">${esc(labelA)}</span> <strong>${lastPctA}%</strong></span>
+          <span style="opacity:0.5">·</span>
+          <span class="pbp-wp-side is-b" title="${esc(labelB)}"><strong>${100 - lastPctA}%</strong> <span class="pbp-wp-nm">${esc(labelB)}</span></span>
         </span>
       </div>
       <svg viewBox="0 0 ${W} ${H}" class="pbp-wp-svg" role="img" aria-label="Win Probability Chart">
-        <line x1="8" y1="${H / 2}" x2="${W - 8}" y2="${H / 2}" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1" />
-        <line x1="${toX(720)}" y1="6" x2="${toX(720)}" y2="${H - 6}" stroke="#E2E8F0" stroke-width="1" />
-        <line x1="${toX(1440)}" y1="6" x2="${toX(1440)}" y2="${H - 6}" stroke="#E2E8F0" stroke-width="1" />
-        <line x1="${toX(2160)}" y1="6" x2="${toX(2160)}" y2="${H - 6}" stroke="#E2E8F0" stroke-width="1" />
-        <path d="${lineD}" fill="none" stroke="${dotCol}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
+        <defs>
+          <clipPath id="pbp-wp-clip-a"><rect x="0" y="0" width="${W}" height="${midY}" /></clipPath>
+          <clipPath id="pbp-wp-clip-b"><rect x="0" y="${midY}" width="${W}" height="${midY}" /></clipPath>
+        </defs>
+        <line x1="8" y1="${midY}" x2="${W - 8}" y2="${midY}" stroke="rgba(148,163,184,0.45)" stroke-dasharray="3 3" stroke-width="1" />
+        <line x1="${toX(720)}" y1="6" x2="${toX(720)}" y2="${H - 6}" stroke="rgba(148,163,184,0.22)" stroke-width="1" />
+        <line x1="${toX(1440)}" y1="6" x2="${toX(1440)}" y2="${H - 6}" stroke="rgba(148,163,184,0.22)" stroke-width="1" />
+        <line x1="${toX(2160)}" y1="6" x2="${toX(2160)}" y2="${H - 6}" stroke="rgba(148,163,184,0.22)" stroke-width="1" />
+        <path d="${areaD}" fill="rgba(59,130,246,0.18)" clip-path="url(#pbp-wp-clip-a)" />
+        <path d="${areaD}" fill="rgba(239,68,68,0.18)" clip-path="url(#pbp-wp-clip-b)" />
+        <path d="${lineD}" fill="none" stroke="#60A5FA" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#pbp-wp-clip-a)" />
+        <path d="${lineD}" fill="none" stroke="#F87171" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#pbp-wp-clip-b)" />
         <circle cx="${lx}" cy="${ly}" r="3.6" fill="${dotCol}" stroke="#FFFFFF" stroke-width="1.4" />
       </svg>
+    </div>
+  `;
+}
+
+function renderLiveTeamCompareStrip(g) {
+  const agg = (players) => players.reduce((a, p) => {
+    a.fgm += p.stats.fgm; a.fga += p.stats.fga;
+    a.tpm += p.stats.tpm; a.tpa += p.stats.tpa;
+    a.reb += p.stats.reb; a.ast += p.stats.ast;
+    a.def += p.stats.stl + p.stats.blk;
+    a.tov += p.stats.tov;
+    return a;
+  }, { fgm: 0, fga: 0, tpm: 0, tpa: 0, reb: 0, ast: 0, def: 0, tov: 0 });
+  const a = agg(g.playersA);
+  const b = agg(g.playersB);
+  const pct = (m, att) => (att ? `${((m / att) * 100).toFixed(1)}%` : '—');
+  const runHtml = g.runPts >= 6 && g.runSide
+    ? `<span class="pill ${g.runSide === 'A' ? 'pill-blue' : 'pill-red'} num" style="font-size:10.5px">🔥 ${esc(g.runSide === 'A' ? g.labelA : g.labelB)} ${g.runPts}–0 ${L('Run', '攻击波')}</span>`
+    : `<span class="sheet-sub num">${L('Lead Changes', '交替领先')}: <strong>${g.leadChanges}</strong> · ${L('Ties', '平分')}: <strong>${g.ties}</strong></span>`;
+  const row = (lbl, valA, valB) => `
+    <div class="pbp-cmp-cell">
+      <span class="pbp-cmp-lbl">${lbl}</span>
+      <div class="pbp-cmp-vals num">
+        <strong style="color:var(--blue)">${valA}</strong>
+        <span style="color:var(--subtle)">/</span>
+        <strong style="color:var(--red)">${valB}</strong>
+      </div>
+    </div>
+  `;
+  return `
+    <div class="pbp-live-compare-card" id="pbp-live-compare-mount">
+      <div class="pbp-live-compare-head">
+        <span class="kpi-k">${L('LIVE TEAM TELEMETRY', '实时球队技术对比')}</span>
+        ${runHtml}
+      </div>
+      <div class="pbp-live-compare-grid">
+        ${row('FG%', pct(a.fgm, a.fga), pct(b.fgm, b.fga))}
+        ${row('3P%', pct(a.tpm, a.tpa), pct(b.tpm, b.tpa))}
+        ${row(L('REB', '篮板'), a.reb, b.reb)}
+        ${row(L('AST', '助攻'), a.ast, b.ast)}
+        ${row(L('STL+BLK', '断+帽'), a.def, b.def)}
+        ${row(L('TOV', '失误'), a.tov, b.tov)}
+      </div>
     </div>
   `;
 }
@@ -149,27 +203,36 @@ function renderCoachTacticsForm(plan, oppPlayers, sideKey, { compact = false } =
         </select>
       </div>
 
-      <div class="pbp-tactic-group pbp-tactic-wide">
+      <div class="pbp-tactic-group">
         <label class="kpi-k" for="coach-tgt-${sideKey}">${L('DEFENSIVE FOCUS / DOUBLE-TEAM TARGET', '重点盯防 / 包夹目标')}</label>
         <select class="lab-select pbp-coach-sel" id="coach-tgt-${sideKey}" data-tactic="focusTargetId" data-side="${sideKey}">
           ${focusOptions}
         </select>
       </div>
+
+      <div class="pbp-tactic-group">
+        <span class="kpi-k">${L('SUBSTITUTION CONTROL', '换人控制权')}</span>
+        <button type="button" class="lab-btn lab-btn-sm ${plan.autoSubs !== false ? 'lab-btn-primary' : ''}" data-autosub-toggle="${sideKey}" style="justify-content:space-between;width:100%">
+          <span>${plan.autoSubs !== false ? L('Auto-Subs: ON (Smart Rotation)', '自动轮换：开启') : L('Auto-Subs: OFF (100% Manual)', '自动轮换：关闭（纯手动）')}</span>
+          <span class="pill" style="font-size:10px;background:rgba(255,255,255,0.18);color:inherit">${plan.autoSubs !== false ? 'AUTO' : 'MANUAL'}</span>
+        </button>
+      </div>
     </div>
   `;
 }
 
-function renderOnCourtPanel(g, side, sideLabel, canManualSub, subPickBenchId) {
+function renderOnCourtPanel(g, side, sideLabel, canManualSub, subPickBenchId, logoHtml = '') {
   const players = side === 'A' ? g.playersA : g.playersB;
   const onCourt = players.filter((p) => p.onCourtSlot >= 0).sort((a, b) => a.onCourtSlot - b.onCourtSlot);
   const bench = players.filter((p) => p.onCourtSlot < 0);
+  const pickedBench = canManualSub && subPickBenchId ? players.find((x) => x.id === subPickBenchId) : null;
   const accentCls = side === 'B' ? 'is-b' : 'is-a';
   const titleCol = side === 'B' ? 'var(--red)' : 'var(--blue)';
 
   return `
-    <div class="pbp-court-card ${accentCls}">
+    <div class="pbp-court-card ${accentCls}" data-court-side="${side}" data-lineup-sig="${onCourt.map((p) => `${p.onCourtSlot}:${p.id}`).join(',')}">
       <div class="pbp-court-head">
-        <strong style="color:${titleCol}">${esc(sideLabel)}</strong>
+        <strong style="color:${titleCol};display:inline-flex;align-items:center;gap:6px">${logoHtml}${esc(sideLabel)}</strong>
         <span class="sheet-sub num">${L('On Floor', '场上五人')}${subPickBenchId ? ` · <strong style="color:var(--blue)">${L('Tap a starter to swap in ⇄', '点选一名场上球员换下 ⇄')}</strong>` : ''}</span>
       </div>
       <div class="pbp-court-rows">
@@ -179,25 +242,35 @@ function renderOnCourtPanel(g, side, sideLabel, canManualSub, subPickBenchId) {
           const staCol = staminaColor(sta);
           const foulCls = p.fouls >= 5 ? 'is-crit' : p.fouls >= 4 ? 'is-warn' : '';
           const hotBadge = p.hotStreak >= 2 ? '<span title="Hot hand">🔥</span>' : '';
+          let subFitChip = '';
+          if (pickedBench) {
+            const fit = evaluateSlotPositionFit(pickedBench.inst, slotLbl);
+            subFitChip = fit.tier === 'natural'
+              ? `<span class="pill pill-green" style="font-size:9.5px;padding:1px 5px">✓ ${L('Fit', '契合')}</span>`
+              : fit.tier === 'flex'
+                ? `<span class="pill pill-gold" style="font-size:9.5px;padding:1px 5px">${L('Flex', '客串')}</span>`
+                : `<span class="pill pill-red" style="font-size:9.5px;padding:1px 5px">${L('OOP', '错位')}</span>`;
+          }
           const subTargetAttrs = canManualSub && subPickBenchId
             ? `data-sub-out-side="${side}" data-sub-out-slot="${p.onCourtSlot}" role="button" tabindex="0"`
             : '';
           return `
-            <div class="pbp-player-row ${canManualSub && subPickBenchId ? 'is-sub-target' : ''}" ${subTargetAttrs}>
+            <div class="pbp-player-row ${canManualSub && subPickBenchId ? 'is-sub-target' : ''}" data-pbp-pid="${esc(p.id)}" ${subTargetAttrs}>
               <span class="draft-slot-pos ${accentCls}">${slotLbl}</span>
-              ${renderAvatarHtml(p.player, { size: 'xs', ver: p.inst?.ver, tm: p.inst?.tm, accent: side === 'B' ? 'red' : 'blue' })}
+              ${renderAvatarHtml(p.player, { size: 'xs', ver: p.inst?.ver, tm: p.inst?.tm, accent: side === 'B' ? 'red' : 'blue', priority: true })}
               <div class="pbp-p-main">
                 <div class="pbp-p-name">
-                  <strong>${esc(playerShortName(p.player || p.nameEn))}</strong> ${hotBadge}
-                  <span class="pbp-pf-chip num ${foulCls}">${p.fouls}${L('PF', '犯')}</span>
+                  <strong>${esc(playerShortName(p.player || p.nameEn))}</strong> <span data-pbp-hot>${hotBadge}</span>
+                  <span class="pbp-pf-chip num ${foulCls}" data-pbp-pf>${p.fouls}${L('PF', '犯')}</span>
+                  ${subFitChip}
                 </div>
-                <div class="pbp-p-stat num">
+                <div class="pbp-p-stat num" data-pbp-stat>
                   ${p.stats.pts}p/${p.stats.reb}r/${p.stats.ast}a${p.stats.stl ? ` · ${p.stats.stl}s` : ''}${p.stats.blk ? ` · ${p.stats.blk}b` : ''}
                 </div>
               </div>
               <div class="pbp-sta-box" title="${L('Stamina', '体能')} ${sta}%">
-                <span class="num" style="font-size:10.5px;font-weight:800;color:${staCol}">${sta}%</span>
-                <div class="pbp-sta-track"><div class="pbp-sta-fill" style="width:${sta}%;background:${staCol}"></div></div>
+                <span class="num" data-pbp-sta-txt style="font-size:10.5px;font-weight:800;color:${staCol}">${sta}%</span>
+                <div class="pbp-sta-track"><div class="pbp-sta-fill" data-pbp-sta-bar style="width:${sta}%;background:${staCol}"></div></div>
               </div>
             </div>
           `;
@@ -212,15 +285,15 @@ function renderOnCourtPanel(g, side, sideLabel, canManualSub, subPickBenchId) {
               const sta = Math.round(b.stamina);
               const isSelected = subPickBenchId === b.id;
               return `
-                <div class="pbp-bench-pill ${isSelected ? 'is-selected' : ''} ${b.fouledOut ? 'is-out' : ''}">
+                <div class="pbp-bench-pill ${isSelected ? 'is-selected' : ''} ${b.fouledOut ? 'is-out' : ''}" data-pbp-bid="${esc(b.id)}">
                   <span class="pbp-bench-nm">
                     <strong>${esc(playerShortName(b.player || b.nameEn))}</strong>
-                    <span class="sheet-sub num">${b.pos} · ${b.stats.pts}p · ${sta}%</span>
+                    <span class="sheet-sub num" data-pbp-bstat>${b.pos} · ${b.stats.pts}p · ${sta}%</span>
                   </span>
                   ${b.fouledOut
                     ? `<span class="pill pill-red" style="font-size:9.5px">${L('6PF OUT', '六犯')}</span>`
                     : canManualSub
-                      ? `<button type="button" class="lab-btn lab-btn-sm ${isSelected ? 'lab-btn-primary' : ''}" data-sub-in-side="${side}" data-sub-in-id="${esc(b.id)}" style="padding:2px 7px;min-height:24px;font-size:11px">${isSelected ? L('Cancel', '取消') : L('Sub In ⇄', '换上 ⇄')}</button>`
+                      ? `<button type="button" class="lab-btn lab-btn-sm pbp-sub-in-btn ${isSelected ? 'lab-btn-primary' : ''}" data-sub-in-side="${side}" data-sub-in-id="${esc(b.id)}">${isSelected ? L('Cancel', '取消') : L('Sub In ⇄', '换上 ⇄')}</button>`
                       : `<span class="sheet-sub num">${b.fouls}${L('PF', '犯')}</span>`}
                 </div>
               `;
@@ -232,7 +305,7 @@ function renderOnCourtPanel(g, side, sideLabel, canManualSub, subPickBenchId) {
   `;
 }
 
-function renderPlayByPlayFeed(g, filter) {
+function renderPlayByPlayRowsHtml(g, filter) {
   const zh = isZh();
   const list = g.events.filter((ev) => {
     if (filter === 'all') return true;
@@ -240,9 +313,9 @@ function renderPlayByPlayFeed(g, filter) {
     if (filter === 'OT') return ev.q >= 5;
     if (filter.startsWith('Q')) return ev.q === Number(filter.slice(1));
     return true;
-  }).slice().reverse(); // newest play at top like ESPN/腾讯体育 live ticker!
+  }).slice().reverse();
 
-  const rowsHtml = list.slice(0, 140).map((ev, idx) => {
+  return list.slice(0, 140).map((ev, idx) => {
     const sideCls = ev.offSide === 'B' ? 'is-b' : 'is-a';
     const hlCls = ev.isHighlight ? 'is-hl' : '';
     const latestCls = idx === 0 ? 'is-latest' : '';
@@ -262,7 +335,10 @@ function renderPlayByPlayFeed(g, filter) {
       </div>
     `;
   }).join('') || `<div style="padding:20px;text-align:center;color:var(--muted)">${L('No plays match this filter yet.', '该筛选下暂无回合记录。')}</div>`;
+}
 
+function renderPlayByPlayFeed(g, filter) {
+  const rowsHtml = renderPlayByPlayRowsHtml(g, filter);
   const hasOt = g.quarter >= 5 || g.quarterScoresA.length >= 5;
   const filters = ['all', 'highlights', 'Q1', 'Q2', 'Q3', 'Q4', ...(hasOt ? ['OT'] : [])];
 
@@ -284,6 +360,62 @@ function renderPlayByPlayFeed(g, filter) {
   `;
 }
 
+function renderScoreboardHtml(g, logoHtmlA = '', logoHtmlB = '') {
+  const qCols = Math.max(4, g.quarterScoresA.length);
+  return `
+    <div class="pbp-scoreboard" id="pbp-sb-mount">
+      <div class="pbp-sb-side is-a">
+        <div class="pbp-sb-name">${logoHtmlA}<span>${esc(g.labelA)}</span> ${g.possession === 'A' && !g.finished ? '<span class="pbp-ball-dot" title="Possession">🏀</span>' : ''}</div>
+        <div class="pbp-sb-score num">${g.scoreA}</div>
+        <div class="pbp-sb-meta num">
+          <span>${L('FOULS', '犯规')} ${g.teamFoulsA}${g.teamFoulsA >= 5 ? ` <strong class="pbp-bonus-tag">${L('BONUS', '加罚')}</strong>` : ''}</span>
+          <span>${L('TO', '暂停')} ${g.timeoutsA}</span>
+        </div>
+      </div>
+
+      <div class="pbp-sb-center">
+        <div class="pbp-sb-clock-pill num">
+          <span class="pbp-sb-q">${g.finished ? L('FINAL', '终场') : qTag(g.quarter)}</span>
+          <span class="pbp-sb-time">${g.finished ? `G${g.gameNumber}` : fmtClock(g.clockSec)}</span>
+        </div>
+        <div class="pbp-linescore-wrap">
+          <table class="pbp-linescore num">
+            <thead>
+              <tr>
+                <th></th>
+                ${Array.from({ length: qCols }, (_, qi) => `<th>${qi < 4 ? `Q${qi + 1}` : `OT${qi - 3}`}</th>`).join('')}
+                <th>T</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="color:#93C5FD;font-weight:800">${L('BLU', '蓝')}</td>
+                ${Array.from({ length: qCols }, (_, qi) => `<td>${g.quarterScoresA[qi] ?? '—'}</td>`).join('')}
+                <td><strong>${g.scoreA}</strong></td>
+              </tr>
+              <tr>
+                <td style="color:#FCA5A5;font-weight:800">${L('RED', '红')}</td>
+                ${Array.from({ length: qCols }, (_, qi) => `<td>${g.quarterScoresB[qi] ?? '—'}</td>`).join('')}
+                <td><strong>${g.scoreB}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        ${renderWinProbSparklineSvg(g.timeline, g.labelA, g.labelB)}
+      </div>
+
+      <div class="pbp-sb-side is-b">
+        <div class="pbp-sb-name">${g.possession === 'B' && !g.finished ? '<span class="pbp-ball-dot" title="Possession">🏀</span>' : ''}<span>${esc(g.labelB)}</span>${logoHtmlB}</div>
+        <div class="pbp-sb-score num">${g.scoreB}</div>
+        <div class="pbp-sb-meta num">
+          <span>${L('FOULS', '犯规')} ${g.teamFoulsB}${g.teamFoulsB >= 5 ? ` <strong class="pbp-bonus-tag">${L('BONUS', '加罚')}</strong>` : ''}</span>
+          <span>${L('TO', '暂停')} ${g.timeoutsB}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderTeamBoxTable(players, label, side) {
   const titleCol = side === 'B' ? 'var(--red)' : 'var(--blue)';
   const sorted = players.slice().sort((a, b) => (b.isStarter ? 1 : 0) - (a.isStarter ? 1 : 0) || b.stats.pts - a.stats.pts);
@@ -300,9 +432,9 @@ function renderTeamBoxTable(players, label, side) {
 
   return `
     <div class="pbp-box-block">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;flex-wrap:wrap;gap:4px 8px">
         <strong style="color:${titleCol};font-size:14px">${esc(label)}</strong>
-        <span class="sheet-sub num">FG ${tot.fgm}/${tot.fga} (${fgPct}%) · 3P ${tot.tpm}/${tot.tpa} (${tpPct}%) · FT ${tot.ftm}/${tot.fta} (${ftPct}%)</span>
+        <span class="sheet-sub num pbp-box-splits">FG ${tot.fgm}/${tot.fga} (${fgPct}%) · 3P ${tot.tpm}/${tot.tpa} (${tpPct}%) · FT ${tot.ftm}/${tot.fta} (${ftPct}%)</span>
       </div>
       <div class="table-scroll">
         <table class="ed-table pbp-box-table">
@@ -388,9 +520,19 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     fitWeight = 0.28,
     seed = 20270501,
     userSide = 'A', // 'A' | 'B' | 'both' (hotseat)
+    preGameProbA = null,
+    is5v5Quick = false,
+    logoCodeA = null,
+    logoCodeB = null,
+    logoYearA = null,
+    logoYearB = null,
   } = cfg;
 
   if (!series) return;
+  const effectiveAiSide = userSide === 'both' ? null : (userSide === 'B' ? 'A' : 'B');
+  series.aiSide = effectiveAiSide;
+  const logoHtmlA = logoCodeA ? renderTeamLogoHtml(logoCodeA, { year: logoYearA, size: 'sm' }) : '';
+  const logoHtmlB = logoCodeB ? renderTeamLogoHtml(logoCodeB, { year: logoYearB, size: 'sm' }) : '';
   if (!series._uiCoachTab) series._uiCoachTab = userSide === 'B' ? 'B' : 'A';
   if (series._subPickBenchId === undefined) series._subPickBenchId = null;
   if (series._subPickSide === undefined) series._subPickSide = null;
@@ -411,9 +553,9 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       <div class="pbp-series-title">
         <span class="kpi-k" style="color:var(--gold-text)">${L('HEAD COACH LIVE BROADCAST · BEST OF 7', '主帅临场指挥 · 七场四胜文字直播')}</span>
         <div class="pbp-series-score num">
-          <span style="color:var(--blue)">${esc(labelA)} <strong>${series.winsA}</strong></span>
+          <span class="pbp-series-side is-a">${logoHtmlA}<span class="pbp-series-nm">${esc(labelA)}</span> <strong>${series.winsA}</strong></span>
           <span style="color:var(--subtle)">—</span>
-          <span style="color:var(--red)"><strong>${series.winsB}</strong> ${esc(labelB)}</span>
+          <span class="pbp-series-side is-b"><strong>${series.winsB}</strong> <span class="pbp-series-nm">${esc(labelB)}</span>${logoHtmlB}</span>
         </div>
       </div>
       <div class="pbp-games-strip">
@@ -452,13 +594,14 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
             🏆 ${esc(winName)} ${L('WINS SERIES', '夺得系列赛')} ${scoreTxt}
           </strong>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;text-align:right">
+        <div style="display:flex;align-items:center;gap:12px;text-align:right;flex-wrap:wrap;justify-content:flex-end">
           <div>
             <div class="kpi-k" style="color:#FCD34D">${L('FINALS MVP', '系列赛 MVP')}</div>
             <strong style="font-size:17px">${esc(playerDisplayName(series.seriesMvp.player))}</strong>
             <div class="num" style="font-size:12px;opacity:0.92">${series.seriesMvp.ppg}p / ${series.seriesMvp.rpg}r / ${series.seriesMvp.apg}a</div>
           </div>
           ${renderAvatarHtml(series.seriesMvp.player, { size: 'md', ver: mvpSlot?.ver ?? series.seriesMvp.ver, tm: mvpSlot?.tm || null, accent: 'gold', priority: true })}
+          ${cb?.onShareSeriesPoster ? `<button type="button" class="lab-btn lab-btn-sm" id="btn-pbp-share-champ" style="background:rgba(255,255,255,0.16);border-color:rgba(255,255,255,0.38);color:#fff">📸 ${L('Share Champion Poster', '分享总冠军海报')}</button>` : ''}
         </div>
       </div>
     `;
@@ -470,7 +613,9 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     // Build lightweight opponent player list for defensive focus dropdown
     const previewG = createLiveGameState({
       rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
-      coachA: series.coachA, coachB: series.coachB, seed: seed + nextGameNum * 131, gameNumber: nextGameNum,
+      coachA: series.coachA, coachB: series.coachB,
+      aiSide: effectiveAiSide, preGameProbA,
+      seed: seed + nextGameNum * 131, gameNumber: nextGameNum,
     });
     const oppPlayers = myCoachSide === 'A' ? previewG.playersB : previewG.playersA;
     const curPlan = myCoachSide === 'A' ? series.coachA : series.coachB;
@@ -539,56 +684,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
 
     liveDeckHtml = `
       <div class="pbp-live-arena" id="pbp-live-arena">
-        <div class="pbp-scoreboard">
-          <div class="pbp-sb-side is-a">
-            <div class="pbp-sb-name">${esc(g.labelA)} ${g.possession === 'A' && !g.finished ? '<span class="pbp-ball-dot" title="Possession">🏀</span>' : ''}</div>
-            <div class="pbp-sb-score num">${g.scoreA}</div>
-            <div class="pbp-sb-meta num">
-              <span>${L('FOULS', '犯规')} ${g.teamFoulsA}${g.teamFoulsA >= 5 ? ` <strong class="pbp-bonus-tag">${L('BONUS', '加罚')}</strong>` : ''}</span>
-              <span>${L('TO', '暂停')} ${g.timeoutsA}</span>
-            </div>
-          </div>
-
-          <div class="pbp-sb-center">
-            <div class="pbp-sb-clock-pill num">
-              <span class="pbp-sb-q">${g.finished ? L('FINAL', '终场') : qTag(g.quarter)}</span>
-              <span class="pbp-sb-time">${g.finished ? `G${g.gameNumber}` : fmtClock(g.clockSec)}</span>
-            </div>
-            <div class="pbp-linescore-wrap">
-              <table class="pbp-linescore num">
-                <thead>
-                  <tr>
-                    <th></th>
-                    ${Array.from({ length: qCols }, (_, qi) => `<th>${qi < 4 ? `Q${qi + 1}` : `OT${qi - 3}`}</th>`).join('')}
-                    <th>T</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td style="color:var(--blue);font-weight:800">${L('BLU', '蓝')}</td>
-                    ${Array.from({ length: qCols }, (_, qi) => `<td>${g.quarterScoresA[qi] ?? '—'}</td>`).join('')}
-                    <td><strong>${g.scoreA}</strong></td>
-                  </tr>
-                  <tr>
-                    <td style="color:var(--red);font-weight:800">${L('RED', '红')}</td>
-                    ${Array.from({ length: qCols }, (_, qi) => `<td>${g.quarterScoresB[qi] ?? '—'}</td>`).join('')}
-                    <td><strong>${g.scoreB}</strong></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            ${renderWinProbSparklineSvg(g.timeline, g.labelA, g.labelB)}
-          </div>
-
-          <div class="pbp-sb-side is-b">
-            <div class="pbp-sb-name">${g.possession === 'B' && !g.finished ? '<span class="pbp-ball-dot" title="Possession">🏀</span>' : ''} ${esc(g.labelB)}</div>
-            <div class="pbp-sb-score num">${g.scoreB}</div>
-            <div class="pbp-sb-meta num">
-              <span>${L('FOULS', '犯规')} ${g.teamFoulsB}${g.teamFoulsB >= 5 ? ` <strong class="pbp-bonus-tag">${L('BONUS', '加罚')}</strong>` : ''}</span>
-              <span>${L('TO', '暂停')} ${g.timeoutsB}</span>
-            </div>
-          </div>
-        </div>
+        ${renderScoreboardHtml(g, logoHtmlA, logoHtmlB)}
 
         <div class="pbp-controls-strip">
           ${isLivePlayable ? `
@@ -620,7 +716,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
                 <span class="pill pill-gold">🏆 ${L(`G${g.gameNumber} MVP`, `G${g.gameNumber} 最佳`)}: ${esc(playerShortName(mvpObj.player))} (${mvpObj.stats.pts}p/${mvpObj.stats.reb}r/${mvpObj.stats.ast}a)</span>
               ` : ''}
               <button type="button" class="lab-btn lab-btn-sm ${series.showBoxScore ? 'lab-btn-primary' : ''}" id="btn-pbp-boxtoggle">
-                📊 ${series.showBoxScore ? L('Hide Box Score', '收起技术统计') : L('Full 8-Man Box Score', '查看全场 8 人数据')}
+                📊 ${series.showBoxScore ? L('Hide Box Score', '收起技术统计') : is5v5Quick ? L('Full Box Score', '查看全场技术统计') : L('Full 8-Man Box Score', '查看全场 8 人数据')}
               </button>
             </div>
             <div class="pbp-ctrl-right">
@@ -656,12 +752,13 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
         ` : ''}
 
         <div class="pbp-stage-grid">
-          <div class="pbp-courts-col">
-            ${renderOnCourtPanel(g, 'A', g.labelA, isLivePlayable && (userSide === 'A' || userSide === 'both'), series._subPickSide === 'A' ? series._subPickBenchId : null)}
-            ${renderOnCourtPanel(g, 'B', g.labelB, isLivePlayable && (userSide === 'B' || userSide === 'both'), series._subPickSide === 'B' ? series._subPickBenchId : null)}
+          <div class="pbp-courts-col" id="pbp-courts-mount">
+            ${renderOnCourtPanel(g, 'A', g.labelA, isLivePlayable && (userSide === 'A' || userSide === 'both'), series._subPickSide === 'A' ? series._subPickBenchId : null, logoHtmlA)}
+            ${renderOnCourtPanel(g, 'B', g.labelB, isLivePlayable && (userSide === 'B' || userSide === 'both'), series._subPickSide === 'B' ? series._subPickBenchId : null, logoHtmlB)}
           </div>
           <div class="pbp-feed-col">
             ${renderPlayByPlayFeed(g, series.filter || 'all')}
+            ${renderLiveTeamCompareStrip(g)}
           </div>
         </div>
 
@@ -684,6 +781,11 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     `;
   }
 
+  // Preserve PBP feed reading position across full re-renders if user scrolled down!
+  const prevScrollEl = mountEl.querySelector('#pbp-feed-scroll');
+  const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+  const prevScrollHeight = prevScrollEl ? prevScrollEl.scrollHeight : 0;
+
   mountEl.innerHTML = `
     <div class="pbp-studio-shell">
       ${seriesScoreHtml}
@@ -693,10 +795,107 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     </div>
   `;
 
+  if (prevScrollTop > 24) {
+    const nextScrollEl = mountEl.querySelector('#pbp-feed-scroll');
+    if (nextScrollEl) {
+      nextScrollEl.scrollTop = prevScrollTop + Math.max(0, nextScrollEl.scrollHeight - prevScrollHeight);
+    }
+  }
+
   /* ===================================================
-     INTERACTIVE EVENT WIRING & LIVE TIMER LOOP
+     INTERACTIVE EVENT WIRING & INCREMENTAL LIVE TICK LOOP
      =================================================== */
   const repaintStudio = () => renderCoachBroadcastStudio(mountEl, cfg, cb);
+
+  // Seamless in-place DOM patch during live playback ticks:
+  // Zero avatar re-fetch/flicker, preserves user feed scrollTop when reading older plays!
+  const patchLiveTickInPlace = (g) => {
+    const sbMount = mountEl.querySelector('#pbp-sb-mount');
+    if (sbMount) sbMount.outerHTML = renderScoreboardHtml(g, logoHtmlA, logoHtmlB);
+
+    const feedEl = mountEl.querySelector('#pbp-feed-scroll');
+    if (feedEl) {
+      const st = feedEl.scrollTop;
+      const sh = feedEl.scrollHeight;
+      feedEl.innerHTML = renderPlayByPlayRowsHtml(g, series.filter || 'all');
+      if (st > 24) {
+        feedEl.scrollTop = st + Math.max(0, feedEl.scrollHeight - sh);
+      }
+    }
+
+    const cmpMount = mountEl.querySelector('#pbp-live-compare-mount');
+    if (cmpMount) cmpMount.outerHTML = renderLiveTeamCompareStrip(g);
+
+    // Patch on-court player stats/stamina/fouls in place unless a substitution changed who's on the floor!
+    let lineupChanged = false;
+    for (const side of ['A', 'B']) {
+      const card = mountEl.querySelector(`.pbp-court-card[data-court-side="${side}"]`);
+      const players = side === 'A' ? g.playersA : g.playersB;
+      const onCourt = players.filter((p) => p.onCourtSlot >= 0).sort((a, b) => a.onCourtSlot - b.onCourtSlot);
+      const sig = onCourt.map((p) => `${p.onCourtSlot}:${p.id}`).join(',');
+      if (!card || card.dataset.lineupSig !== sig) {
+        lineupChanged = true;
+        break;
+      }
+      for (const p of onCourt) {
+        const row = card.querySelector(`[data-pbp-pid="${p.id}"]`);
+        if (!row) { lineupChanged = true; break; }
+        const sta = Math.round(p.stamina);
+        const staCol = staminaColor(sta);
+        const statEl = row.querySelector('[data-pbp-stat]');
+        if (statEl) statEl.textContent = `${p.stats.pts}p/${p.stats.reb}r/${p.stats.ast}a${p.stats.stl ? ` · ${p.stats.stl}s` : ''}${p.stats.blk ? ` · ${p.stats.blk}b` : ''}`;
+        const pfEl = row.querySelector('[data-pbp-pf]');
+        if (pfEl) {
+          pfEl.textContent = `${p.fouls}${L('PF', '犯')}`;
+          pfEl.classList.toggle('is-crit', p.fouls >= 5);
+          pfEl.classList.toggle('is-warn', p.fouls === 4);
+        }
+        const hotEl = row.querySelector('[data-pbp-hot]');
+        if (hotEl) hotEl.textContent = p.hotStreak >= 2 ? '🔥' : '';
+        const staTxt = row.querySelector('[data-pbp-sta-txt]');
+        if (staTxt) { staTxt.textContent = `${sta}%`; staTxt.style.color = staCol; }
+        const staBar = row.querySelector('[data-pbp-sta-bar]');
+        if (staBar) { staBar.style.width = `${sta}%`; staBar.style.background = staCol; }
+      }
+      for (const b of players.filter((p) => p.onCourtSlot < 0)) {
+        const bRow = card.querySelector(`[data-pbp-bid="${b.id}"] [data-pbp-bstat]`);
+        if (bRow) bRow.textContent = `${b.pos} · ${b.stats.pts}p · ${Math.round(b.stamina)}%`;
+      }
+    }
+
+    if (lineupChanged) {
+      repaintStudio();
+      return;
+    }
+
+    // Update live timeout count label on Timeout button
+    const toBtn = mountEl.querySelector('#btn-pbp-timeout');
+    if (toBtn && !series.huddleOpen) {
+      const myTo = myCoachSide === 'A' ? g.timeoutsA : g.timeoutsB;
+      toBtn.disabled = myTo <= 0;
+      toBtn.textContent = `⏱ ${L(`Timeout & Coach (${myTo})`, `叫暂停调整战术 (${myTo})`)}`;
+    }
+
+    // If Box Score is currently open, keep it synced cleanly
+    if (series.showBoxScore) {
+      const boxMount = mountEl.querySelector('#pbp-boxscore-panel');
+      if (boxMount) {
+        boxMount.innerHTML = `
+          <div class="pbp-hustle-strip num">
+            <span>${L('Paint Pts', '内线得分')}: <strong style="color:var(--blue)">${g.teamStatsA.paintPts}</strong>–<strong style="color:var(--red)">${g.teamStatsB.paintPts}</strong></span>
+            <span>${L('Fastbreak', '快攻得分')}: <strong style="color:var(--blue)">${g.teamStatsA.fbPts}</strong>–<strong style="color:var(--red)">${g.teamStatsB.fbPts}</strong></span>
+            <span>${L('2nd Chance', '二次进攻')}: <strong style="color:var(--blue)">${g.teamStatsA.secondChancePts}</strong>–<strong style="color:var(--red)">${g.teamStatsB.secondChancePts}</strong></span>
+            <span>${L('Bench Pts', '替补得分')}: <strong style="color:var(--blue)">${g.teamStatsA.benchPts}</strong>–<strong style="color:var(--red)">${g.teamStatsB.benchPts}</strong></span>
+            <span>${L('Lead Changes', '交替领先')}: <strong>${g.leadChanges}</strong></span>
+          </div>
+          <div class="pbp-box-grid">
+            ${renderTeamBoxTable(g.playersA, g.labelA, 'A')}
+            ${renderTeamBoxTable(g.playersB, g.labelB, 'B')}
+          </div>
+        `;
+      }
+    }
+  };
 
   const startLiveLoop = () => {
     stopBroadcastPlayback();
@@ -722,8 +921,10 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
         series.playing = false;
         recordCompletedSeriesGame(series, series.activeGame);
         cb?.onSeriesUpdated?.(series);
+        repaintStudio();
+      } else {
+        patchLiveTickInPlace(series.activeGame);
       }
-      repaintStudio();
     }, series.speedMs || 450);
   };
 
@@ -770,11 +971,30 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     })
   );
 
+  // Auto-Subs ON / OFF toggle (100% manual control option for head coaches!)
+  mountEl.querySelectorAll('[data-autosub-toggle]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const side = btn.dataset.autosubToggle;
+      const targetPlan = side === 'B' ? series.coachB : series.coachA;
+      targetPlan.autoSubs = !(targetPlan.autoSubs !== false);
+      if (series.activeGame && !series.activeGame.finished) {
+        applyCoachPlanUpdate(series.activeGame, side, { autoSubs: targetPlan.autoSubs }, { announce: true });
+      }
+      repaintStudio();
+    })
+  );
+
+  // Share Series Champion Poster CTA
+  mountEl.querySelector('#btn-pbp-share-champ')?.addEventListener('click', () => {
+    cb?.onShareSeriesPoster?.(series);
+  });
+
   // Locker Room: Tip-Off Live Play-by-Play Game N
   mountEl.querySelector('#btn-pbp-tipoff')?.addEventListener('click', () => {
     const g = createLiveGameState({
       rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
       coachA: series.coachA, coachB: series.coachB,
+      aiSide: effectiveAiSide, preGameProbA,
       seed: (seed + nextGameNum * 7919) >>> 0,
       gameNumber: nextGameNum,
     });
@@ -795,6 +1015,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     const g = createLiveGameState({
       rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
       coachA: series.coachA, coachB: series.coachB,
+      aiSide: effectiveAiSide, preGameProbA,
       seed: (seed + nextGameNum * 7919) >>> 0,
       gameNumber: nextGameNum,
     });
@@ -816,6 +1037,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       const g = createLiveGameState({
         rosterA, rosterB, labelA, labelB, byId, ruleset, fitWeight,
         coachA: series.coachA, coachB: series.coachB,
+        aiSide: effectiveAiSide, preGameProbA,
         seed: (seed + gn * 7919) >>> 0,
         gameNumber: gn,
       });
@@ -966,7 +1188,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   // Series Complete -> Play New Best-of-7 Series
   mountEl.querySelector('#btn-pbp-new-series')?.addEventListener('click', () => {
     stopBroadcastPlayback();
-    const fresh = createCoachSeriesState({ coachA: series.coachA, coachB: series.coachB });
+    const fresh = createCoachSeriesState({ coachA: series.coachA, coachB: series.coachB, aiSide: effectiveAiSide });
     Object.assign(series, fresh);
     repaintStudio();
   });

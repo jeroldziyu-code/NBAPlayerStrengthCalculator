@@ -17,6 +17,7 @@ import {
 } from './sim5v5.js';
 import { renderCourt8ManSVG, renderRadarSVG } from './charts.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import { createCoachSeriesState } from './pbpEngine.js';
 import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broadcast.js';
 import {
@@ -228,7 +229,7 @@ function renderMatchupMode(container, state, cb) {
     const capPct = sim.cap > 0 ? Math.min(100, (ev.totalPsi / sim.cap) * 100) : Math.min(100, (ev.totalPsi / 640) * 100);
     const capText = sim.cap > 0
       ? `${ev.totalPsi.toFixed(1)} / ${sim.cap} PSI ${L('Cap', '帽')} ${ev.overCap ? L('· OVER CAP!', '· 超帽！') : `(${L(`${(sim.cap - ev.totalPsi).toFixed(1)} left`, `余 ${(sim.cap - ev.totalPsi).toFixed(1)}`)})`}`
-      : `${L('8-Man PSI', '8人总 PSI')}: ${ev.totalPsi.toFixed(1)} (${L('Bench', '替补')} ${ev.benchRating.toFixed(0)})`;
+      : `${L('8-Man PSI', '8人总 PSI')}: ${ev.totalPsi.toFixed(1)} <span style="white-space:nowrap">(${L('Bench', '替补')} ${ev.benchRating.toFixed(0)})</span>`;
 
     const renderRow = (idx) => {
       const slot = SLOTS_8MAN[idx];
@@ -545,6 +546,7 @@ function renderMatchupMode(container, state, cb) {
       fitWeight: 0.28,
       seed: sim.broadcastSeed || 20270501,
       userSide: 'A',
+      preGameProbA: odds?.pNeutralA ?? null,
     }, {
       showToast: cb.showToast,
     });
@@ -755,8 +757,9 @@ function renderBracketMode(container, state, cb) {
           ${br.finalsMvp ? renderAvatarHtml(br.finalsMvp.player, { size: 'lg', ver: br.finalsMvp.ver, accent: 'gold', priority: true }) : ''}
           <div>
             <div class="kpi-label" style="color:var(--nba-gold)">🏆 ${L('Simulated NBA Playoff Champion', '模拟季后赛总冠军')}</div>
-            <div style="font-family:var(--font-display);font-size:28px;font-weight:800;line-height:1.1;margin-top:2px">
-              ${esc(br.champion.team.fullName || br.champion.team.name)}
+            <div style="font-family:var(--font-display);font-size:28px;font-weight:800;line-height:1.1;margin-top:2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${br.champion.team.tm ? renderTeamLogoHtml(br.champion.team.tm, { year: br.champion.team.year || (sim.leagueSource === 'year' ? sim.leagueYear : null), size: 'md' }) : ''}
+              <span>${esc(br.champion.team.fullName || br.champion.team.name)}</span>
               <span style="font-size:15px;color:var(--text-muted);font-family:var(--font-mono)">(${L('Seed', '种子')} #${br.champion.seed})</span>
             </div>
             ${
@@ -793,14 +796,17 @@ function renderBracketMode(container, state, cb) {
       : a && b
         ? L('Ready', '待开打')
         : L('TBD', '待定');
+    const yrCtx = sim.leagueSource === 'year' ? sim.leagueYear : null;
+    const logoA = a?.team?.tm ? renderTeamLogoHtml(a.team.tm, { year: a.team.year || yrCtx, size: 'xs' }) : '';
+    const logoB = b?.team?.tm ? renderTeamLogoHtml(b.team.tm, { year: b.team.year || yrCtx, size: 'xs' }) : '';
     return `
       <div class="bracket-match ${confCls}">
         <div class="bracket-team ${winA ? 'winner' : ''}">
-          <span title="${a ? esc(a.team.name) : 'TBD'}">${a ? `<span class="num" style="opacity:0.65">#${a.seed}</span> ${esc(a.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
+          <span class="team-pill-inline" title="${a ? esc(a.team.name) : 'TBD'}">${a ? `<span class="num" style="opacity:0.65">#${a.seed}</span>${logoA}<span>${esc(a.team.name)}</span>` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
           <strong class="num">${res ? res.wA : '–'}</strong>
         </div>
         <div class="bracket-team ${winB ? 'winner' : ''}">
-          <span title="${b ? esc(b.team.name) : 'TBD'}">${b ? `<span class="num" style="opacity:0.65">#${b.seed}</span> ${esc(b.team.name)}` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
+          <span class="team-pill-inline" title="${b ? esc(b.team.name) : 'TBD'}">${b ? `<span class="num" style="opacity:0.65">#${b.seed}</span>${logoB}<span>${esc(b.team.name)}</span>` : '<span style="color:var(--text-subtle)">TBD</span>'}</span>
           <strong class="num">${res ? res.wB : '–'}</strong>
         </div>
         <div class="bracket-match-foot">
@@ -877,8 +883,8 @@ function renderBracketMode(container, state, cb) {
             const top2 = ev.starters.filter(Boolean).sort((a, b) => b.pkScore - a.pkScore).slice(0, 2);
             return `
               <div class="league-team-card ${tm.conf === 'W' ? 'conf-w' : ''} ${tm.custom ? 'is-custom' : ''}" data-tidx="${i}">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px">
-                  <strong style="font-size:12.5px">${esc(tm.name)}</strong>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                  <strong class="team-pill-inline" style="font-size:12.5px">${tm.tm ? renderTeamLogoHtml(tm.tm, { year: tm.year || (sim.leagueSource === 'year' ? sim.leagueYear : null), size: 'xs' }) : ''}<span>${esc(tm.name)}</span></strong>
                   <span class="num" style="font-size:11.5px;font-weight:800;color:var(--nba-blue)">${ev.powerRating.toFixed(1)}</span>
                 </div>
                 <div class="brand-meta" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -957,7 +963,7 @@ function renderLeagueMCTable(mcRows) {
                 (r, idx) => `
               <tr>
                 <td class="num"><strong>#${idx + 1}</strong></td>
-                <td><strong>${esc(r.team.name)}</strong> ${r.team.custom ? `<span class="tag tag-prov">${L('CUSTOM', '自定义')}</span>` : ''}</td>
+                <td><span class="team-pill-inline">${r.team.tm ? renderTeamLogoHtml(r.team.tm, { year: r.team.year || null, size: 'xs' }) : ''}<strong>${esc(r.team.name)}</strong></span> ${r.team.custom ? `<span class="tag tag-prov">${L('CUSTOM', '自定义')}</span>` : ''}</td>
                 <td class="r num">${r.avgWins.toFixed(1)}–${(82 - r.avgWins).toFixed(1)}</td>
                 <td class="r num">${r.powerPO.toFixed(1)}</td>
                 <td class="r num">${r.finalsPct.toFixed(1)}%</td>
@@ -1031,7 +1037,7 @@ function renderSeasonMode(container, state, cb) {
                   (r, i) => `
                 <tr class="lg-stand-row" data-tidx="${r.teamIdx}" style="cursor:pointer;${i + 1 === cutLine ? 'border-bottom:2px solid var(--nba-blue)' : ''};${r.team.custom ? 'background:var(--nba-gold-soft)' : ''}">
                   <td class="num"><strong>${r.seed}</strong></td>
-                  <td><strong>${esc(r.team.name)}</strong> ${r.team.custom ? `<span class="tag tag-prov">${L('CUSTOM', '改')}</span>` : ''}</td>
+                  <td><span class="team-pill-inline">${r.team.tm ? renderTeamLogoHtml(r.team.tm, { year: r.team.year || (sim.leagueSource === 'year' ? sim.leagueYear : null), size: 'xs' }) : ''}<strong>${esc(r.team.name)}</strong></span> ${r.team.custom ? `<span class="tag tag-prov">${L('CUSTOM', '改')}</span>` : ''}</td>
                   <td class="r num"><strong>${r.w}–${r.l}</strong></td>
                   <td class="r num">${(r.winPct * 100).toFixed(1)}%</td>
                   <td class="r num" style="color:${r.diff >= 0 ? 'var(--green)' : 'var(--nba-red)'};font-weight:700">${r.diff >= 0 ? '+' : ''}${r.diff.toFixed(1)}</td>
@@ -1066,8 +1072,8 @@ function renderSeasonMode(container, state, cb) {
               const top2 = ev.starters.filter(Boolean).sort((a, b) => b.pkScore - a.pkScore).slice(0, 2);
               return `
                 <div class="league-team-card ${tm.conf === 'W' ? 'conf-w' : ''} ${tm.custom ? 'is-custom' : ''}" data-tidx="${i}">
-                  <div style="display:flex;justify-content:space-between;align-items:baseline">
-                    <strong style="font-size:12.5px">${esc(tm.name)}</strong>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                    <strong class="team-pill-inline" style="font-size:12.5px">${tm.tm ? renderTeamLogoHtml(tm.tm, { year: tm.year || (sim.leagueSource === 'year' ? sim.leagueYear : null), size: 'xs' }) : ''}<span>${esc(tm.name)}</span></strong>
                     <span class="num" style="font-size:11.5px;font-weight:800;color:var(--nba-blue)">${ev.powerRating.toFixed(1)}</span>
                   </div>
                   <div class="brand-meta" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">

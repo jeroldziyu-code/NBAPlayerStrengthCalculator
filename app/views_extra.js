@@ -11,6 +11,7 @@ import {
   computeH2HVerdict,
 } from './engine.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderFranchiseLineageLogosHtml, renderTeamLogoHtml } from './teamLogos.js';
 import {
   DECADES_ZH,
   L,
@@ -212,7 +213,7 @@ export function renderFranchisesView(container, state, cb) {
           <span class="fr-conf-label is-east">${L('EAST', '东部')}</span>
           <div class="fr-pill-grid">
             ${eastFr
-              .map((f) => `<button type="button" class="fr-pill is-east ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${f.id}</button>`)
+              .map((f) => `<button type="button" class="fr-pill is-east ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${renderTeamLogoHtml(f.id, { size: 'xs' })}<span>${f.id}</span></button>`)
               .join('')}
           </div>
         </div>
@@ -220,7 +221,7 @@ export function renderFranchisesView(container, state, cb) {
           <span class="fr-conf-label is-west">${L('WEST', '西部')}</span>
           <div class="fr-pill-grid">
             ${westFr
-              .map((f) => `<button type="button" class="fr-pill is-west ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${f.id}</button>`)
+              .map((f) => `<button type="button" class="fr-pill is-west ${f.id === frInfo.id ? 'active' : ''}" data-frid="${f.id}" title="${esc(franchiseDisplayName(f))} (${esc(f.lineage)})">${renderTeamLogoHtml(f.id, { size: 'xs' })}<span>${f.id}</span></button>`)
               .join('')}
           </div>
         </div>
@@ -233,8 +234,13 @@ export function renderFranchisesView(container, state, cb) {
         </div>
       </div>
 
-      <div class="section-head">
-        <h3>${esc(frName)} ${L('Mt. Rushmore (Top 4 Franchise Legends)', '队史总统山（队史四大传奇）')}</h3>
+      <div class="section-head" style="align-items:flex-end">
+        <div>
+          <div class="fr-hero-lineage">
+            ${renderFranchiseLineageLogosHtml(frInfo.id, { size: 'md', max: 4, showLabels: true })}
+          </div>
+          <h3>${esc(frName)} ${L('Mt. Rushmore (Top 4 Franchise Legends)', '队史总统山（队史四大传奇）')}</h3>
+        </div>
         <span class="brand-meta">${L('Lineage', '队史沿革')}: ${esc(frInfo.lineage)}</span>
       </div>
       <div class="rushmore-grid">

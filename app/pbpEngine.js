@@ -16,7 +16,7 @@
  *  - Full bilingual English & Chinese broadcast play-by-play narration
  */
 
-import { SLOTS_5V5, SLOTS_8MAN, RULESETS, evaluateSlotPositionFit, resolvePlayerInstance } from './sim5v5.js';
+import { SLOTS_5V5, SLOTS_8MAN, RULESETS, evaluateSlotPositionFit, pickPrimarySlotIndex, resolvePlayerInstance } from './sim5v5.js';
 import { L, playerDisplayName, playerShortName } from './i18n.js';
 import { evaluateLineupFit5v5, seededRng } from './fitEngine.js';
 
@@ -196,6 +196,7 @@ export function createDefaultCoachPlan() {
     pace: 'normal',
     rotation: 'balanced',
     focusTargetId: 'auto', // 'auto' or specific opponent player ID
+    autoSubs: true,
   };
 }
 
@@ -234,10 +235,11 @@ export function buildSyntheticBenchFor5v5(side) {
     rings: 0,
     fmvps: 0,
   });
+  const isA = side === 'A';
   return [
-    mk('g', L('Sixth-Man Combo Guard', '第六人双能卫'), 'PG-SG', [0.8, 0.5, 0.9, 0.7, -0.2], 12.8, 3.1, 4.4, 1.4),
-    mk('w', L('3&D Reserve Wing', '3D 替补侧翼'), 'SG-SF', [0.5, 1.0, 0.2, 0.6, 0.3], 10.6, 4.4, 2.0, 2.2),
-    mk('b', L('Energy Rim Big', '活力护框内线'), 'PF-C', [0.4, 1.1, -0.1, 0.5, 1.3], 9.8, 7.6, 1.4, 1.8),
+    mk('g', isA ? L('Blue 6th', '蓝队第六人') : L('Red 6th', '红队第六人'), 'PG-SG', [0.8, 0.5, 0.9, 0.7, -0.2], 12.8, 3.1, 4.4, 1.4),
+    mk('w', isA ? L('Blue 3&D', '蓝队 3D 侧翼') : L('Red 3&D', '红队 3D 侧翼'), 'SG-SF', [0.5, 1.0, 0.2, 0.6, 0.3], 10.6, 4.4, 2.0, 2.2),
+    mk('b', isA ? L('Blue Big', '蓝队护框中锋') : L('Red Big', '红队护框中锋'), 'PF-C', [0.4, 1.1, -0.1, 0.5, 1.3], 9.8, 7.6, 1.4, 1.8),
   ];
 }
 
@@ -249,14 +251,14 @@ const NON_3PT_BIGS = new Set([
   'onealsh01', 'chambwi01', 'abdulka01', 'olajuha01', 'russebi01', 'wallabe01',
   'goberru01', 'howardw01', 'rodmade01', 'barklch01', 'robinda01', 'ewingpa01',
   'mournal01', 'mutomdi01', 'adebaba01', 'sabondo01', 'gasolpa01', 'webbech01',
-  'griffbl01', 'stoudam01', 'mcgeeja01', 'deandjo01', 'capelca01', 'allenja01',
-  'claxtni01', 'kempSh01', 'kempsh01', 'malonmo01', 'mchaleke01', 'mchalke01',
+  'griffbl01', 'stoudam01', 'mcgeeja01', 'jordade01', 'capelca01', 'allenja01',
+  'claxtni01', 'kempsh01', 'malonmo01', 'mchalke01', 'pachuza01',
 ]);
 
 const ELITE_3PT_BIGS = {
   nowitdi01: 2000, jokicni01: 2017, townska01: 2017, porzikr01: 2016, wembavi01: 2024,
   loveke01: 2011, boshch01: 2013, lopezbr01: 2017, horfoal01: 2016, holmgch01: 2024,
-  turnemy01: 2018, jackja02: 2019, markkla01: 2018, rashewa01: 2000, wallara01: 2000,
+  turnemy01: 2018, jacksja02: 2019, markkla01: 2018, wallara01: 2000,
   horryro01: 1995, kukocto01: 1995, gasolma01: 2017, ibakase01: 2015,
 };
 
@@ -274,23 +276,28 @@ function buildPbpPlayer(inst, rosterIdx, side, byId, rulesetId) {
   const apg = Number(inst.apg || 3);
 
   // Determine authentic 3PT gravity (0..1)
+  // Guard pure rim centers (e.g. Zaza Pachulia) from falsely qualifying as modern stretch-5s!
   const isNon3Big = NON_3PT_BIGS.has(pid);
   const stretchMinYr = ELITE_3PT_BIGS[pid];
-  const isStretchBig = !isNon3Big && ((stretchMinYr !== undefined && yr >= stretchMinYr) || (isBig && yr >= 2016 && rts >= 2.5 && reb < 1.6));
+  const isStretchBig = !isNon3Big && (
+    (stretchMinYr !== undefined && yr >= stretchMinYr) ||
+    (!isPureC && isBig && yr >= 2016 && ppg >= 12.0 && rts >= 2.2 && reb < 1.55) ||
+    (isPureC && yr >= 2016 && ppg >= 15.0 && apg >= 2.5 && rts >= 2.5 && reb < 1.60)
+  );
   let grav3;
   if (yr < 1980) {
     grav3 = rulesetId === 'pace2020s' && !isBig ? clamp(0.24 + Math.max(0, rts) * 0.04, 0.14, 0.45) : 0.0;
   } else if (isBig) {
     if (isStretchBig) grav3 = clamp(0.55 + Math.min(0.28, Math.max(0, rts) * 0.032), 0.52, 0.85);
-    else if (isNon3Big) grav3 = isPureC ? 0.02 : clamp(0.10 + (yr >= 2015 ? 0.10 : 0), 0.04, 0.22);
-    else grav3 = isPureC ? 0.06 : clamp(0.22 + (yr >= 2012 ? 0.18 : 0) + rts * 0.02, 0.06, 0.52);
+    else if (isNon3Big || isPureC) grav3 = isPureC ? 0.02 : clamp(0.10 + (yr >= 2015 ? 0.10 : 0), 0.04, 0.22);
+    else grav3 = clamp(0.22 + (yr >= 2012 ? 0.18 : 0) + rts * 0.02, 0.06, 0.52);
   } else {
     const eraBase = yr >= 2014 ? 0.52 : yr >= 1995 ? 0.36 : 0.22;
     grav3 = clamp(eraBase + rts * 0.052 + (rts >= 5.5 && yr >= 2005 ? 0.12 : 0), 0.10, 0.98);
   }
 
   // Shot-zone mix (pRim, pMid, p3pt) summing to 1.0
-  let p3 = grav3 <= 0.05 ? 0.0 : clamp(grav3 * (yr >= 2015 ? 0.56 : yr >= 1996 ? 0.38 : 0.20), 0.0, 0.58);
+  let p3 = grav3 <= 0.05 ? 0.0 : clamp(grav3 * (yr >= 2015 ? 0.56 : yr >= 1996 ? 0.44 : 0.22), 0.0, 0.58);
   if (rulesetId === 'pace2020s' && p3 > 0) p3 = clamp(p3 * 1.18, 0.05, 0.62);
   if (rulesetId === 'physical90s') p3 *= 0.72;
   let pRim = isPureC ? clamp(0.72 - p3 * 0.65, 0.32, 0.84)
@@ -301,12 +308,12 @@ function buildPbpPlayer(inst, rosterIdx, side, byId, rulesetId) {
   p3 /= zSum; pRim /= zSum; pMid /= zSum;
 
   // Baseline zone shooting accuracy anchored to true rTS% & era
-  // Calibrated so realistic NBA playoff teams shoot ~45-48% FG, ~35-39% 3PT, ~102-112 PPG!
+  // Calibrated so realistic NBA playoff teams shoot ~45-48% FG, ~34-40% 3PT, ~102-112 PPG!
   const rtsBoost = clamp(rts * 0.0072, -0.048, 0.072);
   const scrLift = clamp(scr * 0.0085, -0.018, 0.032);
-  const fgRim = clamp(0.640 + rtsBoost * 0.80 + (isBig ? 0.025 : 0) + scrLift * 0.45, 0.50, 0.77);
-  const fgMid = clamp(0.458 + rtsBoost * 0.75 + scrLift * 0.85 + (yr < 2002 && !isBig ? 0.028 : 0), 0.34, 0.57);
-  const fg3pt = p3 <= 0.01 ? 0.22 : clamp(0.354 + rtsBoost * 0.58 + (grav3 - 0.52) * 0.068, 0.27, 0.445);
+  const fgRim = clamp(0.596 + rtsBoost * 0.78 + (isBig ? 0.024 : 0) + scrLift * 0.42, 0.46, 0.73);
+  const fgMid = clamp(0.418 + rtsBoost * 0.72 + scrLift * 0.80 + (yr < 2002 && !isBig ? 0.024 : 0), 0.31, 0.53);
+  const fg3pt = p3 <= 0.01 ? 0.22 : clamp(0.342 + rtsBoost * 0.52 + (grav3 - 0.52) * 0.058, 0.26, 0.415);
 
   // Authentic Free-Throw % (separates Shaq/Wilt/Wallace/Gobert from Curry/Dirk/MJ!)
   let ftPct;
@@ -324,8 +331,8 @@ function buildPbpPlayer(inst, rosterIdx, side, byId, rulesetId) {
   const usageWt = clamp(0.68 + Math.max(-0.5, scr) * 0.20 + Math.max(0, (ppg - 10) * 0.022) + Math.max(0, ply) * 0.04, 0.52, 1.82);
   // Playmaking weight (ball-handling / assist likelihood)
   const playWt = clamp(0.32 + Math.max(-0.2, ply) * 0.40 + apg * 0.085, 0.14, 2.20);
-  // Foul-drawing rate (calibrated to ~20-25 team FTA/game; Shaq ~9-11 FTA/game)
-  const ftr = clamp(0.082 + (isBig && !isStretchBig ? 0.030 : 0) + Math.max(0, scr - 1.2) * 0.016 + (ppg >= 26 ? 0.014 : 0), 0.045, 0.195);
+  // Foul-drawing rate (calibrated to ~18-23 team FTA/game; Shaq ~9-11 FTA/game)
+  const ftr = clamp(0.072 + (isBig && !isStretchBig ? 0.026 : 0) + Math.max(0, scr - 1.2) * 0.015 + (ppg >= 26 ? 0.012 : 0), 0.042, 0.175);
   // Defensive rating components
   const perimDef = clamp(def + (isPureC ? -0.55 : 0), -2.5, 4.0);
   const rimDef = clamp(def + (isPureC ? 0.85 : isBig ? 0.40 : -0.75), -2.5, 4.5);
@@ -365,6 +372,7 @@ function buildPbpPlayer(inst, rosterIdx, side, byId, rulesetId) {
     fouls: 0,
     fouledOut: false,
     onCourtSlot: rosterIdx < 5 ? rosterIdx : -1, // 0..4 when on court, -1 on bench
+    manualLockUntilPoss: 0, // locks human manual subs on court for >=14 possessions
     hotStreak: 0, // consecutive makes (+1..+3) or misses (-1..-3)
     secPlayed: 0,
     stats: {
@@ -386,6 +394,7 @@ function qLabelZh(q) { return q <= 4 ? `第${q}节` : `加时${q - 4}`; }
 
 function pName(p, zh = false) {
   if (!p) return '';
+  if (p.inst?.isSyntheticBench) return p.nameEn || '';
   if (zh) return playerShortName(p.player || p.nameEn);
   // Crisp broadcast last name / short name for English
   const full = p.nameEn || '';
@@ -430,6 +439,8 @@ export function createLiveGameState({
   fitWeight = 0.28,
   coachA = null,
   coachB = null,
+  aiSide = 'B',
+  preGameProbA = null,
   seed = 20270501,
   gameNumber = 1,
 }) {
@@ -504,10 +515,12 @@ export function createLiveGameState({
     playersB,
     coachA: planA,
     coachB: planB,
+    aiSide: aiSide === 'A' || aiSide === 'B' ? aiSide : null,
+    preGameProbA: typeof preGameProbA === 'number' && Number.isFinite(preGameProbA) ? clamp(preGameProbA, 0.05, 0.95) : null,
     baseFitA: evalA5,
     baseFitB: evalB5,
-    // Telemetry time series for Win Probability & Score Margin chart
-    timeline: [{ q: 1, clockSec: 720, elapsed: 0, scoreA: 0, scoreB: 0, winProbA: 0.50 }],
+    // Telemetry time series for Win Probability & Score Margin chart (aligned cleanly with pre-game odds!)
+    timeline: [],
     // Full Play-by-Play event stream
     events: [],
     eventSeq: 0,
@@ -515,8 +528,18 @@ export function createLiveGameState({
     teamStatsA: { paintPts: 0, fbPts: 0, secondChancePts: 0, benchPts: 0, bigLead: 0 },
     teamStatsB: { paintPts: 0, fbPts: 0, secondChancePts: 0, benchPts: 0, bigLead: 0 },
     _lastFastbreak: false,
+    _isSecondChancePoss: false,
     _subCheckCounter: 0,
   };
+
+  g.timeline.push({
+    q: 1,
+    clockSec: 720,
+    elapsed: 0,
+    scoreA: 0,
+    scoreB: 0,
+    winProbA: Number((g.preGameProbA ?? estimateLiveWinProbA(g)).toFixed(3)),
+  });
 
   pushEvent(g, {
     offSide: tipOffSide,
@@ -705,14 +728,19 @@ function computeLiveUnitModifiers(g, side) {
 /* ===================================================
    AUTO-SUBSTITUTION & MANUAL SUBSTITUTION ENGINE
    =================================================== */
-export function makeManualSubstitution(g, side, courtSlotIdx, benchPlayerId, { silent = false } = {}) {
+export function makeManualSubstitution(g, side, courtSlotIdx, benchPlayerId, { silent = false, isAuto = false } = {}) {
   const players = getSidePlayers(g, side);
   const outgoing = players.find((p) => p.onCourtSlot === courtSlotIdx);
   const incoming = players.find((p) => p.id === benchPlayerId && p.onCourtSlot < 0 && !p.fouledOut);
   if (!outgoing || !incoming) return false;
 
   outgoing.onCourtSlot = -1;
+  outgoing.manualLockUntilPoss = 0;
   incoming.onCourtSlot = courtSlotIdx;
+  if (!isAuto) {
+    // Respect human coach manual substitutions for at least 14 possessions (unless fouled out or <32% stamina)
+    incoming.manualLockUntilPoss = (g.possCount || 0) + 14;
+  }
   if (!silent) {
     const slotLbl = SLOTS_5V5[courtSlotIdx] || '';
     const sideEn = side === 'A' ? g.labelA : g.labelB;
@@ -735,8 +763,11 @@ function bestBenchCandidateForSlot(benchList, slotIdx) {
   let bestVal = -Infinity;
   for (const b of benchList) {
     const fit = evaluateSlotPositionFit(b.inst, slot);
-    const tierScore = fit.tier === 'natural' ? 25 : fit.tier === 'flex' ? 14 : 0;
-    const score = tierScore + b.stamina * 0.35 + b.pkScore * 0.25 - b.fouls * 6;
+    const tierScore = fit.tier === 'natural' ? 28 : fit.tier === 'flex' ? 14 : 0;
+    // Penalize positional distance so a SF/PF always fills emergency C ahead of a 6'0" PG!
+    const natIdx = pickPrimarySlotIndex(b.player || b.inst);
+    const posDistPen = Math.abs(natIdx - slotIdx) * 8;
+    const score = tierScore - posDistPen + b.stamina * 0.35 + b.pkScore * 0.25 - b.fouls * 6;
     if (score > bestVal) { bestVal = score; best = b; }
   }
   return best;
@@ -758,40 +789,71 @@ function runSmartSubstitutions(g, side) {
     if (g.quarter === 4 && g.clockSec > 240 && p.fouls >= 5) return true;
     return false;
   };
+  const isManuallyLocked = (p) => (p.manualLockUntilPoss || 0) > g.possCount && p.stamina >= 32 && !p.fouledOut;
+
+  // 0. Always replace legally fouled-out players even if Auto-Subs is OFF!
+  for (const p of onCourt) {
+    if (p.fouledOut) {
+      const avail = getBench(g, side);
+      const sub = bestBenchCandidateForSlot(avail, p.onCourtSlot);
+      if (sub) makeManualSubstitution(g, side, p.onCourtSlot, sub.id, { isAuto: true });
+    }
+  }
+  if (coach.autoSubs === false) return;
 
   // 1. Force out anyone in foul trouble (unless clutch & < 6 fouls)
-  for (const p of onCourt) {
-    if (p.fouledOut || (!isClutch && isFoulTrouble(p))) {
+  for (const p of getOnCourt(g, side)) {
+    if (!isClutch && isFoulTrouble(p)) {
       const avail = getBench(g, side).filter((b) => !isFoulTrouble(b));
       const sub = bestBenchCandidateForSlot(avail.length ? avail : getBench(g, side), p.onCourtSlot);
       if (sub) {
-        makeManualSubstitution(g, side, p.onCourtSlot, sub.id);
+        makeManualSubstitution(g, side, p.onCourtSlot, sub.id, { isAuto: true });
       }
     }
   }
 
-  // 2. Clutch closing lineup: restore rested starters to their home slots!
+  // 2. Clutch closing lineup: restore EVERY non-fouled-out rested starter to their home slot!
+  // Handles displaced starters (e.g., Kawhi covering C while Hakeem rested -> Kawhi returns to SF, Hakeem to C).
   if (isClutch) {
-    const restingStarters = getBench(g, side).filter((b) => b.isStarter && !b.fouledOut && b.stamina >= 42);
+    const restingStarters = getBench(g, side).filter((b) => b.isStarter && !b.fouledOut && b.stamina >= 38);
     for (const st of restingStarters) {
       const curInSlot = getOnCourt(g, side).find((p) => p.onCourtSlot === st.homeSlotIdx);
-      if (curInSlot && !curInSlot.isStarter) {
-        makeManualSubstitution(g, side, st.homeSlotIdx, st.id);
+      if (!curInSlot || curInSlot.id === st.id) continue;
+      if (isManuallyLocked(curInSlot)) continue;
+      // If another starter was temporarily covering st.homeSlotIdx, relocate them back to their own home slot first!
+      if (curInSlot.isStarter && curInSlot.homeSlotIdx >= 0 && curInSlot.homeSlotIdx !== st.homeSlotIdx) {
+        const atOtherHome = getOnCourt(g, side).find((p) => p.onCourtSlot === curInSlot.homeSlotIdx);
+        if (atOtherHome && !atOtherHome.isStarter && !isManuallyLocked(atOtherHome)) {
+          atOtherHome.onCourtSlot = -1;
+          curInSlot.onCourtSlot = curInSlot.homeSlotIdx;
+          st.onCourtSlot = st.homeSlotIdx;
+          const sideEn = side === 'A' ? g.labelA : g.labelB;
+          pushEvent(g, {
+            offSide: side,
+            type: 'sub',
+            subTag: 'SUB',
+            textEn: `CLUTCH SUB (${sideEn}): ${pFull(st, false)} returns at ${SLOTS_5V5[st.homeSlotIdx]}; ${pName(curInSlot, false)} shifts back to ${SLOTS_5V5[curInSlot.homeSlotIdx]} for ${pName(atOtherHome, false)}.`,
+            textZh: `关键换人（${sideEn}）：${pFull(st, true)} 回归 ${SLOTS_5V5[st.homeSlotIdx]}，${pName(curInSlot, true)} 回到 ${SLOTS_5V5[curInSlot.homeSlotIdx]}，换下 ${pName(atOtherHome, true)}。`,
+          });
+          continue;
+        }
       }
+      makeManualSubstitution(g, side, st.homeSlotIdx, st.id, { isAuto: true });
     }
     return;
   }
 
-  // 3. Fatigue-based rotation (rest tired starters; bring rested starters back when fresh)
+  // 3. Fatigue-based rotation (rest tired starters; bring rested starters back when fresh, respecting manual locks!)
   for (const p of getOnCourt(g, side)) {
+    if (isManuallyLocked(p)) continue;
     if (p.isStarter && p.stamina < rot.restThreshold) {
       const avail = getBench(g, side).filter((b) => !b.isStarter && b.stamina >= p.stamina + 14 && !isFoulTrouble(b));
       const sub = bestBenchCandidateForSlot(avail, p.onCourtSlot);
-      if (sub) makeManualSubstitution(g, side, p.onCourtSlot, sub.id);
+      if (sub) makeManualSubstitution(g, side, p.onCourtSlot, sub.id, { isAuto: true });
     } else if (!p.isStarter) {
       const homeStarter = getBench(g, side).find((b) => b.isStarter && b.homeSlotIdx === p.onCourtSlot && !isFoulTrouble(b));
       if (homeStarter && (homeStarter.stamina >= rot.returnThreshold || p.stamina < 60)) {
-        makeManualSubstitution(g, side, p.onCourtSlot, homeStarter.id);
+        makeManualSubstitution(g, side, p.onCourtSlot, homeStarter.id, { isAuto: true });
       }
     }
   }
@@ -862,6 +924,10 @@ export function applyCoachPlanUpdate(g, side, nextPlan, { announce = true } = {}
     const tgt = oppPlayers.find((p) => p.id === cur.focusTargetId);
     changed.push(tgt ? L(`Focus → ${pName(tgt, false)}`, `重点盯防 → ${pName(tgt, true)}`) : L('Focus → Auto', '盯防 → 自动'));
   }
+  if (typeof nextPlan.autoSubs === 'boolean' && nextPlan.autoSubs !== (cur.autoSubs !== false)) {
+    cur.autoSubs = nextPlan.autoSubs;
+    changed.push(cur.autoSubs ? L('Auto-Subs → ON', '自动换人 → 开启') : L('Auto-Subs → MANUAL', '自动换人 → 纯手动'));
+  }
 
   if (announce && changed.length && g.possCount > 0 && !g.finished) {
     const sideLbl = side === 'A' ? g.labelA : g.labelB;
@@ -928,7 +994,7 @@ function shootFreeThrows(g, side, shooter, count, { isAndOne = false, fouler = n
       lastMade = false;
     }
   }
-  if (made > 0) addScore(g, side, made, { scorer: shooter });
+  if (made > 0) addScore(g, side, made, { isSecondChance: Boolean(g._isSecondChancePoss), scorer: shooter });
 
   const enNm = pName(shooter, false);
   const zhNm = pName(shooter, true);
@@ -1027,10 +1093,16 @@ export function stepNextPossession(g) {
 
   g.possCount += 1;
 
-  // Smart AI Coach automatic anti-run timeout check (when user goes on 10+ run!)
-  if (g.runSide === 'A' && g.runPts >= 10 && g.timeoutsB > 0 && (g.possCount - g.lastRunTimeoutB) >= 12 && g.clockSec > 25) {
-    g.lastRunTimeoutB = g.possCount;
-    callCoachTimeout(g, 'B', 'auto_run');
+  // Smart AI Coach automatic anti-run timeout check (ONLY fires on g.aiSide — never overrides Human Player B in Hot-Seat!)
+  if (g.aiSide) {
+    const oppOfAi = g.aiSide === 'A' ? 'B' : 'A';
+    const aiTimeouts = g.aiSide === 'A' ? g.timeoutsA : g.timeoutsB;
+    const lastAiTo = g.aiSide === 'A' ? g.lastRunTimeoutA : g.lastRunTimeoutB;
+    if (g.runSide === oppOfAi && g.runPts >= 10 && aiTimeouts > 0 && (g.possCount - lastAiTo) >= 12 && g.clockSec > 25) {
+      if (g.aiSide === 'A') g.lastRunTimeoutA = g.possCount;
+      else g.lastRunTimeoutB = g.possCount;
+      callCoachTimeout(g, g.aiSide, 'auto_run');
+    }
   }
 
   // Periodic substitution check every 4 possessions (and immediately if anyone is exhausted)
@@ -1071,8 +1143,10 @@ export function stepNextPossession(g) {
     const ftRes = shootFreeThrows(g, offSide, victim, 2, { fouler });
     if (!ftRes.lastMade) {
       const reb = resolveRebound(g, offSide, defSide, { isLongShot: false, shooter: victim });
+      g._isSecondChancePoss = reb.isOreb;
       g.possession = reb.isOreb ? offSide : defSide;
     } else {
+      g._isSecondChancePoss = false;
       g.possession = defSide;
     }
     recordTimelinePoint(g);
@@ -1204,6 +1278,7 @@ export function stepNextPossession(g) {
         ], rng),
       });
     }
+    g._isSecondChancePoss = false;
     g.possession = defSide;
     recordTimelinePoint(g);
     if (g.clockSec <= 0) advanceQuarterOrFinish(g);
@@ -1220,6 +1295,12 @@ export function stepNextPossession(g) {
   else if (playType === 'motion') { w3 *= 1.32; }
   if (defCoach.defense === 'drop') { wRim *= 0.78; w3 *= 1.25; wMid *= 1.15; }
   else if (defCoach.defense === 'switch_all') { w3 *= 0.84; wMid *= 1.18; }
+  // Elite perimeter defense trims clean 3PA volume and forces tougher midrange looks rather than tanking 3P% to 16%!
+  if (defMod.defMod > 0.015 && w3 > 0) {
+    const trim = clamp(1 - defMod.defMod * 2.2, 0.84, 1.0);
+    wMid += w3 * (1 - trim);
+    w3 *= trim;
+  }
   if (shooter.yr < 1980 && g.ruleset !== 'pace2020s') w3 = 0;
 
   const zone = pickWeighted(['rim', 'mid', 'three'], (z) => (z === 'rim' ? wRim : z === 'mid' ? wMid : w3), rng);
@@ -1230,19 +1311,22 @@ export function stepNextPossession(g) {
   const shootingFoulProb = clamp(
     shooter.ftr * zoneFoulMult * offMod.offSys.foulDrawMult * defMod.defSys.foulMult * (rs.id === 'physical90s' ? 1.08 : 1.0),
     0.02,
-    0.34
+    0.28
   );
+  const foulAvoidWt = (d) => (d.fouls >= 5 ? 0.28 : d.fouls === 4 ? 0.55 : 1.0);
 
-  // Check pre-shot / bonus non-shooting foul (~6.8% chance for realistic ~16-19 team PF & real foul trouble!)
-  if (rng() < 0.068 * defMod.defSys.foulMult) {
-    const fouler = pickWeighted(defCourt, (d) => (d.id === primaryDef.id ? 1.6 : 0.8), rng);
+  // Check pre-shot / bonus non-shooting foul (~4.4% chance for realistic ~16-20 team PF & rare foul-outs!)
+  if (rng() < 0.044 * defMod.defSys.foulMult) {
+    const fouler = pickWeighted(defCourt, (d) => (d.id === primaryDef.id ? 1.55 : 0.82) * foulAvoidWt(d), rng);
     recordFoul(g, defSide, fouler);
     if (teamFoulsDef >= 4) { // 5th+ foul = BONUS!
       const ftRes = shootFreeThrows(g, offSide, shooter, 2, { fouler });
       if (!ftRes.lastMade) {
         const reb = resolveRebound(g, offSide, defSide, { isLongShot: false, shooter });
+        g._isSecondChancePoss = reb.isOreb;
         g.possession = reb.isOreb ? offSide : defSide;
       } else {
+        g._isSecondChancePoss = false;
         g.possession = defSide;
       }
       recordTimelinePoint(g);
@@ -1265,37 +1349,44 @@ export function stepNextPossession(g) {
 
   // 4. COMPUTE SHOT MAKE PROBABILITY & BLOCK CHANCE
   const baseFg = zone === 'rim' ? shooter.fgRim : zone === 'mid' ? shooter.fgMid : shooter.fg3pt;
-  // Defender contest impact (Rim uses primary + Rim Protector help; Perimeter uses primary + scheme!)
-  const rimHelpFactor = zone === 'rim' ? (bestRimProtector.rimDef * 0.016) : 0;
+  // Defender contest impact (3PT scaled by 0.42x so elite defenses trim 3PA volume instead of slamming Curry to 16%!)
+  const rimHelpFactor = zone === 'rim' ? (bestRimProtector.rimDef * 0.015) : 0;
   const primDefImpact = zone === 'rim'
     ? (primaryDef.rimDef * 0.015 + defMod.defSys.rimContest)
-    : (primaryDef.perimDef * 0.016 + (zone === 'three' ? defMod.defSys.threeContest : 0));
+    : zone === 'three'
+      ? (primaryDef.perimDef * 0.014 + defMod.defSys.threeContest) * 0.55
+      : (primaryDef.perimDef * 0.015);
+  const teamDefImpact = zone === 'three' ? defMod.defMod * 0.55 : defMod.defMod;
 
-  // Blitzing star: target gets smothered (-6.5% FG), open teammates get +4.5% cleaner looks!
+  // Blitzing star: target gets smothered (-6.8% FG on 2s, -4.4% on 3s), open teammates get +4.4% cleaner looks!
   let blitzFgAdj = 0;
   if (targetStar && defCoach.defense === 'blitz') {
-    blitzFgAdj = shooter.id === targetStar.id ? -0.068 : +0.044;
+    blitzFgAdj = shooter.id === targetStar.id ? (zone === 'three' ? -0.044 : -0.068) : +0.044;
   } else if (targetStar && shooter.id === targetStar.id) {
     // Non-blitz focus denial still trims target efficiency slightly
-    blitzFgAdj = -0.022;
+    blitzFgAdj = zone === 'three' ? -0.014 : -0.022;
   }
 
   // Stamina fatigue penalty + hot/cold micro-momentum + clutch playoff poise
-  const fatiguePen = shooter.stamina < 65 ? ((65 - shooter.stamina) / 65) * 0.068 : 0;
+  const fatiguePen = shooter.stamina < 65 ? ((65 - shooter.stamina) / 65) * (zone === 'three' ? 0.048 : 0.068) : 0;
   const defFatigueBonus = primaryDef.stamina < 62 ? ((62 - primaryDef.stamina) / 62) * 0.032 : 0;
   const streakMod = clamp(shooter.hotStreak * 0.012, -0.032, 0.036);
   const clutchMod = isClutch ? clamp(shooter.poElev * 0.020, -0.025, 0.038) : 0;
   const fastbreakBonus = isFastbreak && zone === 'rim' ? 0.085 : isFastbreak ? 0.030 : 0;
 
   const makeProb = clamp(
-    baseFg + offMod.offFgMod - defMod.defMod - primDefImpact - rimHelpFactor + blitzFgAdj - fatiguePen + defFatigueBonus + streakMod + clutchMod + fastbreakBonus,
-    zone === 'three' ? 0.16 : 0.22,
-    zone === 'rim' ? 0.84 : zone === 'mid' ? 0.66 : 0.56
+    baseFg + offMod.offFgMod - teamDefImpact - primDefImpact - rimHelpFactor + blitzFgAdj - fatiguePen + defFatigueBonus + streakMod + clutchMod + fastbreakBonus,
+    zone === 'three' ? 0.22 : 0.24,
+    zone === 'rim' ? 0.82 : zone === 'mid' ? 0.64 : 0.52
   );
 
   // Check if shooting foul occurred!
   const isShootingFoul = rng() < shootingFoulProb;
-  const fouler = zone === 'rim' && rng() < 0.45 ? bestRimProtector : primaryDef;
+  const fouler = pickWeighted(
+    defCourt,
+    (d) => ((zone === 'rim' && d.id === bestRimProtector.id) ? 1.8 : d.id === primaryDef.id ? 2.1 : 0.35) * foulAvoidWt(d),
+    rng
+  );
 
   if (isShootingFoul) {
     recordFoul(g, defSide, fouler);
@@ -1309,7 +1400,7 @@ export function stepNextPossession(g) {
       shooter.stats.pts += pts;
       shooter.hotStreak = Math.min(3, Math.max(1, shooter.hotStreak + 1));
       const assister = maybeAssignAssist(offCourt, shooter, handler, playType, offMod.offSys.astMult, rng);
-      addScore(g, offSide, pts, { isPaint: zone === 'rim', isFastbreak, scorer: shooter });
+      addScore(g, offSide, pts, { isPaint: zone === 'rim', isFastbreak, isSecondChance: Boolean(g._isSecondChancePoss), scorer: shooter });
       const astEn = assister ? ` (AST: ${pName(assister, false)})` : '';
       const astZh = assister ? `（${pName(assister, true)} 助攻）` : '';
       pushEvent(g, {
@@ -1328,8 +1419,10 @@ export function stepNextPossession(g) {
       const ftRes = shootFreeThrows(g, offSide, shooter, 1, { isAndOne: true, fouler });
       if (!ftRes.lastMade) {
         const reb = resolveRebound(g, offSide, defSide, { isLongShot: false, shooter });
+        g._isSecondChancePoss = reb.isOreb;
         g.possession = reb.isOreb ? offSide : defSide;
       } else {
+        g._isSecondChancePoss = false;
         g.possession = defSide;
       }
       recordTimelinePoint(g);
@@ -1351,11 +1444,14 @@ export function stepNextPossession(g) {
           textEn: `Offensive rebound by ${pName(reb.rebounder, false)} off the missed free throw!`,
           textZh: `${pName(reb.rebounder, true)} 拼下关键前场篮板，进攻继续！`,
         });
+        g._isSecondChancePoss = true;
         g.possession = offSide;
       } else {
+        g._isSecondChancePoss = false;
         g.possession = defSide;
       }
     } else {
+      g._isSecondChancePoss = false;
       g.possession = defSide;
     }
     recordTimelinePoint(g);
@@ -1399,6 +1495,7 @@ export function stepNextPossession(g) {
         `禁飞区！${pName(blocker, true)} 协防补位直接帽翻 ${pName(shooter, true)}！`,
       ], rng),
     });
+    g._isSecondChancePoss = reb.isOreb;
     g.possession = reb.isOreb ? offSide : defSide;
     recordTimelinePoint(g);
     if (g.clockSec <= 0) advanceQuarterOrFinish(g);
@@ -1413,7 +1510,7 @@ export function stepNextPossession(g) {
     shooter.stats.pts += pts;
     shooter.hotStreak = Math.min(3, Math.max(1, shooter.hotStreak + 1));
     const assister = maybeAssignAssist(offCourt, shooter, handler, playType, offMod.offSys.astMult, rng);
-    addScore(g, offSide, pts, { isPaint: zone === 'rim', isFastbreak, scorer: shooter });
+    addScore(g, offSide, pts, { isPaint: zone === 'rim', isFastbreak, isSecondChance: Boolean(g._isSecondChancePoss), scorer: shooter });
 
     const isDunk = zone === 'rim' && shooter.isDunker && rng() < (isFastbreak ? 0.68 : 0.38);
     const evType = isDunk ? 'dunk' : zone === 'three' ? 'made_3' : 'made_2';
@@ -1436,6 +1533,7 @@ export function stepNextPossession(g) {
       textEn: narr.en,
       textZh: narr.zh,
     });
+    g._isSecondChancePoss = false;
     g.possession = defSide;
   } else {
     // MISSED SHOT -> REBOUND (possible instant tip-in putback on OREB!)
@@ -1470,6 +1568,7 @@ export function stepNextPossession(g) {
             textEn: `${pName(shooter, false)} misses the ${zEn}${defCreditEn} — ${pName(putbackBig, false)} skies for the offensive board and SLAMS home the putback! (${g.scoreA}–${g.scoreB})`,
             textZh: `${pName(shooter, true)} ${zZh}打铁${defCreditZh} —— ${pName(putbackBig, true)} 冲抢前场板顺势暴力补扣得分！（${g.scoreA}–${g.scoreB}）`,
           });
+          g._isSecondChancePoss = false;
           g.possession = defSide;
           recordTimelinePoint(g);
           if (g.clockSec <= 0) advanceQuarterOrFinish(g);
@@ -1487,6 +1586,7 @@ export function stepNextPossession(g) {
         textEn: `${pName(shooter, false)} misses the ${zEn}${defCreditEn}, but ${pName(reb.rebounder, false)} fights for the offensive rebound! Fresh 14s shot clock.`,
         textZh: `${pName(shooter, true)} ${zZh}偏出${defCreditZh}，但 ${pName(reb.rebounder, true)} 强势摘下前场篮板！二次进攻继续。`,
       });
+      g._isSecondChancePoss = true;
       g.possession = offSide;
     } else {
       pushEvent(g, {
@@ -1500,6 +1600,7 @@ export function stepNextPossession(g) {
         textEn: `${pName(shooter, false)} misses the ${zEn}${defCreditEn}. Defensive board hauled in by ${pName(reb.rebounder, false)}.`,
         textZh: `${pName(shooter, true)} ${zZh}不中${defCreditZh}，${pName(reb.rebounder, true)} 稳稳收下防守篮板。`,
       });
+      g._isSecondChancePoss = false;
       g.possession = defSide;
     }
   }
@@ -1672,6 +1773,7 @@ function advanceQuarterOrFinish(g) {
     g.timeoutsB = Math.max(g.timeoutsB, 2);
   }
   // Reset possession for new quarter & refresh rotations cleanly
+  g._isSecondChancePoss = false;
   g.possession = g.quarter % 2 === 0 ? 'B' : 'A';
   runSmartSubstitutions(g, 'A');
   runSmartSubstitutions(g, 'B');
@@ -1724,21 +1826,25 @@ export function computeGameMvp(g) {
 /* ===================================================
    ADAPTIVE SMART AI HEAD COACH (BETWEEN SERIES GAMES)
    =================================================== */
-export function adaptAiCoachBetweenGames(lastGame, curAiPlan) {
+export function adaptAiCoachBetweenGames(lastGame, curAiPlan, aiSide = 'B') {
   const next = { ...createDefaultCoachPlan(), ...(curAiPlan || {}) };
   const notesEn = [];
   const notesZh = [];
   if (!lastGame || !lastGame.finished) return { nextPlan: next, notesEn, notesZh };
 
-  const userPlayers = lastGame.playersA;
-  const aiPlayers = lastGame.playersB;
-  const aiLost = lastGame.winner === 'A';
+  const aiIsA = aiSide === 'A';
+  const userPlayers = aiIsA ? lastGame.playersB : lastGame.playersA;
+  const aiPlayers = aiIsA ? lastGame.playersA : lastGame.playersB;
+  const aiLost = lastGame.winner !== aiSide;
+  const userTeamStats = aiIsA ? lastGame.teamStatsB : lastGame.teamStatsA;
+  const aiQ4Diff = aiIsA
+    ? ((lastGame.quarterScoresA[3] || 0) - (lastGame.quarterScoresB[3] || 0))
+    : ((lastGame.quarterScoresB[3] || 0) - (lastGame.quarterScoresA[3] || 0));
 
   const topUserScorer = userPlayers.slice().sort((a, b) => b.stats.pts - a.stats.pts)[0];
   const user3pm = userPlayers.reduce((s, p) => s + p.stats.tpm, 0);
   const userReb = userPlayers.reduce((s, p) => s + p.stats.reb, 0);
   const aiReb = aiPlayers.reduce((s, p) => s + p.stats.reb, 0);
-  const aiQ4Diff = (lastGame.quarterScoresB[3] || 0) - (lastGame.quarterScoresA[3] || 0);
   const avgAiStarterSta = aiPlayers.filter((p) => p.isStarter).reduce((s, p) => s + p.stamina, 0) / 5;
 
   // 1. Defensive counter-adjustment
@@ -1750,9 +1856,9 @@ export function adaptAiCoachBetweenGames(lastGame, curAiPlan) {
   } else if (user3pm >= 14) {
     next.defense = 'switch_all';
     next.focusTargetId = 'auto';
-    notesEn.push(`Switched Defense → Switch Everything to cool down your ${user3pm} made 3-pointers.`);
-    notesZh.push(`防守变阵 → 无限换防，重点限制你上一场命中的 ${user3pm} 记三分。`);
-  } else if (userReb - aiReb >= 9 || lastGame.teamStatsA.paintPts >= 54) {
+    notesEn.push(`Switched Defense → Switch Everything to cool down opponent's ${user3pm} made 3-pointers.`);
+    notesZh.push(`防守变阵 → 无限换防，重点限制对手上一场命中的 ${user3pm} 记三分。`);
+  } else if (userReb - aiReb >= 9 || (userTeamStats?.paintPts || 0) >= 54) {
     next.defense = 'drop';
     next.focusTargetId = 'auto';
     notesEn.push(`Switched Defense → Drop Coverage to protect the paint & glass (${userReb} vs ${aiReb} REB).`);
@@ -1793,7 +1899,7 @@ export function adaptAiCoachBetweenGames(lastGame, curAiPlan) {
 /* ===================================================
    BEST-OF-7 INTERACTIVE SERIES MANAGER
    =================================================== */
-export function createCoachSeriesState({ coachA = null, coachB = null } = {}) {
+export function createCoachSeriesState({ coachA = null, coachB = null, aiSide = 'B' } = {}) {
   return {
     winsA: 0,
     winsB: 0,
@@ -1801,6 +1907,7 @@ export function createCoachSeriesState({ coachA = null, coachB = null } = {}) {
     activeGame: null,  // currently live in-progress gameState (or null in Locker Room between games)
     coachA: { ...createDefaultCoachPlan(), ...(coachA || {}) },
     coachB: { ...createDefaultCoachPlan(), ...(coachB || {}) },
+    aiSide: aiSide === 'A' || aiSide === 'B' ? aiSide : null,
     aiAdaptNotesEn: [],
     aiAdaptNotesZh: [],
     seriesWinner: null,
@@ -1878,12 +1985,17 @@ export function recordCompletedSeriesGame(series, g) {
         apg: (best.ast / nG).toFixed(1),
       };
     }
-  } else {
-    // AI Coach studies the Game Box Score & counter-adjusts for the next game!
-    const adapt = adaptAiCoachBetweenGames(g, series.coachB);
-    series.coachB = adapt.nextPlan;
+  } else if (series.aiSide === 'B' || series.aiSide === 'A') {
+    // AI Coach studies the Game Box Score & counter-adjusts ONLY its own side (never overwrites Human Player B in Hot-Seat!)
+    const curPlan = series.aiSide === 'A' ? series.coachA : series.coachB;
+    const adapt = adaptAiCoachBetweenGames(g, curPlan, series.aiSide);
+    if (series.aiSide === 'A') series.coachA = adapt.nextPlan;
+    else series.coachB = adapt.nextPlan;
     series.aiAdaptNotesEn = adapt.notesEn;
     series.aiAdaptNotesZh = adapt.notesZh;
+  } else {
+    series.aiAdaptNotesEn = [];
+    series.aiAdaptNotesZh = [];
   }
   return series;
 }

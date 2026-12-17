@@ -26,11 +26,11 @@ const NON_STRETCH_BIG_IDS = new Set([
   'griffbl01', 'stoudam01', 'sabondo01', 'webbech01', 'brandel01', 'gasolpa01',
   'adebaba01', 'boozeca01', 'mobleev01', 'rodmade01', 'wallabe01', 'onealsh01',
   'goberru01', 'mutomdi01', 'howardw01', 'chambwi01', 'russebi01', 'abdulka01',
-  'olajuha01', 'robinda01', 'ewingpa01', 'mournai01', 'barklch01', 'mchalke01',
-  'pettiob01', 'hayesel01', 'malonmo01', 'simmobe01', 'randlju01', 'siakapa01',
+  'olajuha01', 'robinda01', 'ewingpa01', 'mournal01', 'barklch01', 'mchalke01',
+  'pettibo01', 'hayesel01', 'malonmo01', 'simmobe01', 'randlju01', 'siakapa01',
   'allenja01', 'capelca01', 'jordade01', 'drumman01', 'whiteha01', 'mcgeeja01',
-  'mcadobo01', 'reedwi01', 'cowenda01', 'unselwe01', 'thurmna01', 'lanierbo01',
-  'gilmoar01', 'isselda01', 'kampesh01', 'kempsh01', 'kemp01',
+  'mcadobo01', 'reedwi01', 'cowenda01', 'unselwe01', 'thurmna01', 'laniebo01',
+  'gilmoar01', 'isselda01', 'kempsh01',
 ]);
 
 // Verified genuine perimeter stretch bigs (with minimum season year when their 3PT volume materialized)
@@ -540,7 +540,7 @@ export function evaluateLineupFit5v5(roster5, byId, ruleset = 'neutral') {
  * AXIS 7: Opponent-Aware Matchup & Tactical Counter Evaluator + 7-Game PK Win Probability.
  * `fitWeight`: fraction of outcome driven by Lineup Fit (`0.10` .. `0.45`, default `0.28`).
  */
-export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset = 'neutral' } = {}) {
+export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset = 'neutral', benchEvA = null, benchEvB = null } = {}) {
   const wFit = clamp(Number(fitWeight ?? 0.28), 0.08, 0.50);
   const wTal = 1.0 - wFit;
   const rsCfg = getRuleset(ruleset);
@@ -636,8 +636,12 @@ export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset =
   const counterEdgeA = Math.max(0, counterDeltaA) * counterScale;
   const counterEdgeB = Math.max(0, -counterDeltaA) * counterScale;
 
-  const totalPowerA = wTal * evalA.rawTalent + wFit * evalA.fitIndex + poElevContribA + counterEdgeA;
-  const totalPowerB = wTal * evalB.rawTalent + wFit * evalB.fitIndex + poElevContribB + counterEdgeB;
+  const hasBench = Boolean(benchEvA && benchEvB && (benchEvA.count > 0 || benchEvB.count > 0));
+  const benchContribA = hasBench ? clamp((Number(benchEvA.benchScore || 48) - 48) * 0.16, -4.0, 8.0) : 0;
+  const benchContribB = hasBench ? clamp((Number(benchEvB.benchScore || 48) - 48) * 0.16, -4.0, 8.0) : 0;
+
+  const totalPowerA = wTal * evalA.rawTalent + wFit * evalA.fitIndex + poElevContribA + counterEdgeA + benchContribA;
+  const totalPowerB = wTal * evalB.rawTalent + wFit * evalB.fitIndex + poElevContribB + counterEdgeB + benchContribB;
   const diffA = totalPowerA - totalPowerB;
 
   const pGameA = 1.0 / (1.0 + Math.exp(-diffA / 7.4));
@@ -661,6 +665,9 @@ export function evaluateDraftMatchup(evalA, evalB, { fitWeight = 0.28, ruleset =
     diffA: Number(diffA.toFixed(2)),
     poElevContribA: Number(poElevContribA.toFixed(1)),
     poElevContribB: Number(poElevContribB.toFixed(1)),
+    benchContribA: Number(benchContribA.toFixed(1)),
+    benchContribB: Number(benchContribB.toFixed(1)),
+    hasBench,
     counterScale: Number(counterScale.toFixed(2)),
     counterDeltaA: Number(counterDeltaA.toFixed(1)),
     counterEdgeA: Number(counterEdgeA.toFixed(1)),
@@ -771,6 +778,22 @@ function shrunkSeasonRsZ(row) {
   return rawZ >= 0 ? rawZ * trust : rawZ * Math.max(0.55, trust);
 }
 
+function shrunkSeasonStrength(row) {
+  const mp = row?.[4] || 0;
+  const poMp = row?.[5] || 0;
+  const lp = row?.[17] || 0;
+  const projMp = lp > 0 ? mp / Math.max(0.15, lp) : mp;
+  const effMp = lp > 0 ? (0.50 * mp + 0.50 * projMp) : mp;
+  const trust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
+  const poTrust = poMp > 0 ? Math.min(1.0, poMp / (poMp + 180)) : 0;
+  const rawRsZ = row?.[12] || 0;
+  const rsZ = rawRsZ >= 0 ? rawRsZ * trust : rawRsZ * Math.max(0.55, trust);
+  const fbPoZ = lp > 0 ? Math.min(3.0, rsZ * 0.78) : rsZ * 0.85;
+  const rawPoZ = poMp > 0 ? (row?.[14] ?? fbPoZ) : fbPoZ;
+  const poZ = poMp > 0 ? (rawPoZ * poTrust + fbPoZ * (1 - poTrust)) : fbPoZ;
+  return 0.58 * rsZ + 0.42 * poZ;
+}
+
 export function buildFranchiseCandidatePool(franchiseId, franchises, players, excludedIds = new Set()) {
   const fr = franchises.find((f) => f.id === franchiseId);
   const codes = new Set(fr ? [...(fr.codes || []), fr.id] : [franchiseId]);
@@ -789,20 +812,23 @@ export function buildFranchiseCandidatePool(franchiseId, franchises, players, ex
       return effMp >= 650;
     });
     const pickPool = qualified.length ? qualified : matchedSeasons;
-    const bestSeason = pickPool.slice().sort((a, b) => shrunkSeasonRsZ(b) - shrunkSeasonRsZ(a))[0];
+    const bestSeason = pickPool.slice().sort((a, b) => shrunkSeasonStrength(b) - shrunkSeasonStrength(a))[0];
     const bestRsZ = shrunkSeasonRsZ(bestSeason);
+    const bestFranchisePk = Math.max(12, Math.min(100, 36 + shrunkSeasonStrength(bestSeason) * 14.5));
     cands.push({
       player: p,
       matchedSeasons: matchedSeasons.slice().sort((a, b) => b[0] - a[0]),
       bestYear: bestSeason[0],
       bestRsZ,
+      bestFranchisePk: Number(bestFranchisePk.toFixed(1)),
+      isTwilightStint: bestFranchisePk < 48,
       teamMp,
     });
   }
   cands.sort((a, b) => {
     const psiA = Array.isArray(a.player.pa) ? a.player.pa[0] : (a.player._psi || 0);
     const psiB = Array.isArray(b.player.pa) ? b.player.pa[0] : (b.player._psi || 0);
-    return (b.bestRsZ * 12 + psiB * 0.82) - (a.bestRsZ * 12 + psiA * 0.82);
+    return (b.bestFranchisePk * 0.80 + psiB * 0.20) - (a.bestFranchisePk * 0.80 + psiA * 0.20);
   });
   return cands;
 }

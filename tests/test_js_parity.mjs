@@ -12,6 +12,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  TEAM_LOGO_FILES,
+  getFranchiseLineageLogos,
+  renderFranchiseLineageLogosHtml,
+  resolveEraIdentity,
+  resolveTeamLogoUrl,
+} from '../app/teamLogos.js';
+import {
   cloneWeights,
   computeDecadeTeams,
   computeFranchiseRankings,
@@ -560,4 +567,37 @@ test('v4.0 Possession-by-Possession Broadcast Engine, 8-Man Bench Rotation & Ada
   assert.equal(series.games.length, 1);
   assert.equal(createTierSchedule(123, 8).length, 8);
   assert.equal(evaluateBenchDepth(preset.teamA.slice(5, 8), byId).count, 3);
+});
+
+test('v4.1 Re-Audit Fixes: Franchise Prime, 3PT Balance, Hot-Seat AI Isolation, Bench Verdict & Modern/Historical Team Logos', () => {
+  const w = cloneWeights(db.defaults);
+  const hasLivePo = Boolean(db.meta?.live?.has_live_playoffs);
+  recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+  const mjWas = resolvePlayerInstance({ id: 'jordami01', ver: 'team_prime:WAS', tm: 'WAS' }, byId, { officialBaseline: true });
+  const mjChi = resolvePlayerInstance({ id: 'jordami01', ver: 'team_prime:CHI', tm: 'CHI' }, byId, { officialBaseline: true });
+  assert.ok(mjWas && mjWas.pkScore < 62);
+  assert.ok(mjChi && mjChi.pkScore > 92);
+
+  const torPool = buildFranchiseCandidatePool('TOR', db.meta.franchises, db.players);
+  assert.ok(torPool.findIndex((c) => c.player.id === 'leonaka01') < torPool.findIndex((c) => c.player.id === 'olajuha01'));
+
+  const preset = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17');
+  const hs = createCoachSeriesState({ coachB: { offense: 'paint_post', defense: 'press' }, aiSide: null });
+  const gHs = createLiveGameState({ rosterA: preset.teamA, rosterB: preset.teamB, byId, coachB: hs.coachB, aiSide: null, seed: 77711 });
+  simRestOfGame(gHs);
+  recordCompletedSeriesGame(hs, gHs);
+  assert.equal(hs.coachB.defense, 'press');
+  assert.equal(hs.aiAdaptNotesEn.length, 0);
+  const zaza = gHs.playersB.find((p) => p.id === 'pachuza01');
+  assert.equal(zaza?.stats?.tpa || 0, 0);
+
+  assert.ok(Object.keys(TEAM_LOGO_FILES).length >= 120);
+  assert.equal(resolveEraIdentity('OKC', 1996).code, 'SEA');
+  assert.equal(resolveEraIdentity('OKC', 2014).code, 'OKC');
+  assert.equal(resolveEraIdentity('MEM', 1999).code, 'VAN');
+  assert.equal(resolveEraIdentity('BKN', 2003).code, 'NJN');
+  assert.equal(resolveTeamLogoUrl('OKC', 1996), './assets/logos/SEA.png');
+  assert.ok(getFranchiseLineageLogos('OKC').some((x) => x.key === 'SEA'));
+  assert.ok(renderFranchiseLineageLogosHtml('OKC').includes('SEA.png'));
 });

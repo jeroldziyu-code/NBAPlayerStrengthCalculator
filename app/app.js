@@ -65,6 +65,7 @@ import {
   initHeadshotFallbackListener,
   renderAvatarHtml,
 } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import {
   renderFranchisesView,
   renderH2HVerdictHTML,
@@ -1462,6 +1463,9 @@ function renderPodium(filtered) {
           const abPctW = Math.max(0, Math.min(100, p._ab * abShare));
           const hnPctW = Math.max(0, Math.min(100 - abPctW, p._hn * hnShare));
           const pin = pinBtnMeta(p.id);
+          const tmsHtml = Array.isArray(p.tms) && p.tms.length
+            ? `<span class="team-lineage-logos" style="gap:3px;margin-right:3px" title="${esc(p.tms.join(' · '))}">${p.tms.slice(0, 3).map((tc) => renderTeamLogoHtml(tc, { size: 'xs' })).join('')}</span>`
+            : '';
           return `
             <div class="podium-card ${idx === 0 ? 'rank-1' : ''}" data-pid="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(playerDisplayName(p))} #${idx + 1} PSI ${p._psi.toFixed(2)}">
               <div class="podium-top">
@@ -1479,7 +1483,7 @@ function renderPodium(filtered) {
                     ${STATE.includeLive && p._hasLive && !activeMaxYear() ? `<span class="tag tag-live">${L('LIVE', '实时')}</span>` : ''}
                     ${p.pm === 0 ? `<span class="tag tag-pre">${L('PRE-76', '合并前')}</span>` : ''}
                   </div>
-                  <div class="podium-meta" style="margin-bottom:0">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}</div>
+                  <div class="podium-meta" style="margin-bottom:0">${tmsHtml}${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')}) · ${p.ppg.toFixed(1)} / ${p.rpg.toFixed(1)} / ${p.apg.toFixed(1)}</div>
                 </div>
               </div>
               <div class="podium-split-bar" title="${L('Ability', '实力')} ${p._ab.toFixed(1)} (${Math.round(abShare * 100)}%) · ${L('Honors', '荣誉')} ${p._hn.toFixed(1)} (${Math.round(hnShare * 100)}%)">
@@ -1684,7 +1688,7 @@ function renderLeaderboard() {
                   ${p.aba ? '<span class="tag tag-aba">ABA</span>' : ''}
                   ${statusTag}
                 </div>
-                <div class="player-sub-row">${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')})</div>
+                <div class="player-sub-row">${Array.isArray(p.tms) && p.tms.length ? `<span class="team-lineage-logos" style="gap:3px;margin-right:3px" title="${esc(p.tms.join(' · '))}">${p.tms.slice(0, 3).map((tc) => renderTeamLogoHtml(tc, { size: 'xs' })).join('')}</span>` : ''}${esc(p.pos)} · ${p.fr}–${String(effTo).slice(-2)} (${effSn}${L('y', '季')})</div>
                 <div class="player-mobile-stats num"><span style="color:var(--nba-blue)">${L('AB', '实')} ${p._ab.toFixed(0)}</span> · <span style="color:var(--nba-red)">${L('HN', '荣')} ${p._hn.toFixed(0)}</span>${p._rings ? ` · ${p._rings}${L('R', '冠')}` : ''}</div>
               </div>
             </div>

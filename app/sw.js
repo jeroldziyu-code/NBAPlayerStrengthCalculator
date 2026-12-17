@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v40-0';
+const CACHE_VERSION = 'psi-v14-v41-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -24,6 +24,7 @@ const APP_SHELL_URLS = [
   './fitEngine.js',
   './pbpEngine.js',
   './headshots.js',
+  './teamLogos.js',
   './sim5v5.js',
   './i18n.js',
   './charts.js',
@@ -106,10 +107,11 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname.endsWith('.mp4')) return;
 
-  // 1. Immutable content-hashed data chunks, self-hosted WOFF2 fonts & archived WebP portraits -> Cache-First
+  // 1. Immutable content-hashed data chunks, self-hosted WOFF2 fonts, team logos & archived WebP portraits -> Cache-First
   if (
     url.pathname.includes('/data/chunks/') ||
     url.pathname.includes('/assets/fonts/') ||
+    url.pathname.includes('/assets/logos/') ||
     url.pathname.includes('/assets/portraits/')
   ) {
     event.respondWith(

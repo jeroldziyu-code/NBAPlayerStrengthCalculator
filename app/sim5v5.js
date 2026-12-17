@@ -11,6 +11,7 @@
 
 import { L, playerDisplayName } from './i18n.js';
 import { canonTeams, slotFitBonus } from './engine.js';
+import { getFranchiseAllCodes } from './teamLogos.js';
 
 export const SLOTS_5V5 = ['PG', 'SG', 'SF', 'PF', 'C'];
 export const SLOTS_8MAN = ['PG', 'SG', 'SF', 'PF', 'C', '6TH', '7TH', '8TH'];
@@ -251,7 +252,11 @@ export function getRuleset(id) {
 export function normalizeSlotEntry(entry) {
   if (!entry) return null;
   if (typeof entry === 'string') return { id: entry, ver: 'prime' };
-  if (entry.id) return { id: entry.id, ver: entry.ver ?? 'prime' };
+  if (entry.id) {
+    const out = { id: entry.id, ver: entry.ver ?? 'prime' };
+    if (entry.tm) out.tm = entry.tm;
+    return out;
+  }
   return null;
 }
 
@@ -461,6 +466,100 @@ export function resolvePlayerInstance(entry, byId, opts = {}) {
         rings: p._rings || 0,
         fmvps: p._fmvp || 0,
       };
+    }
+  }
+
+  // Franchise-Scoped Prime Version ('team_prime:WAS' or { ver: 'team_prime', tm: 'WAS' })
+  // Strictly evaluates top seasons played WITH THAT FRANCHISE ONLY — closing the Career Prime mercenary exploit!
+  if (ver === 'team_prime' || (typeof ver === 'string' && ver.startsWith('team_prime:'))) {
+    const reqTm = (ver.startsWith('team_prime:') ? ver.slice(11) : (norm.tm || '')).toUpperCase().trim();
+    if (reqTm) {
+      const codes = getFranchiseAllCodes(reqTm);
+      const matched = (p.s || []).filter((r) => {
+        const raw = String(r?.[2] || '').toUpperCase();
+        if (!raw) return false;
+        return codes.has(raw) || (raw.includes('/') && raw.split('/').some((part) => codes.has(part)));
+      });
+      if (matched.length) {
+        const scoredTm = matched
+          .map((r) => {
+            const mp = r[4] || 0;
+            const poMp = r[5] || 0;
+            const isProv = (r[17] || 0) > 0;
+            const projMp = isProv ? mp / Math.max(0.15, r[17]) : mp;
+            const effMp = isProv ? (0.50 * mp + 0.50 * projMp) : mp;
+            const mpTrust = Math.min(1.0, (effMp / (effMp + 550)) * 1.18);
+            const poTrust = poMp > 0 ? Math.min(1.0, poMp / (poMp + 180)) : 0;
+            const rawRsZ = r[12] || 0;
+            const rsZ = rawRsZ >= 0 ? rawRsZ * mpTrust : rawRsZ * Math.max(0.55, mpTrust);
+            const fbPoZ = isProv ? Math.min(3.0, rsZ * 0.78) : rsZ * 0.85;
+            const rawPoZ = poMp > 0 ? (r[14] ?? fbPoZ) : fbPoZ;
+            const poZ = poMp > 0 ? (rawPoZ * poTrust + fbPoZ * (1 - poTrust)) : fbPoZ;
+            const strength = 0.58 * rsZ + 0.42 * poZ;
+            const rawDims = Array.isArray(r[18]) && r[18].length === 5
+              ? r[18].map((v) => (v === null || v === undefined ? 0 : v / 10.0))
+              : (p.pd || [0, 0, 0, 0, 0]);
+            const dims = mpTrust < 0.75 ? rawDims.map((v) => (v > 0 ? v * mpTrust : v)) : rawDims;
+            return { r, strength, effMp, rsZ, poZ, dims, mpTrust };
+          })
+          .sort((a, b) => b.strength - a.strength);
+
+        const qualTm = scoredTm.filter((x) => x.effMp >= 600);
+        const topTm = (qualTm.length ? qualTm : scoredTm).slice(0, 5);
+        const wts = [1.0, 0.82, 0.67, 0.55, 0.45];
+        let wSum = 0;
+        let sSum = 0;
+        let rsSum = 0;
+        let poSum = 0;
+        const dimSums = [0, 0, 0, 0, 0];
+        topTm.forEach((x, idx) => {
+          const wt = wts[idx] ?? 0.40;
+          sSum += x.strength * wt;
+          rsSum += x.rsZ * wt;
+          poSum += x.poZ * wt;
+          for (let d = 0; d < 5; d++) dimSums[d] += (x.dims[d] || 0) * wt;
+          wSum += wt;
+        });
+        const weightedZ = sSum / (wSum || 1);
+        const lift = topTm.length >= 3 ? 0.14 : topTm.length === 2 ? 0.08 : 0.0;
+        const tmPkScore = Math.max(12, Math.min(100, 36 + (weightedZ + lift) * 14.5));
+        const tmDims = dimSums.map((v) => v / (wSum || 1));
+        const bestRows = topTm.map((x) => x.r);
+        const bestRow = bestRows[0];
+        const tmPpg = bestRows.reduce((a, r) => a + (r[6] || 0), 0) / bestRows.length;
+        const tmRpg = bestRows.reduce((a, r) => a + (r[7] || 0), 0) / bestRows.length;
+        const tmApg = bestRows.reduce((a, r) => a + (r[8] || 0), 0) / bestRows.length;
+        const tmRts = bestRows.reduce((a, r) => a + (r[16] || 0), 0) / bestRows.length;
+        const tmGp = Math.round(bestRows.reduce((a, r) => a + Math.min(82, r[3] || 70), 0) / bestRows.length);
+        const tmPsiCost = Math.max(8, Math.min(100, 0.58 * tmPkScore + 0.42 * clampedPsiCost));
+
+        return {
+          id: p.id,
+          ver: `team_prime:${reqTm}`,
+          verLabel: L(`${reqTm} PRM`, `${reqTm}巅峰`),
+          isSingleSeason: false,
+          isTeamPrime: true,
+          player: p,
+          n: p.n,
+          pos: bestRow?.[21] || p.pos,
+          tm: bestRow?.[2] || reqTm,
+          psiCost: tmPsiCost,
+          pkScore: tmPkScore,
+          dims: tmDims,
+          rsZ: rsSum / (wSum || 1),
+          poZ: poSum / (wSum || 1),
+          poElev: poElev * 0.75,
+          ppg: tmPpg,
+          rpg: tmRpg,
+          apg: tmApg,
+          rts: tmRts,
+          gp: tmGp,
+          mp: Math.round(bestRows.reduce((a, r) => a + (r[4] || 0), 0) / bestRows.length),
+          durFactor: Math.max(0.65, Math.min(1.0, tmGp / 72.0)),
+          rings: p._rings || 0,
+          fmvps: p._fmvp || 0,
+        };
+      }
     }
   }
 

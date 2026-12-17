@@ -2,6 +2,7 @@
 
 import { FRANCHISE_ZH, L, isZh, playerDisplayName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import { renderMoversDrawerHTML } from './views_extra.js';
 
 function esc(s) {
@@ -64,7 +65,7 @@ export function renderPulseView(container, state, cb) {
       </div>
       <div class="kpi-cell">
         <div class="kpi-k">${L('TITLE FAVORITE (500× MC)', '夺冠头号热门 (500季)')}</div>
-        <div class="kpi-v" style="color:var(--red);font-size:26px">${esc(fav1 ? `${fav1.tm} · ${fav1.title_pct.toFixed(1)}%` : '—')}</div>
+        <div class="kpi-v" style="color:var(--red);font-size:26px;display:flex;align-items:center;gap:7px">${fav1 ? renderTeamLogoHtml(fav1.tm, { size: 'md' }) : ''}<span>${esc(fav1 ? `${fav1.tm} · ${fav1.title_pct.toFixed(1)}%` : '—')}</span></div>
         <div class="kpi-s num">${fav1 ? `${L('Proj.', '预计')} ${fav1.avg_wins.toFixed(1)}W · Net ${fav1.net_rtg >= 0 ? '+' : ''}${fav1.net_rtg.toFixed(1)}` : ''}</div>
       </div>
       <div class="kpi-cell">
@@ -107,8 +108,8 @@ export function renderPulseView(container, state, cb) {
                 ${(pulse.mvp_ladder || []).slice(0, 10).map((r, i) => `
                   <tr data-open-pid="${esc(r.id)}" style="cursor:pointer">
                     <td class="num"><strong>#${i + 1}</strong></td>
-                    <td><span class="lab-player-flex">${renderAvatarHtml(r, { size: 'sm', priority: i < 5 })}<span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span> <span class="pill show-mb-inline">${esc(r.tm)}</span></span></span></td>
-                    <td class="num hide-mb">${esc(r.tm)}</td>
+                    <td><span class="lab-player-flex">${renderAvatarHtml(r, { size: 'sm', priority: i < 5 })}<span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill">#${r.rank}</span> <span class="pill show-mb-inline team-pill-inline">${renderTeamLogoHtml(r.tm, { size: 'xs' })}${esc(r.tm)}</span></span></span></td>
+                    <td class="num hide-mb"><span class="team-pill-inline">${renderTeamLogoHtml(r.tm, { size: 'xs' })}${esc(r.tm)}</span></td>
                     <td class="r num">${r.ppg.toFixed(1)}/${r.rpg.toFixed(1)}/${r.apg.toFixed(1)}</td>
                     <td class="r num hide-mb" style="color:${r.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${r.rts >= 0 ? '+' : ''}${r.rts.toFixed(1)}%</td>
                     <td class="r num"><strong>+${r.rs_z.toFixed(2)}</strong></td>
@@ -141,7 +142,7 @@ export function renderPulseView(container, state, cb) {
                     const barW = Math.min(100, t.title_pct * 2.5);
                     return `
                       <tr>
-                        <td><strong>${esc(t.tm)}</strong> <span class="pill ${t.conf === 'W' ? 'pill-red' : 'pill-blue'}">${t.conf}</span></td>
+                        <td><span class="team-pill-inline">${renderTeamLogoHtml(t.tm, { size: 'sm' })}<strong>${esc(t.tm)}</strong> <span class="pill ${t.conf === 'W' ? 'pill-red' : 'pill-blue'}">${t.conf}</span></span></td>
                         <td class="r num">${t.avg_wins.toFixed(1)}</td>
                         <td class="r num" style="color:${t.net_rtg >= 0 ? 'var(--green)' : 'var(--red)'}">${t.net_rtg >= 0 ? '+' : ''}${t.net_rtg.toFixed(1)}</td>
                         <td class="r num">
@@ -210,7 +211,7 @@ export function renderPulseView(container, state, cb) {
                 <tr data-open-pid="${esc(r.id)}" style="cursor:pointer">
                   <td class="num"><strong>#${idx + 1}</strong></td>
                   <td><span class="lab-player-flex">${renderAvatarHtml(r, { size: 'sm' })}<strong>${esc(playerDisplayName(r.n))}</strong></span></td>
-                  <td class="num">${esc(r.tm)}</td>
+                  <td class="num"><span class="team-pill-inline">${renderTeamLogoHtml(r.tm, { size: 'xs' })}${esc(r.tm)}</span></td>
                   <td class="r num">${r.ppg.toFixed(1)}/${r.rpg.toFixed(1)}/${r.apg.toFixed(1)}</td>
                   <td class="r num">${metricFn(r)}</td>
                   <td class="r num" style="font-weight:700;color:var(--blue)">${r.score.toFixed(2)}</td>
@@ -240,7 +241,7 @@ export function renderPulseView(container, state, cb) {
                 <div class="lab-player-flex">
                   <span class="num" style="color:var(--subtle)">${(g.tmIdx - 1) * 5 + i + 1}.</span>
                   ${renderAvatarHtml(r, { size: 'sm', accent: g.tmIdx === 1 ? 'gold' : g.tmIdx === 2 ? 'blue' : '' })}
-                  <span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill" style="margin-left:3px">${esc(r.tm)}</span></span>
+                  <span><strong>${esc(playerDisplayName(r.n))}</strong> <span class="pill team-pill-inline" style="margin-left:3px">${renderTeamLogoHtml(r.tm, { size: 'xs' })}${esc(r.tm)}</span></span>
                 </div>
                 <span class="num" style="font-size:12px;color:var(--blue);font-weight:700">RS Z +${r.rs_z.toFixed(2)}</span>
               </div>
@@ -288,7 +289,7 @@ export function renderPulseView(container, state, cb) {
                 ${(pulse.title_equity || []).map((t, idx) => `
                   <tr>
                     <td class="num"><strong>#${idx + 1}</strong></td>
-                    <td><strong>${esc(teamDisp(t.tm, t.name))}</strong></td>
+                    <td><span class="team-pill-inline">${renderTeamLogoHtml(t.tm, { size: 'sm' })}<strong>${esc(teamDisp(t.tm, t.name))}</strong></span></td>
                     <td><span class="pill ${t.conf === 'W' ? 'pill-red' : 'pill-blue'}">${t.conf === 'W' ? L('West', '西') : L('East', '东')}</span></td>
                     <td style="font-size:12px;color:var(--muted)"><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">${(t.stars || []).map((s) => `<span class="lab-player-flex" style="gap:5px;cursor:pointer" data-open-pid="${esc(s.id)}">${renderAvatarHtml(s, { size: 'xs' })}<span style="text-decoration:underline dotted">${esc(playerDisplayName(s.n))}</span></span>`).join('')}</span></td>
                     <td class="r num">${t.off_rtg.toFixed(1)}</td>
@@ -328,7 +329,7 @@ export function renderPulseView(container, state, cb) {
               <tbody>
                 ${(pulse.milestones || []).map((m) => `
                   <tr>
-                    <td><span class="lab-player-flex" style="cursor:pointer" data-open-pid="${esc(m.id)}">${renderAvatarHtml(m, { size: 'sm' })}<span><strong>${esc(playerDisplayName(m.n))}</strong> <span class="pill">${esc(m.tm)}</span></span></span></td>
+                    <td><span class="lab-player-flex" style="cursor:pointer" data-open-pid="${esc(m.id)}">${renderAvatarHtml(m, { size: 'sm' })}<span><strong>${esc(playerDisplayName(m.n))}</strong> <span class="pill team-pill-inline">${renderTeamLogoHtml(m.tm, { size: 'xs' })}${esc(m.tm)}</span></span></span></td>
                     <td class="r num"><strong>#${m.rank}</strong></td>
                     <td class="r num">${m.psi.toFixed(2)}</td>
                     <td><span class="lab-player-flex" style="cursor:pointer" data-open-pid="${esc(m.next_id)}">${renderAvatarHtml({ id: m.next_id, nid: m.next_nid }, { size: 'sm' })}<span><strong class="num">#${m.next_rank}</strong> ${esc(playerDisplayName(m.next_n))}</span></span></td>
@@ -360,7 +361,7 @@ export function renderPulseView(container, state, cb) {
         )}</p>
       </div>
       <div class="ed-actions">
-        <button type="button" class="lab-btn lab-btn-red" id="btn-launch-draft-pk">🏀 ${L('Spin-Draft 5v5 PK →', '转盘抽队 5v5 PK →')}</button>
+        <button type="button" class="lab-btn lab-btn-red" id="btn-launch-draft-pk">🏀 ${L('Spin-Draft PK →', '转盘选秀 PK →')}</button>
         <button type="button" class="lab-btn lab-btn-primary" id="btn-pulse-poster">${L('Morning Pulse Poster', '生成早报海报')}</button>
       </div>
     </div>

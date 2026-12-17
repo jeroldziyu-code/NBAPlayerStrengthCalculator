@@ -13,6 +13,7 @@ import {
 } from './sim5v5.js';
 import { FRANCHISE_ZH, L, isZh, playerDisplayName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import { renderDraftArena, stopDraftTimers } from './views_draft.js';
 
 function esc(s) {
@@ -239,9 +240,12 @@ export function renderGmView(container, state, cb, forcedTab = null) {
       return `
         <div class="sheet ${isB ? 'sheet-red' : 'sheet-blue'}">
           <div class="sheet-head">
-            <select class="lab-select trade-tm-sel" data-side="${side}" style="font-weight:700;max-width:230px">
-              ${state.gmLeague.map((t) => `<option value="${esc(t.tm)}" ${t.tm === tmObj.tm ? 'selected' : ''}>${esc(tmLabel(t))}</option>`).join('')}
-            </select>
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              ${renderTeamLogoHtml(tmObj.tm, { year: state.gmYear, size: 'md' })}
+              <select class="lab-select trade-tm-sel" data-side="${side}" style="font-weight:700;max-width:220px">
+                ${state.gmLeague.map((t) => `<option value="${esc(t.tm)}" ${t.tm === tmObj.tm ? 'selected' : ''}>${esc(tmLabel(t))}</option>`).join('')}
+              </select>
+            </div>
             <span class="sheet-sub num">${L('Net', '净效率')} ${ev.netRtg >= 0 ? '+' : ''}${ev.netRtg.toFixed(1)} · ${L('Chem', '化学')} ${ev.fitScore >= 0 ? '+' : ''}${ev.fitScore.toFixed(1)}</span>
           </div>
           <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${L('Click 1–3 players to put on the trade block:', '勾选 1–3 名球员加入交易筹码：')}</div>
@@ -288,8 +292,8 @@ export function renderGmView(container, state, cb, forcedTab = null) {
             { tm: tr.teamB, pre: tr.preB, post: tr.postB, preW: tr.preWinsB, postW: tr.postWinsB, dw: tr.winDeltaB, preT: tr.preTitleB, postT: tr.postTitleB, gr: tr.gradeB, col: 'var(--red)' },
           ].map((x) => `
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:14px 16px">
-              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
-                <strong style="font-family:var(--font-display);font-size:26px;color:${x.col}">${esc(tmLabel(x.tm))}</strong>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px">
+                <strong style="font-family:var(--font-display);font-size:26px;color:${x.col};display:inline-flex;align-items:center;gap:7px">${renderTeamLogoHtml(x.tm.tm, { year: state.gmYear, size: 'md' })}<span>${esc(tmLabel(x.tm))}</span></strong>
                 <span class="num" style="font-family:var(--font-display);font-size:30px;font-weight:800;color:${x.gr.col}">${L('Grade', '评级')} ${x.gr.g}</span>
               </div>
               <table class="ed-table">
@@ -433,7 +437,7 @@ export function renderGmView(container, state, cb, forcedTab = null) {
     <div class="kpi-strip">
       <div class="kpi-cell">
         <div class="kpi-k">${L('TRACKED FRANCHISE', '追踪球队')}</div>
-        <div class="kpi-v" style="font-size:24px;color:var(--blue)">${esc(tmLabel(focusObj))}</div>
+        <div class="kpi-v" style="font-size:24px;color:var(--blue);display:flex;align-items:center;gap:7px">${renderTeamLogoHtml(focusTm, { year: state.gmYear, size: 'md' })}<span>${esc(tmLabel(focusObj))}</span></div>
         <div class="kpi-s">${dyn.fromTrade ? L('Custom Traded Roster Active', '已应用自定义交易阵容') : L(`Authentic ${state.gmYear} Base`, `${state.gmYear} 原始阵容`)}</div>
       </div>
       <div class="kpi-cell">
@@ -476,7 +480,7 @@ export function renderGmView(container, state, cb, forcedTab = null) {
                 ${dyn.log.map((r) => `
                   <tr>
                     <td class="num"><strong>${r.year}</strong></td>
-                    <td><strong style="color:${r.champTm === focusTm ? 'var(--gold-text)' : 'var(--ink)'}">🏆 ${esc(formatDynastyChampLabel(r))}</strong></td>
+                    <td><span class="team-pill-inline">${renderTeamLogoHtml(r.champTm, { year: r.year, size: 'sm' })}<strong style="color:${r.champTm === focusTm ? 'var(--gold-text)' : 'var(--ink)'}">🏆 ${esc(formatDynastyChampLabel(r))}</strong></span></td>
                     <td>${esc(playerDisplayName(r.fmvpName))}</td>
                     <td>${esc(playerDisplayName(r.mvpName))}</td>
                     <td class="r num"><strong>${r.focusW}–${r.focusL}</strong></td>
@@ -491,7 +495,7 @@ export function renderGmView(container, state, cb, forcedTab = null) {
 
       <div class="sheet sheet-gold">
         <div class="sheet-head">
-          <h3>${L(`${focusTm} Active 8-Man Core (${dyn.curYear})`, `${focusTm} 当前 8 人轮换核心（${dyn.curYear}）`)}</h3>
+          <h3 style="display:flex;align-items:center;gap:7px">${renderTeamLogoHtml(focusTm, { year: dyn.curYear, size: 'sm' })}<span>${L(`${focusTm} Active 8-Man Core (${dyn.curYear})`, `${focusTm} 当前 8 人轮换核心（${dyn.curYear}）`)}</span></h3>
         </div>
         ${(focusObj?.roster || []).map((raw, idx) => {
           const inst = resolvePlayerInstance(raw, state.data.byId);
@@ -506,7 +510,7 @@ export function renderGmView(container, state, cb, forcedTab = null) {
           <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border)">
             <div class="kpi-k" style="margin-bottom:6px">${L('TITLES WON IN THIS 5-YR WINDOW', '本五年周期夺冠次数')}</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              ${tallyArr.map(([tm, cnt]) => `<span class="pill ${tm === focusTm ? 'pill-gold' : 'pill-blue'}">${esc(tm)} ×${cnt}</span>`).join('')}
+              ${tallyArr.map(([tm, cnt]) => `<span class="pill team-pill-inline ${tm === focusTm ? 'pill-gold' : 'pill-blue'}">${renderTeamLogoHtml(tm, { year: state.gmYear, size: 'xs' })}${esc(tm)} ×${cnt}</span>`).join('')}
             </div>
           </div>
         ` : ''}

@@ -946,9 +946,24 @@
   .pbp-series-score {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    font-size: 16px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    font-size: 15.5px;
     font-weight: 700;
+  }
+  .pbp-series-side {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .pbp-series-side.is-a { color: var(--blue); }
+  .pbp-series-side.is-b { color: var(--red); }
+  .pbp-series-nm {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .pbp-series-score strong { font-family: var(--font-display); font-size: 26px; line-height: 1; }
   .pbp-games-strip { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -1074,12 +1089,52 @@
   .pbp-linescore th { color: rgba(255, 255, 255, 0.6); font-weight: 700; }
   .pbp-wp-wrap {
     width: 100%;
-    background: rgba(255, 255, 255, 0.96);
-    color: var(--ink);
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
     border-radius: 5px;
-    padding: 4px 8px 2px;
+    padding: 5px 8px 3px;
   }
-  .pbp-wp-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .pbp-wp-wrap .kpi-k { color: rgba(255, 255, 255, 0.72); flex-shrink: 0; }
+  .pbp-wp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .pbp-wp-teams {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .pbp-wp-side {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .pbp-wp-nm {
+    display: inline-block;
+    max-width: 82px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pbp-wp-side.is-a { color: #93C5FD; }
+  .pbp-wp-side.is-b { color: #FCA5A5; }
+  .pbp-box-splits {
+    font-size: 11px;
+    white-space: normal;
+    line-height: 1.35;
+    max-width: 100%;
+  }
   .pbp-wp-svg { width: 100%; height: 48px; display: block; }
 
   /* Controls & Live Coach Huddle */
@@ -1180,6 +1235,54 @@
   .pbp-bench-pill.is-selected { border-color: var(--blue); background: var(--blue-soft); }
   .pbp-bench-pill.is-out { opacity: 0.6; }
   .pbp-bench-nm { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+  .pbp-sub-in-btn {
+    padding: 3px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Live Team Shooting & Run Telemetry Strip (Balances Right Column Height!) */
+  .pbp-feed-col { display: flex; flex-direction: column; gap: 10px; }
+  .pbp-live-compare-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 2.5px solid var(--ink);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+  }
+  .pbp-live-compare-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .pbp-live-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .pbp-cmp-cell {
+    background: var(--bg);
+    border: 1px solid var(--surface-alt);
+    border-radius: 5px;
+    padding: 6px 8px;
+    text-align: center;
+  }
+  .pbp-cmp-lbl {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--subtle);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+  .pbp-cmp-vals { font-size: 12.5px; }
 
   /* Play-by-Play Live Ticker Feed */
   .pbp-feed-card {
@@ -1247,6 +1350,91 @@
   .pbp-box-table { font-size: 11.5px; }
   .pbp-box-table th, .pbp-box-table td { padding: 5px 5px; }
   .pbp-box-table tr.is-on-floor { background: rgba(29, 66, 138, 0.035); }
+  .pbp-box-table th:first-child,
+  .pbp-box-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--surface);
+    box-shadow: 2px 0 4px rgba(12, 18, 32, 0.06);
+  }
+  .pbp-box-table thead th:first-child { background: var(--bg); z-index: 3; }
+  .pbp-box-table tr.is-on-floor td:first-child { background: #F4F7FC; }
+
+  /* ===================================================
+     v4.1 MODERN & HISTORICAL NBA/ABA TEAM LOGOS
+     =================================================== */
+  .team-logo {
+    display: inline-block;
+    object-fit: contain;
+    vertical-align: middle;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .team-logo-xs { width: 15px; height: 15px; }
+  .team-logo-sm { width: 20px; height: 20px; }
+  .team-logo-md { width: 28px; height: 28px; }
+  .team-logo-lg { width: 42px; height: 42px; }
+  .team-logo-xl { width: 56px; height: 56px; }
+  .team-pill-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .team-lineage-logos {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    vertical-align: middle;
+  }
+  .team-lineage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px 3px 5px;
+    border-radius: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .draft-drum-core {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .draft-drum-logo-box {
+    width: 64px;
+    height: 64px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 4px;
+  }
+  .draft-drum-logo-box[hidden] { display: none; }
+  .fr-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .fr-hero-lineage {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
 
   /* Unified Tablet Breakpoint (<= 1024px) */
   @media (max-width: 1024px) {
@@ -1301,6 +1489,8 @@
     .draft-drum-arena.is-landed .draft-drum-readout.is-centered { text-align: left; }
     .draft-drum-arena.is-landed .draft-drum-code { font-size: 26px; }
     .draft-drum-arena.is-landed .draft-drum-name { font-size: 12px; margin-top: 1px; }
+    .draft-drum-arena.is-landed .draft-drum-logo-box { width: 34px; height: 34px; border-radius: 7px; padding: 2px; }
+    .draft-drum-arena.is-landed .draft-drum-logo-box .team-logo-xl { width: 28px; height: 28px; }
     .draft-drum-arena.is-landed .draft-drum-year { font-size: 22px; }
     .draft-drum-arena.is-landed .draft-drum-year-box { min-width: 62px; }
     .draft-drum-arena.is-landed .draft-wheel-btns {
@@ -1355,5 +1545,10 @@
     .pbp-sb-score { font-size: 40px; }
     .pbp-feed-list { max-height: 420px; }
     .pbp-locker-actions .lab-btn { width: 100%; justify-content: center; }
+    .pbp-controls-strip .lab-btn,
+    .pbp-sub-in-btn { min-height: 38px; padding: 6px 10px; font-size: 12px; }
+    .pbp-series-nm { max-width: 125px; }
+    .pbp-wp-nm { max-width: 58px; }
+    .pbp-live-compare-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 }

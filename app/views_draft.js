@@ -10,6 +10,12 @@ import { SLOTS_5V5, SLOTS_8MAN, RULESETS, evaluateSlotPositionFit, resolvePlayer
 import { FRANCHISE_ZH, L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
 import {
+  renderFranchiseLineageLogosHtml,
+  renderTeamLogoHtml,
+  resolveEraIdentity,
+  resolveTeamLogoUrl,
+} from './teamLogos.js';
+import {
   buildFranchiseCandidatePool,
   buildTeamYearCandidatePool,
   createSharedSnakeSchedule,
@@ -623,6 +629,10 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
           : '';
     }
     const tmBadge = entry?.tm || '';
+    const tmYear = typeof entry?.ver === 'number' ? entry.ver : null;
+    const eraTm = tmBadge ? resolveEraIdentity(tmBadge, tmYear) : null;
+    const tmDisplayCode = eraTm?.code || tmBadge;
+    const tmLogoHtml = tmBadge ? renderTeamLogoHtml(tmBadge, { year: tmYear, size: 'xs' }) : '';
     return `
       <div class="draft-slot-row is-filled ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere ? 'is-swappable' : ''} ${isSwapSrc ? 'is-swap-src' : ''}" ${swapAttrs}>
         <span class="draft-slot-pos ${isBenchSlot ? 'is-bench' : (isB ? 'is-b' : 'is-a')}">${slotName}</span>
@@ -630,7 +640,7 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
         <div class="draft-slot-main">
           <div class="draft-slot-name">
             <strong>${esc(playerDisplayName(inst.player))}</strong>
-            <span class="pill">${esc(inst.verLabel || '')}${tmBadge ? ` · ${esc(tmBadge)}` : ''}</span>
+            <span class="pill team-pill-inline">${tmLogoHtml}${esc(inst.verLabel || '')}${tmDisplayCode ? ` · ${esc(tmDisplayCode)}` : ''}</span>
             ${posBadge}
           </div>
           <div class="draft-slot-meta num">
@@ -652,7 +662,7 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
             <span style="color:${titleColor};font-family:var(--font-display);font-size:24px;font-weight:800;letter-spacing:0.02em">${esc(teamTitle)}</span>
             ${isMySide ? `<span class="pill ${isB ? 'pill-red' : 'pill-blue'}">${L('YOU', '你的阵营')}</span>` : ''}
             ${isLockedByChallenge ? `<span class="pill pill-gold">${L('CHALLENGE LINEUP', '擂主阵容')}</span>` : ''}
-            ${spinMeta?.tm ? `<span class="pill num" style="background:${franchiseColor(spinMeta.tm)};color:#fff">${esc(spinMeta.tm)}${spinMeta.year ? ` '${String(spinMeta.year).slice(-2)}` : ''}</span>` : ''}
+            ${spinMeta?.tm ? `<span class="pill num team-pill-inline" style="background:${franchiseColor(spinMeta.tm)};color:#fff">${renderTeamLogoHtml(spinMeta.tm, { year: spinMeta.year || null, size: 'xs' })}${esc(resolveEraIdentity(spinMeta.tm, spinMeta.year || null).code || spinMeta.tm)}${spinMeta.year ? ` '${String(spinMeta.year).slice(-2)}` : ''}</span>` : ''}
           </div>
           <div class="sheet-sub num">
             ${count}/${rSize} ${L('Drafted', '已选')} · ${L('Talent', '硬实力')} <strong>${starterCnt ? ev.rawTalent.toFixed(1) : '—'}</strong> · ${L('Fit', '适配度')} <strong style="color:${starterCnt ? ev.grade.color : 'var(--subtle)'}">${starterCnt ? ev.fitIndex.toFixed(1) : '—'}</strong>
@@ -736,10 +746,11 @@ export function renderDraftArena(container, state, cb) {
   const countB = d.rosterB.filter(Boolean).length;
   const bothComplete = evalA.complete && evalB.complete && countA >= rSize && countB >= rSize;
   const matchup = bothComplete
-    ? evaluateDraftMatchup(evalA, evalB, { fitWeight: d.fitWeight, ruleset: d.ruleset })
+    ? evaluateDraftMatchup(evalA, evalB, { fitWeight: d.fitWeight, ruleset: d.ruleset, benchEvA, benchEvB })
     : null;
   if (bothComplete && !d.coachSeries) {
-    d.coachSeries = createCoachSeriesState();
+    const initAiSide = d.opponentMode === 'hotseat' ? null : (d.challengeInfo ? 'A' : (d.opponentMode === 'online' ? null : 'B'));
+    d.coachSeries = createCoachSeriesState({ aiSide: initAiSide });
   }
 
   const mySide = getControllableSide(d);
@@ -906,7 +917,9 @@ export function renderDraftArena(container, state, cb) {
 
       ${d.challengeInfo ? `
         <div class="draft-challenge-banner">
-          <span>🏆 ${L(`Async Challenge from ${esc(d.challengeInfo.fromName)}! Their 5-man squad is locked on the left — spin & build a counter-lineup to beat them.`, `收到来自 ${esc(d.challengeInfo.fromName)} 的微信挑战！对方五人组已锁定在左侧 — 抽签组建针对阵容击败他们！`)}</span>
+          <span>🏆 ${rSize === 8
+            ? L(`Async Challenge from ${esc(d.challengeInfo.fromName)}! Their 8-man squad is locked on the left — spin & build a counter-lineup to beat them.`, `收到来自 ${esc(d.challengeInfo.fromName)} 的微信挑战！对方八人轮换已锁定在左侧 — 抽签组建针对阵容击败他们！`)
+            : L(`Async Challenge from ${esc(d.challengeInfo.fromName)}! Their 5-man squad is locked on the left — spin & build a counter-lineup to beat them.`, `收到来自 ${esc(d.challengeInfo.fromName)} 的微信挑战！对方五人组已锁定在左侧 — 抽签组建针对阵容击败他们！`)}</span>
         </div>
       ` : ''}
     </div>
@@ -1078,10 +1091,11 @@ export function renderDraftArena(container, state, cb) {
 
     renderCandidateRowsHtml = (filteredList) => filteredList.slice(0, 40).map((c) => {
       const p = c.player;
+      const tmPrimeKey = `team_prime:${d.currentSpin.tm}`;
       const chosenVer = d.spinRule === 'team_year'
         ? d.currentSpin.year
         : (d.selectedVerMap[p.id] ?? c.bestYear);
-      const inst = resolvePlayerInstance({ id: p.id, ver: chosenVer }, byId, { officialBaseline: true });
+      const inst = resolvePlayerInstance({ id: p.id, ver: chosenVer, tm: d.currentSpin.tm }, byId, { officialBaseline: true });
       if (!inst) return '';
       const trial = myRoster.slice(0, 5);
       const isBenchTarget = activeTargetSlotIdx >= 5;
@@ -1101,16 +1115,20 @@ export function renderDraftArena(container, state, cb) {
             ? `<span class="pill pill-gold">${L(`FLEX @ ${activeTargetSlotName}`, `客串 ${activeTargetSlotName}`)}</span>`
             : '';
       }
+      const twilightPill = d.spinRule === 'franchise' && c.isTwilightStint
+        ? `<span class="pill pill-gold" title="${L('Late-career or low-impact stint with this franchise (PK < 48)', '在该队仅为暮年或低产出期（实战战力 < 48）')}">${L('TWILIGHT', '暮年')}</span>`
+        : '';
       const seasonPosLbl = String(inst.pos || p.pos || '').toUpperCase();
       const careerPosLbl = String(p.pos || '').toUpperCase();
       const posDisplay = (inst.isSingleSeason && seasonPosLbl && seasonPosLbl !== careerPosLbl)
         ? `${seasonPosLbl} · ${L('Car', '生涯')} ${careerPosLbl}`
         : careerPosLbl;
 
+      const spinEra = resolveEraIdentity(d.currentSpin.tm, d.spinRule === 'team_year' ? d.currentSpin.year : null);
       const verControl = d.spinRule === 'team_year'
-        ? `<span class="pill num">'${String(d.currentSpin.year).slice(-2)} ${esc(d.currentSpin.tm)}</span>`
+        ? `<span class="pill num team-pill-inline">${renderTeamLogoHtml(d.currentSpin.tm, { year: d.currentSpin.year, size: 'xs' })}'${String(d.currentSpin.year).slice(-2)} ${esc(spinEra.code || d.currentSpin.tm)}</span>`
         : `<select class="lab-select draft-ver-sel" data-pid="${esc(p.id)}" style="height:28px;font-size:11.5px;padding:0 6px">
-            <option value="prime" ${chosenVer === 'prime' ? 'selected' : ''}>${L('Career Prime (5-Yr Peak)', '生涯巅峰（5季核）')}</option>
+            ${c.matchedSeasons.length >= 2 ? `<option value="${esc(tmPrimeKey)}" ${chosenVer === tmPrimeKey ? 'selected' : ''}>${L(`${d.currentSpin.tm} Franchise Prime`, `${d.currentSpin.tm} 队史巅峰`)}</option>` : ''}
             ${c.matchedSeasons.map((s) => `<option value="${s[0]}" ${Number(chosenVer) === s[0] ? 'selected' : ''}>${s[0]}${s[0] === c.bestYear ? ' ★' : ''} (${s[6].toFixed(1)}p/${s[7].toFixed(1)}r/${s[8].toFixed(1)}a)</option>`).join('')}
           </select>`;
 
@@ -1124,6 +1142,7 @@ export function renderDraftArena(container, state, cb) {
                 <span class="pill">${esc(posDisplay)}</span>
                 <span class="sheet-sub num">#${p._rank}</span>
                 ${posPillHtml}
+                ${twilightPill}
               </div>
               <div class="sheet-sub num">
                 ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}% · PK <strong>${inst.pkScore.toFixed(1)}</strong>
@@ -1154,16 +1173,27 @@ export function renderDraftArena(container, state, cb) {
       activeTargetSlotIdx = d.selectedSlotIdx >= 0 && d.selectedSlotIdx < rSize && !myRoster[d.selectedSlotIdx] ? d.selectedSlotIdx : firstOpenSlot(myRoster);
       activeTargetSlotName = activeSlotLabels[activeTargetSlotIdx] || 'PG';
 
+      const landedEra = d.spinRule === 'team_year' && d.currentSpin.year
+        ? resolveEraIdentity(d.currentSpin.tm, d.currentSpin.year)
+        : null;
+      const landedTitle = landedEra && (landedEra.en || landedEra.zh)
+        ? `${d.currentSpin.year} ${landedEra.code} · ${isZh() ? landedEra.zh : landedEra.en}`
+        : (d.spinRule === 'team_year' ? `${d.currentSpin.year} ${franchiseLabel(landedFr)}` : franchiseLabel(landedFr));
+      const landedLogoHtml = d.spinRule === 'team_year' && d.currentSpin.year
+        ? renderTeamLogoHtml(d.currentSpin.tm, { year: d.currentSpin.year, size: 'md' })
+        : renderFranchiseLineageLogosHtml(d.currentSpin.tm, { size: 'sm', max: 3 });
+
       candidatesHtml = `
         <div class="draft-candidates-panel" id="draft-candidates-panel">
           <div class="draft-cand-header">
-            <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${landedLogoHtml}
               <strong style="font-family:var(--font-display);font-size:22px;color:var(--ink)">
                 ${d.spinRule === 'team_year'
-                  ? L(`${d.currentSpin.year} ${franchiseLabel(landedFr)} Roster`, `${d.currentSpin.year} ${franchiseLabel(landedFr)} 当季阵容`)
-                  : L(`${franchiseLabel(landedFr)} — Eligible Franchise Legends`, `${franchiseLabel(landedFr)} — 队史可选球星池`)}
+                  ? L(`${landedTitle} Roster`, `${landedTitle} 当季阵容`)
+                  : L(`${landedTitle} — Eligible Franchise Legends`, `${landedTitle} — 队史可选球星池`)}
               </strong>
-              <span class="sheet-sub" id="draft-cand-count" style="margin-left:8px;white-space:nowrap;display:inline-block">${filtered.length} ${L('Available', '人可选')}</span>
+              <span class="sheet-sub" id="draft-cand-count" style="white-space:nowrap;display:inline-block">${filtered.length} ${L('Available', '人可选')}</span>
             </div>
             <div class="draft-cand-filters">
               <input type="search" class="lab-input" id="draft-cand-search" style="width:170px;height:30px;font-size:12.5px" value="${esc(d.searchQuery)}" placeholder="${L('Search player…', '搜索球员姓名…')}" />
@@ -1229,6 +1259,17 @@ export function renderDraftArena(container, state, cb) {
       ? `<span class="pill pill-gold num" style="font-size:10.5px">${d.fairMode === 'snake' ? L(`SNAKE R${(d.snakeRound || 0) + 1}/${rSize} · T${d.currentSpin.tier}`, `蛇形 R${(d.snakeRound || 0) + 1}/${rSize} · 第${d.currentSpin.tier}档`) : L(`TIER ${d.currentSpin.tier}/5`, `第 ${d.currentSpin.tier}/5 档`)}</span>`
       : '';
 
+    const drumEra = d.currentSpin?.tm
+      ? resolveEraIdentity(d.currentSpin.tm, d.spinRule === 'team_year' ? d.currentSpin.year : null)
+      : null;
+    const drumDisplayCode = drumEra?.code || d.currentSpin?.tm || 'NBA';
+    const drumDisplayName = d.currentSpin?.tm
+      ? ((isZh() ? drumEra?.zh : drumEra?.en) || franchiseShortName(d.currentSpin.tm, franchises))
+      : L('30 NBA FRANCHISES', 'NBA 30 支球队池');
+    const drumLogoUrl = d.currentSpin?.tm
+      ? resolveTeamLogoUrl(d.currentSpin.tm, d.spinRule === 'team_year' ? d.currentSpin.year : null)
+      : '';
+
     wheelStageHtml = `
       <div class="sheet sheet-ink draft-wheel-stage">
         <div class="draft-turn-bar">
@@ -1243,10 +1284,13 @@ export function renderDraftArena(container, state, cb) {
             <div class="draft-drum-pointer-top" aria-hidden="true">▼</div>
             <div class="draft-drum-stripe" id="draft-drum-stripe" style="background:${wheelColor}"></div>
             ${isSingleDrum ? `<div class="draft-drum-ghost num" id="draft-ghost-left">${esc(frAt(-2))} · ${esc(frAt(-1))}</div>` : ''}
-            <div class="draft-drum-readout ${isSingleDrum ? 'is-centered' : ''}">
-              <div class="draft-drum-code num" id="draft-wheel-code">${esc(d.currentSpin?.tm || 'NBA')}</div>
-              <div class="draft-drum-name" id="draft-wheel-name">
-                ${d.currentSpin?.tm ? esc(franchiseShortName(d.currentSpin.tm, franchises)) : L('30 NBA FRANCHISES', 'NBA 30 支球队池')}
+            <div class="draft-drum-core">
+              <div class="draft-drum-logo-box" id="draft-wheel-logo-wrap" ${drumLogoUrl ? '' : 'hidden'}>
+                <img class="team-logo team-logo-xl" id="draft-wheel-logo" src="${esc(drumLogoUrl)}" alt="${esc(drumDisplayCode)}" decoding="async" />
+              </div>
+              <div class="draft-drum-readout ${isSingleDrum ? 'is-centered' : ''}">
+                <div class="draft-drum-code num" id="draft-wheel-code">${esc(drumDisplayCode)}</div>
+                <div class="draft-drum-name" id="draft-wheel-name">${esc(drumDisplayName)}</div>
               </div>
             </div>
             ${isSingleDrum ? `<div class="draft-drum-ghost num" id="draft-ghost-right">${esc(frAt(1))} · ${esc(frAt(2))}</div>` : ''}
@@ -1302,17 +1346,17 @@ export function renderDraftArena(container, state, cb) {
       <div class="sheet sheet-gold draft-verdict-stage" id="draft-verdict-stage">
         <div class="sheet-head">
           <div>
-            <div class="ed-kicker" style="margin-bottom:2px">${L('5V5 DRAFT PK VERDICT · 7-AXIS FIT ENGINE', '5v5 选秀实战 PK 裁决 · 七维适配度引擎')}</div>
+            <div class="ed-kicker" style="margin-bottom:2px">${rSize === 8 ? L('8-MAN DRAFT PK VERDICT · 7-AXIS FIT ENGINE', '8 人轮换选秀 PK 裁决 · 七维适配度引擎') : L('5V5 DRAFT PK VERDICT · 7-AXIS FIT ENGINE', '5v5 选秀实战 PK 裁决 · 七维适配度引擎')}</div>
             <h3 style="font-size:28px">
               ${L(`${safeFavName} Favored (${favSide === 'A' ? pctA : pctB}% Series Odds)`, `${safeFavName} 占优（七战四胜胜率 ${favSide === 'A' ? pctA : pctB}%）`)}
               ${fitUpset ? `<span class="pill pill-gold" style="margin-left:8px;vertical-align:middle">⚡ ${L('FIT UPSET!', '适配度以下克上！')}</span>` : ''}
             </h3>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="lab-btn lab-btn-red" id="btn-sim-pk-series">
-              🏀 ${sr ? L('Re-Simulate Bo7 Series', '重赛七场四胜') : L('Simulate Best-of-7 PK Series', '开启七场四胜 PK 决战')}
-            </button>
             <button type="button" class="lab-btn lab-btn-primary" id="btn-share-pk-poster">${L('Share PK Poster', '生成 PK 海报')}</button>
+            <button type="button" class="lab-btn" id="btn-sim-pk-series" title="${L('Instant mathematical Bo7 preview (use Head Coach Broadcast Studio below for real possession-by-possession games!)', '秒速推演七场概览（如需真实逐回合直播与主帅临场指挥请使用下方演播室）')}">
+              ⚡ ${sr ? L('Re-Run Quick Bo7', '重跑秒速推演') : L('Quick Bo7 Preview', '秒速七场推演')}
+            </button>
             <button type="button" class="lab-btn" id="btn-copy-chal-link">${L('Copy WeChat Challenge Link', '复制微信挑战链接')}</button>
             <button type="button" class="lab-btn" id="btn-verdict-how">? ${L('Why This Score?', '评分规则')}</button>
             <button type="button" class="lab-btn" id="btn-pk-rematch">${L('Rematch', '再来一局')}</button>
@@ -1356,6 +1400,13 @@ export function renderDraftArena(container, state, cb) {
                     <td class="r num" style="color:${curMatchup.counterEdgeA > 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterEdgeA > 0 ? `+${curMatchup.counterEdgeA.toFixed(1)}` : '0.0'}</td>
                     <td class="r num" style="color:${curMatchup.counterEdgeB > 0 ? 'var(--green)' : 'var(--muted)'}">${curMatchup.counterEdgeB > 0 ? `+${curMatchup.counterEdgeB.toFixed(1)}` : '0.0'}</td>`;
                 })()}</tr>
+                ${curMatchup.hasBench && benchEvA && benchEvB ? `
+                  <tr>
+                    <td>${L(`8-Man Bench Depth (${benchEvA.benchScore} vs ${benchEvB.benchScore})`, `八人板凳深度修正 (${benchEvA.benchScore} vs ${benchEvB.benchScore})`)}</td>
+                    <td class="r num" style="color:${curMatchup.benchContribA >= 0 ? 'var(--green)' : 'var(--red)'}">${curMatchup.benchContribA >= 0 ? '+' : ''}${curMatchup.benchContribA.toFixed(1)}</td>
+                    <td class="r num" style="color:${curMatchup.benchContribB >= 0 ? 'var(--green)' : 'var(--red)'}">${curMatchup.benchContribB >= 0 ? '+' : ''}${curMatchup.benchContribB.toFixed(1)}</td>
+                  </tr>
+                ` : ''}
                 <tr style="border-top:1.5px solid var(--border-strong);background:var(--surface)"><td><strong>${L('Total Match Power', '终局综合总战力')}</strong></td><td class="r num" style="color:var(--blue);font-size:15px"><strong>${curMatchup.totalPowerA.toFixed(1)}</strong></td><td class="r num" style="color:var(--red);font-size:15px"><strong>${curMatchup.totalPowerB.toFixed(1)}</strong></td></tr>
               </tbody>
             </table>
@@ -1468,9 +1519,53 @@ export function renderDraftArena(container, state, cb) {
     </div>
   `;
 
+  // Convert a completed Live Coach Broadcast Series into the Share Card's seriesResult shape (single source of truth!)
+  const resolveUnifiedSeriesForPoster = () => {
+    const cs = d.coachSeries;
+    if (cs && cs.seriesWinner && cs.seriesMvp) {
+      return {
+        winner: cs.seriesWinner,
+        wA: cs.winsA,
+        wB: cs.winsB,
+        games: cs.games.map((gm) => ({
+          game: gm.gameNumber,
+          winner: gm.winner,
+          scoreA: gm.scoreA,
+          scoreB: gm.scoreB,
+          series: '',
+          mvp: { name: gm.mvp.nameEn, pts: gm.mvp.pts, reb: gm.mvp.reb, ast: gm.mvp.ast },
+        })),
+        mvp: {
+          player: cs.seriesMvp.player,
+          ver: cs.seriesMvp.ver,
+          ppg: cs.seriesMvp.ppg,
+          rpg: cs.seriesMvp.rpg,
+          apg: cs.seriesMvp.apg,
+        },
+      };
+    }
+    return d.seriesResult;
+  };
+
+  const triggerDraftPosterShare = () => {
+    if (!bothComplete || !liveMatchup) return;
+    cb.shareDraftPkPoster({
+      labelA,
+      labelB,
+      rosterA: d.rosterA,
+      rosterB: d.rosterB,
+      evalA,
+      evalB,
+      matchup: liveMatchup,
+      seriesResult: resolveUnifiedSeriesForPoster(),
+      spinRule: d.spinRule,
+      fitWeight: d.fitWeight,
+    });
+  };
+
   // Mount Live Play-by-Play & Head Coach Series Studio once both teams finish drafting!
   const mountBroadcastStudio = () => {
-    const bMount = document.getElementById('draft-broadcast-mount');
+    const bMount = container.querySelector('#draft-broadcast-mount');
     if (!bMount) return;
     if (!bothComplete || !d.coachSeries) {
       bMount.innerHTML = '';
@@ -1495,9 +1590,22 @@ export function renderDraftArena(container, state, cb) {
       fitWeight: d.fitWeight,
       seed: d.seed,
       userSide: uSide,
+      preGameProbA: liveMatchup?.pGameA ?? null,
+      is5v5Quick: rSize === 5,
     }, {
       showToast: cb.showToast,
-      onSeriesUpdated: () => {},
+      onSeriesUpdated: () => {
+        // Clear any separate quick-sim preview once a real Head Coach Series game finishes so zero dual-champion conflict!
+        if (d.seriesResult) {
+          d.seriesResult = null;
+          const vMount = document.getElementById('draft-verdict-mount');
+          if (vMount && liveMatchup) {
+            vMount.innerHTML = buildVerdictHtml(liveMatchup);
+            wireVerdictActions();
+          }
+        }
+      },
+      onShareSeriesPoster: () => triggerDraftPosterShare(),
     });
   };
   mountBroadcastStudio();
@@ -1769,19 +1877,7 @@ export function renderDraftArena(container, state, cb) {
       }
     });
     document.getElementById('btn-share-pk-poster')?.addEventListener('click', () => {
-      if (!bothComplete || !liveMatchup) return;
-      cb.shareDraftPkPoster({
-        labelA,
-        labelB,
-        rosterA: d.rosterA,
-        rosterB: d.rosterB,
-        evalA,
-        evalB,
-        matchup: liveMatchup,
-        seriesResult: d.seriesResult,
-        spinRule: d.spinRule,
-        fitWeight: d.fitWeight,
-      });
+      triggerDraftPosterShare();
     });
     document.getElementById('btn-copy-chal-link')?.addEventListener('click', async () => {
       const chal = encodeChallengePayload(d);
@@ -1790,7 +1886,9 @@ export function renderDraftArena(container, state, cb) {
         : `${window.location.origin}${window.location.pathname}#v=draft&chal=${chal}`;
       try {
         await navigator.clipboard.writeText(url);
-        cb.showToast?.(L('Copied Async WeChat Challenge Link! Send to a friend to battle your 5-man squad.', '已复制微信挑战链接！发给好友即可直接挑战你的五人阵容。'));
+        cb.showToast?.(rSize === 8
+          ? L('Copied Async WeChat Challenge Link! Send to a friend to battle your 8-man squad.', '已复制微信挑战链接！发给好友即可直接挑战你的八人轮换阵容。')
+          : L('Copied Async WeChat Challenge Link! Send to a friend to battle your 5-man squad.', '已复制微信挑战链接！发给好友即可直接挑战你的五人阵容。'));
       } catch {
         cb.showToast?.(url);
       }
@@ -1833,7 +1931,7 @@ export function renderDraftArena(container, state, cb) {
       liveFormula.innerHTML = `Power = <strong>${curTalPct}%</strong> × RawTalent + <strong>${curFitPct}%</strong> × FitIndex + clamp(2.8 × PO_Elev, ±1.5) + CounterEdge`;
     }
     if (bothComplete) {
-      liveMatchup = evaluateDraftMatchup(evalA, evalB, { fitWeight: d.fitWeight, ruleset: d.ruleset });
+      liveMatchup = evaluateDraftMatchup(evalA, evalB, { fitWeight: d.fitWeight, ruleset: d.ruleset, benchEvA, benchEvB });
       const mount = document.getElementById('draft-verdict-mount');
       if (mount) {
         mount.innerHTML = buildVerdictHtml(liveMatchup);
@@ -1928,14 +2026,29 @@ export function renderDraftArena(container, state, cb) {
     const codeEl = document.getElementById('draft-wheel-code');
     const nameEl = document.getElementById('draft-wheel-name');
     const yearEl = document.getElementById('draft-wheel-year');
+    const logoWrap = document.getElementById('draft-wheel-logo-wrap');
+    const logoImg = document.getElementById('draft-wheel-logo');
     const stripeEl = document.getElementById('draft-drum-stripe');
     const bezelEl = document.getElementById('draft-drum-bezel');
     const gLeft = document.getElementById('draft-ghost-left');
     const gRight = document.getElementById('draft-ghost-right');
     const col = franchiseColor(tm);
-    if (codeEl) codeEl.textContent = tm;
-    if (nameEl) nameEl.textContent = franchiseShortName(tm, franchises);
+    const era = resolveEraIdentity(tm, d.spinRule === 'team_year' ? yearVal : null);
+    const dispCode = era.code || tm;
+    const dispName = (isZh() ? era.zh : era.en) || franchiseShortName(tm, franchises);
+    const logoUrl = resolveTeamLogoUrl(tm, d.spinRule === 'team_year' ? yearVal : null);
+    if (codeEl) codeEl.textContent = dispCode;
+    if (nameEl) nameEl.textContent = dispName;
     if (yearEl && yearVal) yearEl.textContent = String(yearVal);
+    if (logoImg && logoWrap) {
+      if (logoUrl) {
+        logoImg.src = logoUrl;
+        logoImg.alt = dispCode;
+        logoWrap.hidden = false;
+      } else {
+        logoWrap.hidden = true;
+      }
+    }
     if (stripeEl) stripeEl.style.background = col;
     if (bezelEl) bezelEl.style.setProperty('--team-accent', col);
     if ((gLeft || gRight) && franchises.length) {
@@ -2087,7 +2200,7 @@ export function renderDraftArena(container, state, cb) {
     if (!listRoot) return;
     listRoot.querySelectorAll('.draft-ver-sel').forEach((sel) =>
       sel.addEventListener('change', () => {
-        const val = sel.value === 'prime' ? 'prime' : Number(sel.value);
+        const val = (sel.value === 'prime' || sel.value.startsWith('team_prime:')) ? sel.value : Number(sel.value);
         d.selectedVerMap[sel.dataset.pid] = val;
         refreshCandidateListInPlace();
       })
@@ -2097,8 +2210,8 @@ export function renderDraftArena(container, state, cb) {
         if (!mySide || !myRoster || !d.currentSpin) return;
         const pid = btn.dataset.pid;
         const rawVer = btn.dataset.ver;
-        const ver = rawVer === 'prime' ? 'prime' : Number(rawVer);
-        const pickedInst = resolvePlayerInstance({ id: pid, ver }, byId, { officialBaseline: true });
+        const ver = (rawVer === 'prime' || rawVer.startsWith('team_prime:')) ? rawVer : Number(rawVer);
+        const pickedInst = resolvePlayerInstance({ id: pid, ver, tm: d.currentSpin.tm }, byId, { officialBaseline: true });
         const slotIdx = d.selectedSlotIdx >= 0 && !myRoster[d.selectedSlotIdx]
           ? d.selectedSlotIdx
           : bestOpenSlotForPlayer(pickedInst || byId.get(pid), myRoster);

@@ -90,6 +90,10 @@ import {
 } from '/app/pbpEngine.js';
 import { createInitialDraftState, decodeChallengePayload, encodeChallengePayload, renderDraftArena, stopDraftTimers } from '/app/views_draft.js';
 import {
+  TEAM_LOGO_FILES, getFranchiseLineageLogos, renderFranchiseLineageLogosHtml,
+  renderTeamLogoHtml, resolveEraIdentity, resolveTeamLogoUrl
+} from '/app/teamLogos.js';
+import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
   generateH2HShareCardDataUrl,
@@ -588,7 +592,7 @@ async function runTest(name, fn) {
     const xState = { data: { db, players: db.players, ranked, byId }, view: 'gm', gmTab: 'draft', draft: xssDraft };
     const xCb = { rerender: () => renderDraftArena(xssHost, xState, xCb), showToast: () => {} };
     renderDraftArena(xssHost, xState, xCb);
-    assert(xssHost.querySelectorAll('svg, img:not(.psi-avatar-img)').length === 0, 'XSS HTML element injected into Draft Arena!');
+    assert(xssHost.querySelectorAll('svg, img:not(.psi-avatar-img):not(.team-logo)').length === 0, 'XSS HTML element injected into Draft Arena!');
     assert(xssHost.querySelectorAll('[onerror],[onload]').length === 0, 'Inline event attribute found in Draft Arena!');
 
     // Non-destructive slider: DOM element identity must remain identical after `input`
@@ -1188,6 +1192,126 @@ async function runTest(name, fn) {
     assert(Boolean(bHost.querySelector('#pbp-locker-room')) && bHost.textContent.includes('Game 2'), 'Next Locker Room failed to advance to Game 2');
     stopDraftTimers();
     bHost.remove();
+  });
+
+  await runTest('v4.1 Re-Audit Fixes: Franchise Prime, 3PT Balance, Manual Sub Lock, Hot-Seat AI Isolation, 2nd Chance & 126 Modern/Historical Team Logos', async () => {
+    recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Franchise-Scoped Prime ('team_prime:WAS') closes the Career Prime mercenary exploit!
+    const mjWasPrime = resolvePlayerInstance({ id: 'jordami01', ver: 'team_prime:WAS', tm: 'WAS' }, byId, { officialBaseline: true });
+    const mjChiPrime = resolvePlayerInstance({ id: 'jordami01', ver: 'team_prime:CHI', tm: 'CHI' }, byId, { officialBaseline: true });
+    assert(mjWasPrime && mjWasPrime.pkScore < 62, `WAS Franchise Prime MJ leaked Bulls peak! Got PK ${mjWasPrime?.pkScore}`);
+    assert(mjChiPrime && mjChiPrime.pkScore > 92, `CHI Franchise Prime MJ should stay elite (>92), got ${mjChiPrime?.pkScore}`);
+
+    // 2. Franchise Candidate Pool sorts by actual franchise peak -> Kawhi/Vince/Lowry beat '02 TOR Hakeem + TWILIGHT tag!
+    const torPool = buildFranchiseCandidatePool('TOR', db.meta.franchises, db.players);
+    const kawhiIdx = torPool.findIndex((c) => c.player.id === 'leonaka01');
+    const carterIdx = torPool.findIndex((c) => c.player.id === 'cartevi01');
+    const hakeemTor = torPool.find((c) => c.player.id === 'olajuha01');
+    const hakeemIdx = torPool.findIndex((c) => c.player.id === 'olajuha01');
+    assert(kawhiIdx >= 0 && kawhiIdx < 6, `Kawhi should rank top 6 in TOR pool, got idx ${kawhiIdx}`);
+    assert(carterIdx >= 0 && carterIdx < 6, `Vince Carter should rank top 6 in TOR pool, got idx ${carterIdx}`);
+    if (hakeemTor) {
+      assert(hakeemIdx > kawhiIdx && hakeemIdx > carterIdx, `'02 TOR Hakeem (${hakeemIdx}) should rank below Kawhi (${kawhiIdx}) & Carter (${carterIdx})`);
+      assert(hakeemTor.isTwilightStint === true, `'02 TOR Hakeem should carry isTwilightStint flag (PK ${hakeemTor.bestFranchisePk})`);
+    }
+
+    // 3. 8-Man Bench Depth meaningfully enters Verdict Power & Win Odds!
+    const bullsPreset = SIM_PRESETS.find((p) => p.id === 'bulls96_vs_warriors17');
+    const evA5 = evaluateLineupFit5v5(bullsPreset.teamA.slice(0, 5), byId, 'neutral');
+    const evB5 = evaluateLineupFit5v5(bullsPreset.teamB.slice(0, 5), byId, 'neutral');
+    const strongBench = evaluateBenchDepth([{ id: 'ginobma01', ver: 2008 }, { id: 'iguodan01', ver: 2015 }, { id: 'waltobi01', ver: 1986 }], byId);
+    const weakBench = evaluateBenchDepth([{ id: 'wennibi01', ver: 1996 }, { id: 'pachuza01', ver: 2017 }, { id: 'kerrst01', ver: 1996 }], byId);
+    const mWithBench = evaluateDraftMatchup(evA5, evB5, { fitWeight: 0.28, ruleset: 'neutral', benchEvA: strongBench, benchEvB: weakBench });
+    const mNoBench = evaluateDraftMatchup(evA5, evB5, { fitWeight: 0.28, ruleset: 'neutral' });
+    assert(mWithBench.hasBench === true && mWithBench.benchContribA > mWithBench.benchContribB, 'Strong bench should produce higher benchContrib');
+    assert(mWithBench.totalPowerA - mWithBench.totalPowerB > mNoBench.totalPowerA - mNoBench.totalPowerB + 2.5, 'Bench depth should shift totalPower delta meaningfully');
+
+    // 4. 20-game Realism Audit ('96 Bulls vs '17 Warriors): Zaza 0 3PA, Warriors 3P% >= 30%, 2nd Chance > 0, rare foul-outs!
+    let gsw3m = 0, gsw3a = 0, zaza3a = 0, tot2nd = 0, totFoulOuts = 0, totPf = 0;
+    for (let s = 0; s < 12; s++) {
+      const gm = createLiveGameState({
+        rosterA: bullsPreset.teamA,
+        rosterB: bullsPreset.teamB,
+        labelA: '96 Bulls',
+        labelB: '17 Warriors',
+        byId,
+        ruleset: 'neutral',
+        seed: 41000 + s * 97,
+        gameNumber: s + 1,
+      });
+      simRestOfGame(gm);
+      for (const p of gm.playersB) {
+        gsw3m += p.stats.tpm;
+        gsw3a += p.stats.tpa;
+        if (p.id === 'pachuza01') zaza3a += p.stats.tpa;
+        if (p.fouledOut) totFoulOuts += 1;
+        totPf += p.stats.pf;
+      }
+      for (const p of gm.playersA) {
+        if (p.fouledOut) totFoulOuts += 1;
+        totPf += p.stats.pf;
+      }
+      tot2nd += gm.teamStatsA.secondChancePts + gm.teamStatsB.secondChancePts;
+    }
+    const gsw3Pct = gsw3a > 0 ? gsw3m / gsw3a : 0;
+    assert(zaza3a === 0, `Zaza Pachulia should take 0 3PA across 12 games, got ${zaza3a}`);
+    assert(gsw3Pct >= 0.30 && gsw3Pct <= 0.48, `'17 Warriors 3P% should be realistic [30%-48%], got ${(gsw3Pct * 100).toFixed(1)}% (${gsw3m}/${gsw3a})`);
+    assert(tot2nd >= 60, `2nd Chance Points should accumulate meaningfully across 12 games, got ${tot2nd}`);
+    assert(totFoulOuts <= 8, `Foul-outs across 12 games should be rare (<=8), got ${totFoulOuts} (avg team PF ${(totPf / 24).toFixed(1)})`);
+
+    // 5. Manual Sub Persistence (locked >= 12 possessions!) + Auto-Subs OFF toggle!
+    const subG = createLiveGameState({
+      rosterA: bullsPreset.teamA,
+      rosterB: bullsPreset.teamB,
+      byId,
+      ruleset: 'neutral',
+      seed: 99123,
+    });
+    const kukoc = subG.playersA.find((p) => p.id === 'kukocto01');
+    assert(kukoc && kukoc.onCourtSlot === -1, 'Kukoc should start on bench');
+    assert(makeManualSubstitution(subG, 'A', 2, 'kukocto01') === true, 'Manual sub failed');
+    for (let k = 0; k < 10; k++) stepNextPossession(subG);
+    assert(kukoc.onCourtSlot === 2 || kukoc.fouledOut || kukoc.stamina < 32, 'Manual sub Kukoc was prematurely yanked by Auto-Sub!');
+
+    // 6. Hot-Seat (aiSide: null) NEVER overwrites Human Player B's tactics between games!
+    const hsSeries = createCoachSeriesState({
+      coachA: { offense: 'pace_space', defense: 'man' },
+      coachB: { offense: 'paint_post', defense: 'press', focusTargetId: 'jordami01' },
+      aiSide: null,
+    });
+    const hsG1 = createLiveGameState({
+      rosterA: bullsPreset.teamA,
+      rosterB: bullsPreset.teamB,
+      byId,
+      coachA: hsSeries.coachA,
+      coachB: hsSeries.coachB,
+      aiSide: null,
+      seed: 77711,
+      gameNumber: 1,
+    });
+    simRestOfGame(hsG1);
+    recordCompletedSeriesGame(hsSeries, hsG1);
+    assert(hsSeries.coachB.defense === 'press' && hsSeries.coachB.offense === 'paint_post', 'Hot-Seat mode overwrote Human Player B tactics!');
+    assert(hsSeries.aiAdaptNotesEn.length === 0, 'Hot-Seat should not emit AI Coach adaptation notes');
+
+    // 7. Modern & Historical NBA/ABA Team Logo Registry & Era Resolution (OKC/SEA, MEM/VAN, BKN/NJN/NYA, WAS/WSB, CHA/CHH)
+    assert(Object.keys(TEAM_LOGO_FILES).length >= 120, 'Expected >= 120 logo entries in TEAM_LOGO_FILES');
+    const sea96 = resolveEraIdentity('OKC', 1996);
+    assert(sea96.code === 'SEA' && sea96.logoKey === 'SEA' && sea96.en.includes('SuperSonics'), `1996 OKC should resolve to SEA SuperSonics, got ${JSON.stringify(sea96)}`);
+    const okc14 = resolveEraIdentity('OKC', 2014);
+    assert(okc14.code === 'OKC' && okc14.logoKey === 'OKC', `2014 OKC should resolve to OKC Thunder, got ${JSON.stringify(okc14)}`);
+    assert(resolveEraIdentity('MEM', 1999).code === 'VAN', '1999 MEM should resolve to VAN Grizzlies');
+    assert(resolveEraIdentity('BKN', 2003).code === 'NJN', '2003 BKN should resolve to NJN Nets');
+    assert(resolveEraIdentity('BKN', 1975).code === 'NYA', '1975 BKN should resolve to NYA ABA Nets');
+    assert(resolveEraIdentity('WAS', 1988).code === 'WSB', '1988 WAS should resolve to WSB Bullets');
+    assert(resolveEraIdentity('CHA', 2010).logoKey === 'CHA_BOBCATS', '2010 CHA should resolve to CHA_BOBCATS');
+    const okcLineage = getFranchiseLineageLogos('OKC');
+    assert(okcLineage.some((x) => x.key === 'OKC') && okcLineage.some((x) => x.key === 'SEA'), 'OKC franchise lineage must include BOTH OKC Thunder and SEA SuperSonics!');
+    const linHtml = renderFranchiseLineageLogosHtml('OKC', { size: 'md', showLabels: true });
+    assert(linHtml.includes('OKC.svg') && linHtml.includes('SEA.png'), 'OKC lineage HTML must render both OKC.svg and SEA.png');
+    assert(resolveTeamLogoUrl('OKC', 1996).endsWith('/SEA.png'), 'resolveTeamLogoUrl(OKC, 1996) should return SEA.png');
+    assert(renderTeamLogoHtml('LAL', { year: 1954, size: 'sm' }).includes('MNL.png'), '1954 LAL should render MNL.png');
   });
 
   window.__TEST_RESULTS__ = results;

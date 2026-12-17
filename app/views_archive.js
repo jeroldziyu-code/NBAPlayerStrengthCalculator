@@ -2,6 +2,7 @@
 
 import { L, isZh, matchesPlayerQuery, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import { posBucketOf } from './dataStore.js';
 
 function esc(s) {
@@ -489,7 +490,7 @@ export function renderArchiveView(container, state, cb, forcedMode = null) {
                 <td class="num"><strong>#${idx + 1}</strong></td>
                 <td class="num"><strong>${s.y}</strong> ${s.wonRing ? '<span class="pill pill-gold">🏆</span>' : ''}</td>
                 <td><span class="lab-player-flex" style="cursor:pointer" data-open-pid="${esc(s.pid)}" data-open-ptab="seasons">${renderAvatarHtml(s.pid, { size: 'sm', ver: s.y, tm: s.tm, byId })}<strong>${esc(playerDisplayName(s.n))}</strong></span></td>
-                <td class="num">${esc(s.tm)} · ${esc(s.pos)}</td>
+                <td class="num"><span class="team-pill-inline">${renderTeamLogoHtml(s.tm, { year: s.y, size: 'xs' })}${esc(s.tm)} · ${esc(s.pos)}</span></td>
                 <td class="r num">${s.ppg.toFixed(1)} / ${s.rpg.toFixed(1)} / ${s.apg.toFixed(1)}</td>
                 <td class="r num" style="color:${s.rts >= 0 ? 'var(--green)' : 'var(--red)'}">${s.rts >= 0 ? '+' : ''}${s.rts.toFixed(1)}%</td>
                 <td class="r num">${s.rsZ >= 0 ? '+' : ''}${s.rsZ.toFixed(2)}</td>

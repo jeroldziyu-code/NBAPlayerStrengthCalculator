@@ -6,6 +6,7 @@
 
 import { computeSeasonAbilityRaw } from './engine.js';
 import { renderAvatarHtml } from './headshots.js';
+import { renderTeamLogoHtml } from './teamLogos.js';
 import { renderCareerTrajectorySVG, renderRadarSVG } from './charts.js';
 import {
   classifyPlayerArchetype,
@@ -354,6 +355,7 @@ export function renderDossierView(el, pid, state, cb) {
               .map(
                 ([yr, tm, arch, pts]) => `
               <span class="ring-chip ${archClass(arch)}" title="${yr} ${tm} (${getArchetypeLabel(arch)}) — ${L('Context-weighted championship value before era/availability scaling', '按季后赛贡献度与队友配置加权后的单冠基础分')}">
+                ${renderTeamLogoHtml(tm, { year: yr, size: 'xs' })}
                 <strong class="num">${yr} ${esc(tm)}</strong>
                 <span>${esc(getArchetypeLabel(arch))}</span>
                 <strong class="num" style="color:var(--text)">${Number(pts).toFixed(1)} ${L('pts', '分')}</strong>
@@ -458,7 +460,7 @@ export function renderDossierView(el, pid, state, cb) {
                     <tr ${isLiveRow ? 'style="background:#ECFDF5"' : ''}>
                       <td class="num">${s[0]}</td>
                       <td class="num" style="color:${lgColor};font-weight:700">${lg}</td>
-                      <td class="num"><span style="display:inline-flex;align-items:center;gap:5px">${renderAvatarHtml(p, { size: 'xs', ver: s[0], tm: s[2] })}<span>${esc(s[2])}</span></span></td>
+                      <td class="num"><span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap">${renderAvatarHtml(p, { size: 'xs', ver: s[0], tm: s[2] })}${renderTeamLogoHtml(s[2], { year: s[0], size: 'xs' })}<span>${esc(s[2])}</span></span></td>
                       <td class="r num">${s[3]}</td>
                       <td class="r num">${s[4]}</td>
                       <td class="r num" style="color:${s[5] === 0 ? 'var(--text-subtle)' : 'inherit'}">${s[5] || (isLiveRow ? L('Live', '实时') : '–')}</td>
@@ -492,6 +494,7 @@ export function renderDossierView(el, pid, state, cb) {
                 ${isZh() && pDisp !== p.n ? `<span style="font-size:13px;font-weight:500;font-family:var(--font-sans);color:var(--text-subtle)">${esc(p.n)}</span>` : ''}
               </h2>
               <div class="drawer-sub">
+                ${Array.isArray(p.tms) && p.tms.length ? `<span class="team-lineage-logos" style="gap:4px" title="${esc(p.tms.join(' → '))}">${p.tms.map((tc) => renderTeamLogoHtml(tc, { size: 'xs' })).join('')}</span>` : ''}
                 <span class="pill ${arch.tone === 'gold' ? 'pill-gold' : arch.tone === 'red' ? 'pill-red' : 'pill-blue'}">${esc(L(arch.en, arch.zh))}</span>
                 <span class="tag tag-pos">${esc(p.pos)}</span>
                 ${draftTag}
