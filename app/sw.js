@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v61-0';
+const CACHE_VERSION = 'psi-v14-v70-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -28,11 +28,22 @@ const APP_SHELL_URLS = [
   './gameFx.js',
   './simcastCourt.js',
   './arena3d.js',
+  './packVault3d.js',
   './arenaGameplay.js',
   './cardDrag.js',
   './vendor/three/three.module.min.js',
   './vendor/three/GLTFLoader.js',
   './vendor/three/BufferGeometryUtils.js',
+  './vendor/three/post/EffectComposer.js',
+  './vendor/three/post/RenderPass.js',
+  './vendor/three/post/Pass.js',
+  './vendor/three/post/ShaderPass.js',
+  './vendor/three/post/MaskPass.js',
+  './vendor/three/post/UnrealBloomPass.js',
+  './vendor/three/post/OutputPass.js',
+  './vendor/three/post/CopyShader.js',
+  './vendor/three/post/LuminosityHighPassShader.js',
+  './vendor/three/post/OutputShader.js',
   './headshots.js',
   './teamLogos.js',
   './sim5v5.js',

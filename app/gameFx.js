@@ -326,6 +326,8 @@ export function triggerDraftWalkout({
   overlay.style.setProperty('--tier-secondary', tier.secondary);
 
   overlay.innerHTML = `
+    <div class="walkout-tunnel-bg" aria-hidden="true"></div>
+    <div class="walkout-supernova" aria-hidden="true"></div>
     <div class="walkout-spotlight" aria-hidden="true"></div>
     <div class="walkout-card-stage">
       <div class="walkout-card tier-${tier.id}">

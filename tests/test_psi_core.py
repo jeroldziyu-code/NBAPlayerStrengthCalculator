@@ -921,6 +921,44 @@ class TestV30PlatformUnification(unittest.TestCase):
             self.assertNotIn("onclick=", src.lower(), f"CSP violation in {fname}")
             self.assertNotIn("onerror=", src.lower(), f"CSP violation in {fname}")
 
+    def test_v70_hdr_bloom_blender_vault_and_bespoke_aaa_art(self):
+        # 1. All 5 Blender 5.2 GLB models (incl. Jumbotron & Tearable 3D Mystery Pack) exist with valid glTF magic
+        models_dir = ROOT / "app" / "assets" / "models"
+        for mname in ("pro_basketball.glb", "nba_hoop.glb", "larry_trophy.glb", "arena_jumbotron.glb", "mystery_pack_3d.glb"):
+            fp = models_dir / mname
+            self.assertTrue(fp.exists() and fp.stat().st_size > 15000, f"Missing/corrupt Blender GLB: {fp}")
+            self.assertEqual(fp.read_bytes()[:4], b"glTF", f"Invalid GLB binary header in {mname}")
+
+        # 2. All 8 new v7.0 bespoke AAA environment, sculpted card frame & additive VFX sprites exist
+        game_dir = ROOT / "app" / "assets" / "game"
+        for gname in (
+            "arena_stadium_bg.webp", "pack_vault_bg.webp", "vfx_energy_burst.webp", "vfx_fire_ring.webp",
+            "frame_darkmatter.webp", "frame_opal.webp", "frame_gold.webp", "frame_sapphire.webp",
+        ):
+            fp = game_dir / gname
+            self.assertTrue(fp.exists() and fp.stat().st_size > 8000, f"Missing/tiny v7.0 artwork: {fp}")
+
+        # 3. All 10 self-hosted Three.js HDR Bloom post-processing modules exist with zero bare `'three'` imports
+        post_dir = ROOT / "app" / "vendor" / "three" / "post"
+        post_files = (
+            "EffectComposer.js", "RenderPass.js", "Pass.js", "ShaderPass.js", "MaskPass.js",
+            "UnrealBloomPass.js", "OutputPass.js", "CopyShader.js", "LuminosityHighPassShader.js", "OutputShader.js",
+        )
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("./packVault3d.js", sw_txt)
+        for pf in post_files:
+            fp = post_dir / pf
+            self.assertTrue(fp.exists() and fp.stat().st_size > 500, f"Missing Three.js post module: {fp}")
+            txt = fp.read_text(encoding="utf-8")
+            self.assertNotIn("from 'three'", txt, f"Unrewritten bare 'three' import in {pf}")
+            self.assertIn(f"./vendor/three/post/{pf}", sw_txt, f"Missing {pf} in app/sw.js precache")
+
+        # 4. Strict CSP compliance on packVault3d.js & arena3d.js
+        for fname in ("packVault3d.js", "arena3d.js"):
+            src = (ROOT / "app" / fname).read_text(encoding="utf-8")
+            self.assertNotIn("onclick=", src.lower(), f"CSP violation in {fname}")
+            self.assertNotIn("onerror=", src.lower(), f"CSP violation in {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

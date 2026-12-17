@@ -35,6 +35,7 @@ import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broad
 import { playSfx } from './gameAudio.js';
 import { bindHoloCards, burstParticles, dismissDraftWalkout, dismissPackRip, getPlayerCardTier, triggerDraftWalkout } from './gameFx.js';
 import { bindDraftCardDragDrop, cancelActiveCardDrag, spawnComboPops } from './cardDrag.js';
+import { disposePackVault3D, mountPackVault3D, setPackVault3DState } from './packVault3d.js';
 
 const FRANCHISE_COLORS = {
   ATL: '#C8102E', BOS: '#007A33', BKN: '#111827', CHA: '#00788C', CHI: '#CE1141',
@@ -54,6 +55,7 @@ let pollInFlight = false;
 let pollIdleCount = 0;
 let pollVisHandler = null;
 let keyHandlerBound = null;
+let activeVaultStageEl = null;
 
 function esc(s) {
   return String(s ?? '')
@@ -168,6 +170,10 @@ export function stopDraftTimers() {
   dismissDraftWalkout();
   dismissPackRip();
   cancelActiveCardDrag();
+  if (activeVaultStageEl) {
+    disposePackVault3D(activeVaultStageEl);
+    activeVaultStageEl = null;
+  }
   if (pollTimeoutId) {
     clearTimeout(pollTimeoutId);
     pollTimeoutId = null;
@@ -1343,6 +1349,10 @@ export function renderDraftArena(container, state, cb) {
         </div>
 
         <div class="pack-pull-arena ${packStageCls}" id="draft-drum-bezel" style="--team-accent:${wheelColor}">
+          <!-- Real-Time Blender 5.2 3D WebGL Mystery Pack Vault w/ HDR UnrealBloomPass -->
+          <canvas class="pack-vault-canvas" id="pack-vault-canvas" aria-hidden="true"></canvas>
+          <div class="pack-supernova-flash" aria-hidden="true"></div>
+
           <!-- Continuous 60fps Looping Franchise Carousel Backdrop -->
           <div class="pack-loop-backdrop" aria-hidden="true">
             <div class="pack-loop-track">${loopItemsHtml}${loopItemsHtml}</div>
@@ -1351,8 +1361,9 @@ export function renderDraftArena(container, state, cb) {
 
           <div class="pack-pull-center">
             ${hasLanded ? `
-              <!-- STATE 3: TORN METALLIC POUCH + PULLED FRANCHISE CARD LEAPING STRAIGHT OUT! -->
+              <!-- STATE 3: TORN 3D METALLIC POUCH + PULLED FRANCHISE CARD LEAPING STRAIGHT OUT! -->
               <div class="pack-opened-scene">
+                <div class="pack-leapt-supernova" aria-hidden="true"></div>
                 <div class="pack-leapt-card holo-card" id="pack-leapt-card" style="--team-accent:${wheelColor}">
                   <div class="pack-leapt-beam" aria-hidden="true"></div>
                   <div class="pack-leapt-top">
@@ -1371,14 +1382,14 @@ export function renderDraftArena(container, state, cb) {
                 </div>
               </div>
             ` : `
-              <!-- STATE 1 & 2: INTERACTIVE MYSTERY METALLIC PACK (CLICK OR SWIPE TO TEAR OPEN!) -->
+              <!-- STATE 1 & 2: INTERACTIVE 3D BLENDER MYSTERY PACK HITBOX + 2D FALLBACK -->
               <div class="pack-hero-pouch ${canAct && !isCharging ? 'is-interactive' : ''}" id="pack-hero-pouch" role="button" tabindex="${canAct && !isCharging ? '0' : '-1'}" aria-label="${esc(L('Rip Open Mystery NBA Franchise Pack', '撕开神秘 NBA 球队卡包'))}">
                 <div class="pack-hero-top" id="pack-hero-top">
                   <img class="pack-pouch-img" src="./assets/game/pack_foil_top.webp" alt="" draggable="false" />
-                  <div class="pack-hero-tear-tag">
+                  <div class="pack-hero-tear-tag" id="pack-hero-tear-tag">
                     ${isCharging
                       ? `⚡ ${L('TEARING PACK…', '正在撕开卡包…')}`
-                      : `✂ ${L('CLICK / SLIDE TO RIP', '点击或滑动撕开')} →`}
+                      : `✂ ${L('CLICK / SLIDE 3D PACK TO RIP', '点击或滑动 3D 卡包撕开')} →`}
                   </div>
                 </div>
                 <div class="pack-hero-body">
@@ -2178,8 +2189,8 @@ export function renderDraftArena(container, state, cb) {
     return move;
   };
 
-  // --- 1-Click Dramatic Mystery Pack Rip-Out Engine! ---
-  // Pack charges with ascending energy ticks -> tears serrated gold foil strip off -> Franchise Card LEAPS OUT!
+  // --- 1-Click Dramatic 3D Blender Mystery Pack Rip-Out Engine! ---
+  // Live 3D Blender Pack charges with HDR Bloom & orbiting vortex -> PackTopCap physically tears off in 3D -> Franchise Card LEAPS OUT!
   const ripMysteryPack = () => {
     if (!canAct || d.spinning || d.decelerating || !franchises.length) return;
     stopSpinAnimation();
@@ -2189,47 +2200,68 @@ export function renderDraftArena(container, state, cb) {
     d.searchQuery = '';
     d.posFilter = 'all';
 
-    // Pick authentic parity-aware target immediately (kept hidden until the foil tears!)
+    // Pick authentic parity-aware target immediately (kept hidden until the 3D foil tears!)
     const target = pickNextSpinForSide(mySide || 'A');
     d.lastRerolledKey = '';
     d.currentSpin = { tm: franchises[0].id, year: d.spinRule === 'team_year' ? 2001 : null, side: mySide };
-    cb.rerender();
 
-    // 4 rapid ascending energy charge pulses -> FOIL TEAR at 420ms -> FRANCHISE LEAPS OUT at 660ms!
+    // Keep the live 3D Pack Vault mounted without blinking if we're already on the sealed stage!
+    let stageEl = document.getElementById('draft-drum-bezel');
+    if (!stageEl || !document.getElementById('pack-hero-pouch')) {
+      cb.rerender();
+      stageEl = document.getElementById('draft-drum-bezel');
+    } else {
+      stageEl.classList.remove('is-sealed', 'is-opened', 'is-ripping-climax');
+      stageEl.classList.add('is-charging');
+      const spinBtn = document.getElementById('btn-wheel-spin');
+      if (spinBtn) {
+        spinBtn.disabled = true;
+        spinBtn.textContent = `✨ ${L('Ripping 3D Pack…', '正在撕开 3D 卡包…')}`;
+      }
+      const tearTag = document.getElementById('pack-hero-tear-tag');
+      if (tearTag) tearTag.textContent = `⚡ ${L('CHARGING 3D VAULT…', '能量蓄力中…')}`;
+    }
+    if (stageEl) setPackVault3DState(stageEl, { mode: 'charging', teamColor: franchiseColor(franchises[0].id) });
+
+    // 4 rapid ascending energy charge pulses -> 3D PHYSICAL TEAR at 420ms -> FRANCHISE LEAPS OUT at 740ms!
     const chargeTimings = [45, 130, 225, 330];
-    const chargePitches = [0.85, 0.98, 1.12, 1.28];
+    const chargePitches = [0.86, 1.0, 1.15, 1.32];
     chargeTimings.forEach((ms, i) => {
       const tid = setTimeout(() => {
         const rf = franchises[Math.floor(Math.random() * franchises.length)];
         const ry = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
         updateDrumDom(rf.id, ry);
-        playSfx('tick', { pitch: chargePitches[i], volume: 0.85 });
+        const liveStage = document.getElementById('draft-drum-bezel');
+        if (liveStage) setPackVault3DState(liveStage, { mode: 'charging', teamColor: franchiseColor(rf.id) });
+        playSfx('tick', { pitch: chargePitches[i], volume: 0.88 });
       }, ms);
       decelTimeoutIds.push(tid);
     });
 
-    // Climax: Tear the serrated gold top strip right off the inline pouch!
+    // Climax: Physically tear Blender 5.2 `PackTopCap` off the 3D pouch + erupt 200 HDR 3D sparks + screen supernova!
     const tearTid = setTimeout(() => {
       playSfx('packRip');
-      const stageEl = document.getElementById('draft-drum-bezel');
-      if (stageEl) {
-        stageEl.style.setProperty('--team-accent', franchiseColor(target.tm));
-        stageEl.classList.add('is-ripping-climax');
+      const liveStage = document.getElementById('draft-drum-bezel');
+      const tCol = franchiseColor(target.tm);
+      if (liveStage) {
+        liveStage.style.setProperty('--team-accent', tCol);
+        liveStage.classList.add('is-ripping-climax');
+        setPackVault3DState(liveStage, { mode: 'tearing', teamColor: tCol });
       }
-      const pouchRect = document.getElementById('pack-hero-pouch')?.getBoundingClientRect?.();
+      const pouchRect = (document.getElementById('pack-hero-pouch') || liveStage)?.getBoundingClientRect?.();
       if (pouchRect && pouchRect.width > 0) {
         burstParticles({
           x: pouchRect.left + pouchRect.width * 0.5,
-          y: pouchRect.top + pouchRect.height * 0.22,
-          colors: [franchiseColor(target.tm), '#F59E0B', '#FDE047', '#FFFFFF'],
-          count: 54,
-          spread: 9.8,
+          y: pouchRect.top + pouchRect.height * 0.35,
+          colors: [tCol, '#F59E0B', '#FDE047', '#FFFFFF', '#38BDF8'],
+          count: 72,
+          spread: 11.2,
         });
       }
     }, 420);
     decelTimeoutIds.push(tearTid);
 
-    // Reveal: Pulled Franchise Card physically leaps out of the opened pouch + candidate cards fan in!
+    // Reveal: Pulled Franchise Card rockets out of the opened 3D pack + dark-luxury candidate cards fan in!
     const revealTid = setTimeout(() => {
       d.spinning = false;
       d.decelerating = false;
@@ -2263,7 +2295,7 @@ export function renderDraftArena(container, state, cb) {
         pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
       }
       cb.rerender();
-    }, 670);
+    }, 740);
     decelTimeoutIds.push(revealTid);
   };
 
@@ -2532,6 +2564,20 @@ export function renderDraftArena(container, state, cb) {
   wireCandidateListActions();
   bindHoloCards(container, '.holo-card');
   wireDragDropInteractions();
+
+  // Mount real-time Blender 5.2 3D Pack Vault if the draft stage is active!
+  if (activeVaultStageEl) {
+    disposePackVault3D(activeVaultStageEl);
+    activeVaultStageEl = null;
+  }
+  const vaultStageEl = document.getElementById('draft-drum-bezel');
+  if (vaultStageEl) {
+    const vaultMode = (d.spinning || d.decelerating) ? 'charging' : (d.currentSpin ? 'opened' : 'sealed');
+    const vaultColor = d.currentSpin?.tm ? franchiseColor(d.currentSpin.tm) : '#1D428A';
+    if (mountPackVault3D(vaultStageEl, { mode: vaultMode, teamColor: vaultColor })) {
+      activeVaultStageEl = vaultStageEl;
+    }
+  }
 
   const searchInp = document.getElementById('draft-cand-search');
   if (searchInp) {

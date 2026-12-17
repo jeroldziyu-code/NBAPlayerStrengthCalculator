@@ -158,6 +158,13 @@ def build_nba_hoop() -> None:
     add_box("Sq_L", (sx, -0.295, 3.28), (0.015, 0.032, 0.46), shooter_red)
     add_box("Sq_R", (sx, 0.295, 3.28), (0.015, 0.032, 0.46), shooter_red)
 
+    # 2b. Authentic NBA Red LED 24-Second Shot Clock perched above the tempered glass backboard!
+    clock_housing = make_pbr_mat("ShotClock_Housing", (0.03, 0.04, 0.07, 1.0), metallic=0.45, roughness=0.35)
+    clock_led = make_pbr_mat("ShotClock_LED", (1.0, 0.14, 0.08, 1.0), metallic=0.0, roughness=0.2, emission=(1.0, 0.16, 0.08), emission_strength=3.2)
+    add_box("ShotClock_Pole", (bx - 0.04, 0.0, bz + 0.66), (0.08, 0.10, 0.24), stanchion_dark)
+    add_box("ShotClock_Box", (bx - 0.02, 0.0, bz + 0.90), (0.22, 0.56, 0.34), clock_housing)
+    add_box("ShotClock_Glow", (bx + 0.095, 0.0, bz + 0.90), (0.015, 0.44, 0.22), clock_led)
+
     # 3. Rim Bracket + Breakaway Orange Torus Rim (radius 0.24m centered at X=0, Y=0, Z=3.05)
     add_box("Rim_Bracket", (-0.28, 0.0, 3.03), (0.18, 0.16, 0.11), rim_orange)
     bpy.ops.mesh.primitive_torus_add(
@@ -314,9 +321,178 @@ def build_larry_trophy() -> None:
     export_glb(OUT_DIR / "larry_trophy.glb")
 
 
+def build_arena_jumbotron() -> None:
+    """Sculpt a dramatic 4-sided suspended NBA Center-Hung Arena Jumbotron."""
+    clear_scene()
+    truss_mat = make_pbr_mat("Jumbotron_Truss", (0.06, 0.08, 0.13, 1.0), metallic=0.78, roughness=0.32)
+    gold_trim = make_pbr_mat("Jumbotron_Gold", (0.98, 0.76, 0.20, 1.0), metallic=0.92, roughness=0.18, emission=(0.98, 0.72, 0.15), emission_strength=0.65)
+    screen_blue = make_pbr_mat("Jumbotron_ScreenBlue", (0.08, 0.28, 0.78, 1.0), metallic=0.10, roughness=0.20, emission=(0.14, 0.48, 1.0), emission_strength=2.2)
+    screen_red = make_pbr_mat("Jumbotron_ScreenRed", (0.85, 0.10, 0.22, 1.0), metallic=0.10, roughness=0.20, emission=(1.0, 0.14, 0.26), emission_strength=2.0)
+    ring_led = make_pbr_mat("Jumbotron_RingLED", (0.96, 0.98, 1.0, 1.0), metallic=0.0, roughness=0.1, emission=(0.85, 0.92, 1.0), emission_strength=2.6)
+
+    def add_box(name, loc, scale, mat):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
+        obj = bpy.context.active_object
+        obj.name = name
+        obj.scale = scale
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        obj.data.materials.append(mat)
+        return obj
+
+    # Core structural frame
+    add_box("Jumbotron_Core", (0, 0, 0), (5.4, 3.6, 2.2), truss_mat)
+    # 4 glowing LED broadcast screens (Front/Back Blue, Sides Red)
+    add_box("Screen_Front", (0, -1.84, 0.05), (4.8, 0.08, 1.65), screen_blue)
+    add_box("Screen_Back", (0, 1.84, 0.05), (4.8, 0.08, 1.65), screen_blue)
+    add_box("Screen_Left", (-2.74, 0, 0.05), (0.08, 3.1, 1.65), screen_red)
+    add_box("Screen_Right", (2.74, 0, 0.05), (0.08, 3.1, 1.65), screen_red)
+
+    # Top & Bottom Illuminated Gold Championship Ribbons
+    bpy.ops.mesh.primitive_torus_add(major_radius=3.55, minor_radius=0.10, major_segments=48, minor_segments=10, location=(0, 0, 1.28))
+    top_ring = bpy.context.active_object
+    top_ring.name = "Jumbotron_TopRing"
+    top_ring.scale = (1.0, 0.72, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    top_ring.data.materials.append(gold_trim)
+
+    bpy.ops.mesh.primitive_torus_add(major_radius=3.15, minor_radius=0.12, major_segments=48, minor_segments=10, location=(0, 0, -1.25))
+    bot_ring = bpy.context.active_object
+    bot_ring.name = "Jumbotron_BotRing"
+    bot_ring.scale = (1.0, 0.72, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    bot_ring.data.materials.append(ring_led)
+
+    # 4 vertical suspension cables going up into arena rafters
+    for sx in (-2.1, 2.1):
+        for sy in (-1.3, 1.3):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.055, depth=5.5, location=(sx, sy, 3.8))
+            cab = bpy.context.active_object
+            cab.name = f"Cable_{sx}_{sy}"
+            cab.data.materials.append(truss_mat)
+
+    export_glb(OUT_DIR / "arena_jumbotron.glb")
+
+
+def build_mystery_pack_3d() -> None:
+    """Sculpt a real 3D metallic pillow-pouch NBA Booster Pack split into `PackTopCap` and `PackBody`!"""
+    clear_scene()
+    foil_navy = make_pbr_mat("Pack_FoilNavy", (0.06, 0.14, 0.34, 1.0), metallic=0.88, roughness=0.22)
+    foil_crimson = make_pbr_mat("Pack_FoilCrimson", (0.68, 0.06, 0.14, 1.0), metallic=0.85, roughness=0.24)
+    gold_crimp = make_pbr_mat("Pack_GoldCrimp", (0.98, 0.78, 0.22, 1.0), metallic=0.96, roughness=0.16, emission=(0.95, 0.70, 0.14), emission_strength=0.28)
+    gold_crest = make_pbr_mat("Pack_GoldCrest", (1.0, 0.82, 0.28, 1.0), metallic=0.96, roughness=0.14, emission=(1.0, 0.75, 0.18), emission_strength=0.42)
+    energy_core = make_pbr_mat("Pack_EnergyCore", (0.98, 0.88, 0.45, 1.0), metallic=0.1, roughness=0.1, emission=(1.0, 0.84, 0.32), emission_strength=3.5)
+
+    # 1. `PackBody`: Sculpted pillowed metallic pouch (width 1.8, height 2.35, depth puffed to 0.36 at center!)
+    body_mesh = bpy.data.meshes.new("PackBody_Mesh")
+    bm = bmesh.new()
+    nx, nz = 18, 22
+    w_half, h_bot, h_top = 0.90, -1.35, 0.92
+    # Build front & back puffed pillow faces
+    front_grid = []
+    back_grid = []
+    for iz in range(nz + 1):
+        vz = iz / nz
+        z = h_bot + vz * (h_top - h_bot)
+        # Smooth pinch to flat seal at bottom & slight pinch near tear line at top
+        z_puff = math.sin(vz * math.pi) ** 0.72
+        row_f = []
+        row_b = []
+        for ix in range(nx + 1):
+            vx = ix / nx
+            x = -w_half + vx * (2.0 * w_half)
+            x_puff = math.sin(vx * math.pi) ** 0.65
+            wrinkle = 0.014 * math.sin(vx * 11.0 + vz * 7.0)
+            y = 0.025 + 0.19 * z_puff * x_puff + wrinkle
+            row_f.append(bm.verts.new((x, -y, z)))
+            row_b.append(bm.verts.new((x, y, z)))
+        front_grid.append(row_f)
+        back_grid.append(row_b)
+
+    for iz in range(nz):
+        for ix in range(nx):
+            f1 = bm.faces.new((front_grid[iz][ix], front_grid[iz][ix + 1], front_grid[iz + 1][ix + 1], front_grid[iz + 1][ix]))
+            f2 = bm.faces.new((back_grid[iz][ix + 1], back_grid[iz][ix], back_grid[iz + 1][ix], back_grid[iz + 1][ix + 1]))
+            # Diagonal NBA navy-to-crimson luxury metallic split!
+            diag = (ix / nx) + (iz / nz) * 0.55
+            mat_i = 0 if diag < 0.78 else 1
+            f1.material_index = mat_i
+            f2.material_index = mat_i
+    # Stitch left/right/bottom/top edges
+    for iz in range(nz):
+        bm.faces.new((back_grid[iz][0], front_grid[iz][0], front_grid[iz + 1][0], back_grid[iz + 1][0])).material_index = 0
+        bm.faces.new((front_grid[iz][nx], back_grid[iz][nx], back_grid[iz + 1][nx], front_grid[iz + 1][nx])).material_index = 1
+    for ix in range(nx):
+        bm.faces.new((back_grid[0][ix], back_grid[0][ix + 1], front_grid[0][ix + 1], front_grid[0][ix])).material_index = 2
+        bm.faces.new((front_grid[nz][ix], front_grid[nz][ix + 1], back_grid[nz][ix + 1], back_grid[nz][ix])).material_index = 4
+
+    bm.to_mesh(body_mesh)
+    bm.free()
+    body_obj = bpy.data.objects.new("PackBody", body_mesh)
+    bpy.context.collection.objects.link(body_obj)
+    for m in (foil_navy, foil_crimson, gold_crimp, gold_crest, energy_core):
+        body_obj.data.materials.append(m)
+    for poly in body_obj.data.polygons:
+        poly.use_smooth = True
+
+    # Bottom Gold Crimp Seal Bar + Embossed 3D Golden Basketball Crest Medallion parented to PackBody
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, h_bot - 0.11))
+    bot_crimp = bpy.context.active_object
+    bot_crimp.name = "PackBotCrimp"
+    bot_crimp.scale = (1.84, 0.055, 0.22)
+    bpy.ops.object.transform_apply(scale=True)
+    bot_crimp.data.materials.append(gold_crimp)
+    bot_crimp.parent = body_obj
+
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.46, minor_radius=0.055, major_segments=32, minor_segments=10, location=(0, -0.22, -0.18), rotation=(math.pi / 2, 0, 0))
+    crest_ring = bpy.context.active_object
+    crest_ring.name = "PackCrestRing"
+    crest_ring.data.materials.append(gold_crest)
+    crest_ring.parent = body_obj
+
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, radius=0.36, location=(0, -0.20, -0.18))
+    crest_ball = bpy.context.active_object
+    crest_ball.name = "PackCrestBall"
+    crest_ball.scale = (1.0, 0.36, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    crest_ball.data.materials.append(gold_crest)
+    crest_ball.parent = body_obj
+
+    # 8 sunburst rays radiating around the embossed crest!
+    for i in range(8):
+        ang = (i / 8) * math.tau
+        rx = math.cos(ang) * 0.56
+        rz = -0.18 + math.sin(ang) * 0.56
+        bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=0.075, radius2=0.0, depth=0.28, location=(rx, -0.21, rz), rotation=(0, -ang + math.pi / 2, 0))
+        ray = bpy.context.active_object
+        ray.name = f"CrestRay_{i}"
+        ray.data.materials.append(gold_crest)
+        ray.parent = body_obj
+
+    # 2. `PackTopCap`: Separate tearable top serrated gold foil seal + upper collar!
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, h_top + 0.16))
+    top_cap = bpy.context.active_object
+    top_cap.name = "PackTopCap"
+    top_cap.scale = (1.84, 0.065, 0.30)
+    bpy.ops.object.transform_apply(scale=True)
+    top_cap.data.materials.append(gold_crimp)
+
+    # 14 sculptural 3D serrated zigzag teeth along top edge of PackTopCap!
+    for i in range(14):
+        tx = -0.845 + (i + 0.5) * (1.69 / 14)
+        bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=0.065, radius2=0.0, depth=0.11, location=(tx, 0, h_top + 0.34))
+        tooth = bpy.context.active_object
+        tooth.name = f"TopTooth_{i}"
+        tooth.data.materials.append(gold_crimp)
+        tooth.parent = top_cap
+
+    export_glb(OUT_DIR / "mystery_pack_3d.glb")
+
+
 if __name__ == "__main__":
-    print(f"[blender-v6] Running inside Blender {bpy.app.version_string}")
+    print(f"[blender-v7] Running inside Blender {bpy.app.version_string}")
     build_pro_basketball()
     build_nba_hoop()
     build_larry_trophy()
-    print("[blender-v6] All 3D GLB assets built successfully!")
+    build_arena_jumbotron()
+    build_mystery_pack_3d()
+    print("[blender-v7] All 5 Blender 3D GLB assets built successfully!")
