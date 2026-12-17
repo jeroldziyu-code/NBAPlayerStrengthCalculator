@@ -3,14 +3,8 @@ name: Build & Release NBA Draft Arena (Android APK + Windows EXE)
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-    paths:
-      - 'app/**'
-      - 'native/**'
-      - 'scripts/prepare_game_bundle.py'
-      - 'scripts/generate_app_icons.py'
-      - '.github/workflows/release-game-apps.yml'
+    tags:
+      - 'game-v*'
 
 permissions:
   contents: write

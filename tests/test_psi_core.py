@@ -1057,10 +1057,18 @@ class TestV30PlatformUnification(unittest.TestCase):
         self.assertIn("window.__NBA_NATIVE_APP__ = true;", nat_env)
         self.assertIn("https://nba-psi-calculator.netlify.app", nat_env)
 
-        # 5. Automated GitHub Actions APK + Windows EXE Release workflow verified
-        wf_txt = (ROOT / ".." if False else ROOT / ".github" / "workflows" / "release-game-apps.yml").read_text(encoding="utf-8")
-        for token in ("build-android-apk", "build-windows-exe", "publish-release", "apksigner", "npx tauri build", "softprops/action-gh-release"):
+        # 5. Automated GitHub Actions APK + Windows EXE Release workflow verified (quota-safe manual/tag trigger)
+        wf_txt = (ROOT / ".github" / "workflows" / "release-game-apps.yml").read_text(encoding="utf-8")
+        for token in ("workflow_dispatch", "game-v*", "build-android-apk", "build-windows-exe", "publish-release", "apksigner", "npx tauri build", "softprops/action-gh-release"):
             self.assertIn(token, wf_txt, f"Missing {token} in release-game-apps.yml")
+
+        # 6. Cloudflare Pages Functions (/api/room) + app/_headers parity verified
+        cf_room = (ROOT / "functions" / "api" / "room.js").read_text(encoding="utf-8")
+        for tok in ("export async function onRequest", "access-control-allow-origin", "NBA_ROOMS", "safeTokenEq", "rematch"):
+            self.assertIn(tok, cf_room, f"Missing {tok} in functions/api/room.js")
+        cf_hdr = (ROOT / "app" / "_headers").read_text(encoding="utf-8")
+        for tok in ("/data/chunks/*", "/assets/models/*", "/game.html", "Content-Security-Policy"):
+            self.assertIn(tok, cf_hdr, f"Missing {tok} in app/_headers")
 
 
 if __name__ == "__main__":

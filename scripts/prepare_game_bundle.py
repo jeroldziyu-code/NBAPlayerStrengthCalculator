@@ -29,6 +29,7 @@ EXCLUDE_ROOT_FILES = {
     "index.html",
     "sw.js",
     "manifest.webmanifest",
+    "_headers",
 }
 
 EXCLUDE_DIRS = {
