@@ -2913,3 +2913,119 @@
   62% { opacity: 1; transform: scale(0.97) translateY(2px); filter: brightness(1.04); }
   100% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
 }
+
+/* --- 21. v10.0 Standalone NBA Draft Arena Game Shell & Main-Site App Pills --- */
+.arena-app-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.arena-standalone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(29, 66, 138, 0.28);
+  background: linear-gradient(180deg, #FFFFFF 0%, #EFF4FC 100%);
+  color: var(--nba-blue, #1D428A);
+  font-size: 11.5px;
+  font-weight: 800;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.arena-standalone-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--nba-blue, #1D428A);
+  box-shadow: 0 4px 12px rgba(29, 66, 138, 0.14);
+}
+.arena-standalone-pill.is-download {
+  border-color: rgba(200, 16, 46, 0.28);
+  background: linear-gradient(180deg, #FFFFFF 0%, #FDF2F4 100%);
+  color: var(--nba-red, #C8102E);
+}
+.arena-standalone-pill.is-download:hover {
+  border-color: var(--nba-red, #C8102E);
+  box-shadow: 0 4px 12px rgba(200, 16, 46, 0.14);
+}
+
+.game-shell-body {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.game-topbar {
+  border-bottom: 2px solid rgba(29, 66, 138, 0.14);
+}
+.game-emblem {
+  background: linear-gradient(135deg, #1D428A 0%, #1D428A 54%, #C8102E 54%, #C8102E 100%);
+}
+.game-nav-tabs {
+  gap: 6px;
+}
+.game-nav-tabs .nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  font-weight: 800;
+}
+.game-tab-ic {
+  font-size: 14px;
+  line-height: 1;
+}
+.game-web-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, #CBD5E1);
+  background: var(--surface, #FFFFFF);
+  color: var(--text, #0F172A);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.game-web-link:hover {
+  border-color: var(--nba-blue, #1D428A);
+  color: var(--nba-blue, #1D428A);
+  background: var(--nba-blue-soft, #EDF2FA);
+}
+.game-web-link.is-dl {
+  border-color: rgba(200, 16, 46, 0.32);
+  color: var(--nba-red, #C8102E);
+  background: #FFF7F8;
+}
+.game-web-link.is-dl:hover {
+  border-color: var(--nba-red, #C8102E);
+  background: #FEECEF;
+}
+body.is-native-app .web-only-link {
+  display: none !important;
+}
+.game-main-container {
+  padding-top: 14px;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+.game-mb-nav {
+  grid-template-columns: repeat(2, 1fr) !important;
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 6px));
+}
+@media (max-width: 780px) {
+  .game-web-link#btn-full-stats {
+    display: none;
+  }
+  .game-web-link.is-dl {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .game-main-container {
+    padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  }
+}

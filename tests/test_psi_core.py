@@ -990,6 +990,78 @@ class TestV30PlatformUnification(unittest.TestCase):
         app_src = (ROOT / "app" / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("classList.toggle('is-arena-dark'", app_src)
 
+    def test_v100_standalone_game_app_and_native_apk_exe_pipeline(self):
+        import re
+        import subprocess
+        # 1. Standalone game entry files, manifest, icons, CSP compliance & SW precache
+        game_html = (ROOT / "app" / "game.html").read_text(encoding="utf-8")
+        self.assertIn('src="native_env.js"', game_html)
+        self.assertIn('src="gameApp.js"', game_html)
+        self.assertIn('href="game.webmanifest"', game_html)
+        self.assertNotIn("onclick=", game_html.lower())
+        self.assertNotIn("onerror=", game_html.lower())
+        self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", game_html, re.I), [], "Inline <script> forbidden by CSP")
+
+        game_js = (ROOT / "app" / "gameApp.js").read_text(encoding="utf-8")
+        self.assertNotIn("onclick=", game_js.lower())
+        self.assertNotIn("onerror=", game_js.lower())
+        self.assertIn("renderDraftArena", game_js)
+        self.assertIn("renderSimulationLabView", game_js)
+
+        gm_manifest = json.loads((ROOT / "app" / "game.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(gm_manifest.get("start_url"), "./game.html")
+        for ico in ("app_icon_192.png", "app_icon_512.png"):
+            fp = ROOT / "app" / "assets" / "game" / ico
+            self.assertTrue(fp.exists() and fp.stat().st_size > 2000, f"Missing PWA game icon: {fp}")
+
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        for rel in ("./game.html", "./gameApp.js", "./game.webmanifest", "./native_env.js"):
+            self.assertIn(rel, sw_txt, f"Missing {rel} in app/sw.js")
+
+        # 2. Cross-origin Online 2P Room CORS headers + native API origin support
+        room_fn = (ROOT / "netlify" / "functions" / "room.mjs").read_text(encoding="utf-8")
+        self.assertIn("access-control-allow-origin", room_fn)
+        self.assertIn("req.method === 'OPTIONS'", room_fn)
+        draft_js = (ROOT / "app" / "views_draft.js").read_text(encoding="utf-8")
+        self.assertIn("__NBA_API_BASE__", draft_js)
+
+        # 3. Capacitor 6 Android + Tauri v2 Windows native project configs & icons
+        cap_cfg = json.loads((ROOT / "native" / "android-cap" / "capacitor.config.json").read_text(encoding="utf-8"))
+        self.assertEqual(cap_cfg["appId"], "com.nbapsi.draftarena")
+        self.assertEqual(cap_cfg["webDir"], "../../dist_game")
+        self.assertEqual(cap_cfg["server"]["androidScheme"], "https")
+        for bucket in ("mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"):
+            bdir = ROOT / "native" / "android-cap" / "icons" / bucket
+            self.assertTrue((bdir / "ic_launcher.png").exists(), f"Missing Android icon in {bucket}")
+            self.assertTrue((bdir / "ic_launcher_foreground.png").exists(), f"Missing adaptive foreground in {bucket}")
+
+        tauri_cfg = json.loads((ROOT / "native" / "desktop-tauri" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(tauri_cfg["identifier"], "com.nbapsi.draftarena")
+        self.assertEqual(tauri_cfg["build"]["frontendDist"], "../../../dist_game")
+        self.assertIn("nsis", tauri_cfg["bundle"]["targets"])
+        for ticon in ("32x32.png", "128x128.png", "128x128@2x.png", "icon.ico"):
+            fp = ROOT / "native" / "desktop-tauri" / "src-tauri" / "icons" / ticon
+            self.assertTrue(fp.exists() and fp.stat().st_size > 1000, f"Missing Tauri icon: {fp}")
+
+        # 4. Offline dist_game bundle builder succeeds cleanly & verifies full ES module graph
+        res = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "prepare_game_bundle.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"prepare_game_bundle.py failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("ES modules verified", res.stdout)
+        self.assertTrue((ROOT / "dist_game" / "index.html").exists())
+        nat_env = (ROOT / "dist_game" / "native_env.js").read_text(encoding="utf-8")
+        self.assertIn("window.__NBA_NATIVE_APP__ = true;", nat_env)
+        self.assertIn("https://nba-psi-calculator.netlify.app", nat_env)
+
+        # 5. Automated GitHub Actions APK + Windows EXE Release workflow verified
+        wf_txt = (ROOT / ".." if False else ROOT / ".github" / "workflows" / "release-game-apps.yml").read_text(encoding="utf-8")
+        for token in ("build-android-apk", "build-windows-exe", "publish-release", "apksigner", "npx tauri build", "softprops/action-gh-release"):
+            self.assertIn(token, wf_txt, f"Missing {token} in release-game-apps.yml")
+
 
 if __name__ == "__main__":
     unittest.main()

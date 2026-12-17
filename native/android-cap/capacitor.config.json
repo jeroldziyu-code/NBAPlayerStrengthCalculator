@@ -1,0 +1,15 @@
+{
+  "appId": "com.nbapsi.draftarena",
+  "appName": "NBA Draft Arena",
+  "webDir": "../../dist_game",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#F7F6F2"
+  }
+}

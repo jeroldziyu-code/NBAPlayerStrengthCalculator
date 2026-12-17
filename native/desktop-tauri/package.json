@@ -1,0 +1,13 @@
+{
+  "name": "nba-draft-arena-desktop",
+  "version": "10.0.0",
+  "private": true,
+  "description": "Tauri v2 Windows Desktop wrapper (.exe / .msi) for NBA Draft Arena",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.7"
+  }
+}

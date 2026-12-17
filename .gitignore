@@ -19,3 +19,12 @@ data/processed/suggest_txt/
 promo/
 .DS_Store
 Thumbs.db
+
+# Native APK / EXE generated build outputs (rebuilt cleanly in CI or via scripts/prepare_game_bundle.py)
+dist_game/
+native/android-cap/android/
+native/android-cap/node_modules/
+native/desktop-tauri/node_modules/
+native/desktop-tauri/src-tauri/target/
+*.keystore
+*.jks

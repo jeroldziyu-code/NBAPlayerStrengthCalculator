@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v91-0';
+const CACHE_VERSION = 'psi-v14-v100-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -15,6 +15,10 @@ const ALL_CACHES = new Set([STATIC_CACHE, CHUNK_CACHE, LIVE_CACHE]);
 const APP_SHELL_URLS = [
   './',
   './index.html',
+  './game.html',
+  './gameApp.js',
+  './game.webmanifest',
+  './native_env.js',
   './styles.css',
   './styles_pillars.css',
   './styles_game.css',

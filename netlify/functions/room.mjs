@@ -17,12 +17,19 @@ const MAX_CAS_RETRIES = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_RULESETS = new Set(['neutral', 'physical90s', 'pace2020s']);
 
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+};
+
 function jsonResp(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      ...CORS_HEADERS,
     },
   });
 }
@@ -187,6 +194,9 @@ async function mutateRoomCas(store, code, mutator) {
 }
 
 export default async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
   const store = getRoomStore();
   const url = new URL(req.url);
 

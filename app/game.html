@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1D428A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="NBA Draft Arena" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="description" content="NBA Draft Arena — Standalone 3D Multi-Pack Draft &amp; Continuous 5v5/8v8 Live Basketball Game across all 5,479 NBA/ABA players (1947–2027)." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://nba-psi-calculator.netlify.app/game.html" />
+  <meta property="og:title" content="NBA Draft Arena — 3D Pack Draft &amp; Live 5v5 Basketball" />
+  <meta property="og:description" content="Rip 3D NBA Mystery Packs, build your 8-man dream roster across 1947–2027, and coach real-time 2x continuous 3D basketball matches." />
+  <meta property="og:image" content="https://nba-psi-calculator.netlify.app/assets/game/app_icon_512.png" />
+  <title>NBA Draft Arena — 3D Pack Draft &amp; Live 5v5 Basketball</title>
+  <link rel="icon" type="image/png" href="assets/game/app_icon_192.png" />
+  <link rel="apple-touch-icon" href="assets/game/app_icon_512.png" />
+  <link rel="manifest" href="game.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles_pillars.css" />
+  <link rel="stylesheet" href="styles_game.css" />
+</head>
+<body class="game-shell-body">
+  <!-- STANDALONE GAME HEADER (CLEAN WHITE-PRIMARY NBA EDITORIAL SHELL) -->
+  <header class="topbar game-topbar">
+    <div class="topbar-inner game-topbar-inner">
+      <div class="brand" id="game-brand-home" role="button" tabindex="0" aria-label="NBA Draft Arena Home" style="cursor:pointer">
+        <div class="nba-emblem game-emblem" aria-hidden="true"><span>NBA</span></div>
+        <div class="brand-text">
+          <h1>
+            <span class="brand-title-full" id="game-title-full">NBA Draft Arena</span>
+            <span class="brand-title-short" id="game-title-short">Draft Arena</span>
+          </h1>
+          <span class="brand-meta" id="game-meta-badge">5,479 Players · 1947–2027 · 3D Pack &amp; Live 5v5</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs game-nav-tabs" role="tablist" aria-label="Game Modes">
+        <button class="nav-tab active" role="tab" aria-selected="true" data-gmode="draft" id="gtab-draft" type="button">
+          <span class="game-tab-ic" aria-hidden="true">🃏</span>
+          <span id="gtab-draft-lbl">Spin-Draft 3D</span>
+        </button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-gmode="matchup" id="gtab-matchup" type="button">
+          <span class="game-tab-ic" aria-hidden="true">🏀</span>
+          <span id="gtab-matchup-lbl">8v8 Matchup</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right game-topbar-right">
+        <a href="./index.html" class="game-web-link web-only-link" id="btn-full-stats" title="Open Full NBA PSI Rankings &amp; Analytics Site">
+          <span id="btn-full-stats-lbl">Rankings ↗</span>
+        </a>
+        <a href="https://github.com/jeroldziyu-code/NBAPlayerStrengthCalculator/releases/latest" target="_blank" rel="noopener noreferrer" class="game-web-link is-dl web-only-link" id="btn-dl-app" title="Download Android APK &amp; Windows EXE">
+          <span id="btn-dl-app-lbl">⬇ APK / EXE</span>
+        </a>
+
+        <button id="btn-sfx-toggle" class="sfx-toggle-btn" type="button" aria-pressed="true" aria-label="Toggle Game Sound Effects" title="Sound FX: ON">
+          <span id="sfx-toggle-icon" aria-hidden="true">🔊</span>
+          <span class="sfx-toggle-lbl" id="sfx-toggle-lbl">SFX</span>
+        </button>
+
+        <button id="btn-lang-toggle" class="lang-toggle-btn" type="button" aria-label="Switch language">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container game-main-container">
+    <div id="live-toast" class="live-toast" role="status" aria-live="polite" hidden></div>
+
+    <div id="loading-banner" class="loading-skeleton-shell" aria-busy="true">
+      <div class="skel-head-bar">
+        <span class="skel-live-pill"></span>
+        <span class="brand-meta" id="game-loading-text">Loading 5,479 NBA/ABA players, 3D packs &amp; live arena…</span>
+      </div>
+      <div class="skel-podium-grid">
+        <div class="skel-card skel-shimmer"></div>
+        <div class="skel-card skel-shimmer"></div>
+        <div class="skel-card skel-shimmer"></div>
+      </div>
+      <div class="skel-table-card">
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+        <div class="skel-row skel-shimmer"></div>
+      </div>
+      <div id="loading-error" class="loading-error-box" hidden>
+        <span id="loading-error-msg"></span>
+        <button id="btn-retry-load" class="btn btn-sm btn-primary" type="button">Retry</button>
+      </div>
+    </div>
+
+    <!-- MODE 1: SPIN-DRAFT 3D (MULTI-PACK OPENING · 8-MAN / 5V5 · AI / 2P / ONLINE · LIVE 3D MATCH) -->
+    <section id="view-draft" class="view-panel active">
+      <div id="draft-body"></div>
+    </section>
+
+    <!-- MODE 2: 8V8 DREAM MATCHUP & DUO LAB (CUSTOM ROSTERS · LIVE 2X 3D MATCH · BEST-OF-7) -->
+    <section id="view-sim5v5" class="view-panel">
+      <div class="sim-header-bar">
+        <div class="subtab-bar" id="sim-subtabs" style="margin-bottom:0">
+          <button class="chip active" data-simtab="matchup" data-i18n="sim_tab_matchup" type="button">8v8 Matchup</button>
+          <button class="chip" data-simtab="duo" data-i18n="sim_tab_duo" type="button">Duo Synergy Lab</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <label class="kpi-label" for="sim-ruleset-select" data-i18n="sim_ruleset_label">Era Ruleset:</label>
+          <select id="sim-ruleset-select" class="select" style="height:30px;font-size:12.5px">
+            <option value="neutral" data-i18n="rule_neutral">Era-Neutral Standard</option>
+            <option value="physical90s" data-i18n="rule_90s">1990s Physical Hand-Check</option>
+            <option value="pace2020s" data-i18n="rule_2020s">2020s Pace &amp; Space</option>
+          </select>
+        </div>
+      </div>
+      <div id="sim5v5-body"></div>
+    </section>
+  </main>
+
+  <!-- MOBILE FIXED BOTTOM 2-TAB GAME THUMB BAR -->
+  <nav class="mobile-bottom-nav game-mb-nav" role="tablist" aria-label="Game Mode Navigation">
+    <button class="mb-tab active" role="tab" aria-selected="true" data-gmode="draft" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="17" rx="2"/><path d="M7 2h12a2 2 0 0 1 2 2v14"/><path d="m8 11 2 2 4-4"/></svg>
+      <span id="gmb-draft-lbl">Spin-Draft 3D</span>
+    </button>
+    <button class="mb-tab" role="tab" aria-selected="false" data-gmode="matchup" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.93 4.93c4.08 2.64 10.06 2.64 14.14 0"/><path d="M4.93 19.07c4.08-2.64 10.06-2.64 14.14 0"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+      <span id="gmb-matchup-lbl">8v8 Matchup</span>
+    </button>
+  </nav>
+
+  <!-- HD PNG SHARE STUDIO MODAL -->
+  <div id="share-modal-backdrop" class="share-modal-backdrop" aria-hidden="true">
+    <div class="share-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="share-modal-head">
+        <h3 id="share-modal-title" class="share-modal-title">Share Poster</h3>
+        <button id="btn-share-close" class="btn btn-sm btn-ghost" type="button" aria-label="Close Share Modal">✕</button>
+      </div>
+      <div id="share-mode-switch" class="share-mode-switch" hidden></div>
+      <div class="share-card-stage">
+        <img id="share-card-img" class="share-card-img" alt="NBA Draft Arena Share Poster" />
+      </div>
+      <p id="share-modal-hint" class="share-modal-hint"></p>
+      <div class="share-modal-foot">
+        <button id="btn-share-download" class="btn btn-primary" type="button">Download HD PNG (1080×1350)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOATING HOVER/TAP SVG TOOLTIP -->
+  <div id="svg-chart-tooltip" class="svg-chart-tooltip" role="tooltip" hidden></div>
+
+  <script src="native_env.js"></script>
+  <script type="module" src="gameApp.js"></script>
+</body>
+</html>

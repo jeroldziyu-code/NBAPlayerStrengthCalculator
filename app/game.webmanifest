@@ -1,0 +1,32 @@
+{
+  "name": "NBA Draft Arena — 3D Pack Draft & Live 5v5",
+  "short_name": "NBA Draft Arena",
+  "description": "Standalone NBA Draft & Live 5v5 Basketball Game: Naked-Eye 3D Multi-Pack Opening, 5,479 NBA/ABA Players (1947–2027), 7-Axis Fit Engine, Online 2P Rooms, and Real-Time 2x Continuous 3D Coach Broadcast.",
+  "start_url": "./game.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F7F6F2",
+  "theme_color": "#1D428A",
+  "categories": ["games", "sports"],
+  "icons": [
+    {
+      "src": "assets/game/app_icon_192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/game/app_icon_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

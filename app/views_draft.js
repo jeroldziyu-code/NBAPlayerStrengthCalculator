@@ -261,8 +261,16 @@ function canLocalSideActNow(d) {
 /* ===================================================
    ONLINE ROOM API CLIENT (/api/room)
    =================================================== */
+function resolveRoomApiUrl(qs = '') {
+  const customBase =
+    typeof window !== 'undefined' && typeof window.__NBA_API_BASE__ === 'string' && window.__NBA_API_BASE__.trim()
+      ? window.__NBA_API_BASE__.trim().replace(/\/+$/, '')
+      : '';
+  return `${customBase}/api/room${qs ? `?${qs}` : ''}`;
+}
+
 async function apiRoomPost(payload) {
-  const res = await fetch('/api/room', {
+  const res = await fetch(resolveRoomApiUrl(), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
@@ -273,7 +281,7 @@ async function apiRoomPost(payload) {
 
 async function apiRoomGet(code, since = 0) {
   const qs = since > 0 ? `code=${encodeURIComponent(code)}&since=${encodeURIComponent(since)}` : `code=${encodeURIComponent(code)}`;
-  const res = await fetch(`/api/room?${qs}`, { cache: 'no-store' });
+  const res = await fetch(resolveRoomApiUrl(qs), { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, ok: res.ok, data };
 }
