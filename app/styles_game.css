@@ -1,0 +1,1056 @@
+/* ==========================================================================
+   NBA PSI v5.0 — AAA GAME-FEEL, HOLOGRAPHIC TRADING CARDS, HALF-COURT BOARD,
+   DRAFT WALKOUT REVEAL & 2D ANIMATED SIMCAST LIVE HARDWOOD STYLES
+   ========================================================================== */
+
+/* --- 0. Global Particle/Confetti Canvas & Header SFX Toggle --- */
+.psi-fx-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+}
+
+.sfx-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, #CBD5E1);
+  background: var(--surface, #FFFFFF);
+  color: var(--text, #0F172A);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.14s ease, border-color 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
+}
+.sfx-toggle-btn:hover {
+  background: var(--nba-blue-soft, #EDF2FA);
+  border-color: var(--nba-blue, #1D428A);
+  color: var(--nba-blue, #1D428A);
+  transform: translateY(-1px);
+}
+.sfx-toggle-btn.is-muted {
+  background: var(--bg, #F1F5F9);
+  color: var(--text-subtle, #64748B);
+  border-color: var(--border, #E2E8F0);
+}
+
+/* --- 1. Holographic 3D Trading Cards (pokemon-cards-css + NBA 2K MyTEAM) --- */
+.holo-card {
+  --mx: 50%;
+  --my: 50%;
+  --rx: 0deg;
+  --ry: 0deg;
+  position: relative;
+  transform-style: preserve-3d;
+  transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 220ms ease;
+  will-change: transform;
+}
+.holo-card.is-tilting {
+  transition: transform 70ms linear, box-shadow 180ms ease;
+  z-index: 4;
+}
+.holo-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 32%, transparent 65%),
+    linear-gradient(125deg, rgba(251, 191, 36, 0.20) 0%, rgba(56, 189, 248, 0.20) 45%, rgba(244, 114, 182, 0.22) 100%);
+  mix-blend-mode: overlay;
+  transition: opacity 220ms ease;
+}
+.holo-card:hover::after,
+.holo-card.is-tilting::after {
+  opacity: 1;
+}
+
+/* Rarity Tier Frame Accents */
+.tier-goat {
+  --card-accent: #B91C1C;
+  --card-accent-2: #F59E0B;
+  border-color: rgba(217, 119, 6, 0.72) !important;
+  box-shadow: 0 6px 20px -6px rgba(185, 28, 28, 0.34), 0 0 0 1px rgba(245, 158, 11, 0.28) inset;
+}
+.tier-legend {
+  --card-accent: #7C3AED;
+  --card-accent-2: #06B6D4;
+  border-color: rgba(124, 58, 237, 0.62) !important;
+  box-shadow: 0 6px 18px -6px rgba(124, 58, 237, 0.28), 0 0 0 1px rgba(6, 182, 212, 0.24) inset;
+}
+.tier-allstar {
+  --card-accent: #B6862C;
+  --card-accent-2: #F59E0B;
+  border-color: rgba(182, 134, 44, 0.60) !important;
+  box-shadow: 0 5px 16px -6px rgba(182, 134, 44, 0.24);
+}
+.tier-starter {
+  --card-accent: #1D428A;
+  --card-accent-2: #3B82F6;
+  border-color: rgba(29, 66, 138, 0.44) !important;
+}
+.tier-role {
+  --card-accent: #0F766E;
+  --card-accent-2: #10B981;
+  border-color: rgba(15, 118, 110, 0.34) !important;
+}
+
+.rarity-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #FFFFFF;
+  background: linear-gradient(110deg, var(--card-accent, #1D428A), var(--card-accent-2, #3B82F6));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+/* --- 2. Physical Arcade Wheel Drum Upgrades --- */
+.draft-drum-arena.is-spinning .draft-drum-bezel {
+  box-shadow: 0 0 0 2px var(--team-accent, #1D428A), 0 12px 32px rgba(29, 66, 138, 0.38);
+}
+.draft-drum-arena.is-spinning .draft-drum-pointer-top {
+  animation: wheelFlapTop 110ms ease-in-out infinite;
+}
+.draft-drum-arena.is-spinning .draft-drum-pointer-bot {
+  animation: wheelFlapBot 110ms ease-in-out infinite;
+}
+.draft-drum-bezel.is-tick-jolt .draft-drum-pointer-top {
+  animation: wheelFlapTop 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.draft-drum-bezel.is-tick-jolt .draft-drum-core {
+  animation: wheelDrumSnap 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.draft-drum-arena.is-landed .draft-drum-bezel {
+  animation: wheelLandShockwave 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes wheelFlapTop {
+  0% { transform: translate(-50%, 0) rotate(0deg); }
+  45% { transform: translate(-50%, 3px) rotate(-14deg); }
+  100% { transform: translate(-50%, 0) rotate(0deg); }
+}
+@keyframes wheelFlapBot {
+  0% { transform: translate(-50%, 0) rotate(0deg); }
+  45% { transform: translate(-50%, -3px) rotate(14deg); }
+  100% { transform: translate(-50%, 0) rotate(0deg); }
+}
+@keyframes wheelDrumSnap {
+  0% { transform: translateY(-4px) scale(0.97); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes wheelLandShockwave {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 var(--team-accent, #1D428A); }
+  45% { transform: scale(1.03); box-shadow: 0 0 0 16px rgba(251, 191, 36, 0); }
+  100% { transform: scale(1); box-shadow: 0 10px 28px rgba(15, 23, 42, 0.25); }
+}
+
+.draft-spin-cta {
+  position: relative;
+  overflow: hidden;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+.draft-spin-cta:not(:disabled):hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 8px 22px -4px rgba(29, 66, 138, 0.42);
+}
+.draft-spin-cta:not(:disabled):active {
+  transform: translateY(1px) scale(0.98);
+}
+
+/* --- 3. Collectible Trading Card Candidate Gallery (Zero Excel List!) --- */
+.draft-cand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  gap: 11px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding: 6px 4px 10px;
+}
+
+.draft-tc-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border-strong);
+  background: linear-gradient(165deg, #FFFFFF 0%, #F7F9FC 65%, #EEF2F8 100%);
+  overflow: hidden;
+  animation: tcCardPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.draft-tc-card.tier-goat {
+  background: linear-gradient(155deg, #FFFDF7 0%, #FEF2F2 56%, #FFFBEB 100%);
+}
+.draft-tc-card.tier-legend {
+  background: linear-gradient(155deg, #FFFFFF 0%, #F5F3FF 58%, #ECFEFF 100%);
+}
+.draft-tc-card.tier-allstar {
+  background: linear-gradient(155deg, #FFFFFF 0%, #FFFBEB 65%, #FEF3C7 100%);
+}
+
+@keyframes tcCardPopIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.draft-tc-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.draft-tc-ovr-col {
+  display: flex;
+  flex-direction: column;
+  line-height: 1;
+}
+.draft-tc-ovr {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--card-accent, var(--blue));
+  letter-spacing: -0.02em;
+}
+.draft-tc-pos {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.draft-tc-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.draft-tc-portrait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 2px 0;
+}
+.draft-tc-portrait .psi-avatar {
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.16);
+}
+.draft-tc-rank-chip {
+  position: absolute;
+  bottom: 0;
+  right: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #FFFFFF;
+}
+
+.draft-tc-name {
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.draft-tc-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.045);
+  text-align: center;
+  font-size: 10.5px;
+}
+.draft-tc-stats span {
+  display: flex;
+  flex-direction: column;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.draft-tc-stats strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.draft-tc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  min-height: 20px;
+}
+.draft-tc-ver {
+  display: flex;
+  justify-content: center;
+}
+.draft-tc-ver .draft-ver-sel {
+  width: 100%;
+  font-size: 11px;
+  height: 27px;
+}
+.draft-tc-cta {
+  width: 100%;
+  justify-content: center;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+/* --- 4. Spatial Half-Court Hardwood Formation Lineup Board (EA FC + NBA 2K) --- */
+.draft-court-stage {
+  position: relative;
+  border-radius: 14px;
+  padding: 14px 10px 14px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1.5px solid rgba(146, 94, 42, 0.45);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(120, 66, 18, 0.055) 0px,
+      rgba(120, 66, 18, 0.055) 2px,
+      transparent 2px,
+      transparent 28px
+    ),
+    linear-gradient(180deg, #E7BE84 0%, #DCA968 52%, #CF9755 100%);
+  box-shadow: inset 0 0 36px rgba(92, 49, 12, 0.22);
+}
+
+/* Pure-CSS Half-Court Markings (Zero raw <svg> inside Draft Board -> 100% XSS test compliant!) */
+.draft-court-paint {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38%;
+  height: 52%;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  border-bottom: none;
+  background: rgba(29, 66, 138, 0.34);
+  pointer-events: none;
+}
+.draft-court-stage.is-b .draft-court-paint {
+  background: rgba(200, 16, 46, 0.34);
+}
+.draft-court-arc {
+  position: absolute;
+  bottom: -24%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 86%;
+  height: 110%;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  border-radius: 50% 50% 0 0;
+  pointer-events: none;
+}
+.draft-court-ft-circle {
+  position: absolute;
+  bottom: calc(52% - 34px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 68px;
+  height: 68px;
+  border: 2px solid rgba(255, 255, 255, 0.52);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.draft-court-hoop {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 24px;
+  border: 3px solid #EA580C;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+}
+
+/* Spatial 3-Row Basketball Formation: Top Guard (PG) -> Wings (SG / SF) -> Frontcourt (PF / C) */
+.draft-court-formation {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.draft-court-tier {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+.draft-court-tier.is-wings {
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.draft-court-tier.is-frontcourt {
+  justify-content: space-around;
+  padding: 0 10px;
+}
+
+/* Individual Collectible Mini Court Card (PG/SG/SF/PF/C) */
+.court-slot-card {
+  position: relative;
+  width: 148px;
+  max-width: 48%;
+  flex: 0 1 152px;
+  border-radius: 11px;
+  padding: 7px 8px;
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, border-color 180ms ease;
+}
+.court-slot-card.is-empty {
+  background: rgba(15, 23, 42, 0.32);
+  border: 1.5px dashed rgba(255, 255, 255, 0.72);
+  color: #FFFFFF;
+  min-height: 78px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-shadow: none;
+}
+.court-slot-card.is-swappable {
+  cursor: pointer;
+}
+.court-slot-card.is-swappable:hover {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.28);
+}
+.court-slot-card.is-swap-src {
+  outline: 2.5px solid #F59E0B;
+  outline-offset: 2px;
+  transform: translateY(-3px) scale(1.04);
+  animation: swapPulse 1s ease-in-out infinite;
+}
+@keyframes swapPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.38); }
+  50% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0.14); }
+}
+
+.court-slot-card.has-chem-link {
+  box-shadow: 0 0 0 2px #F59E0B, 0 8px 18px rgba(245, 158, 11, 0.32);
+}
+
+.court-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.court-slot-pk {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+}
+.court-slot-mid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.court-slot-identity {
+  min-width: 0;
+  flex: 1;
+}
+.court-slot-nm {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.court-slot-ver {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.court-slot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9.8px;
+  color: var(--muted);
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  padding-top: 3px;
+}
+
+/* EA FC-Style Chemistry Link Strip right on the Court Floor */
+.court-chem-strip {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 9px;
+}
+.court-chem-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #FEF3C7;
+  background: linear-gradient(90deg, rgba(180, 83, 9, 0.92), rgba(217, 119, 6, 0.92));
+  border: 1px solid rgba(253, 224, 71, 0.65);
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.34);
+}
+
+/* Sideline Bench Dugout (6TH / 7TH / 8TH) */
+.draft-bench-dugout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 6px;
+}
+.draft-bench-dugout .court-slot-card {
+  width: 100%;
+  max-width: none;
+  flex: none;
+  padding: 6px 7px;
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.draft-bench-dugout .court-slot-card.is-empty {
+  background: var(--bg);
+  color: var(--muted);
+  border-color: var(--border-strong);
+  min-height: 58px;
+}
+
+/* --- 5. NBA 2K Draft Walkout Reveal Cinema Modal --- */
+.walkout-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(15, 23, 42, 0.80) 0%, rgba(4, 7, 16, 0.92) 100%);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  animation: walkoutBgIn 180ms ease-out forwards;
+}
+.walkout-overlay.is-leaving {
+  animation: walkoutBgOut 200ms ease-in forwards;
+}
+.walkout-spotlight {
+  position: absolute;
+  width: 460px;
+  height: 460px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--tier-secondary, #F59E0B) 0%, var(--tier-primary, #1D428A) 38%, transparent 72%);
+  opacity: 0.42;
+  filter: blur(28px);
+  animation: walkoutBeamPulse 900ms ease-out;
+}
+.walkout-card-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  perspective: 1100px;
+}
+.walkout-card {
+  position: relative;
+  width: 280px;
+  padding: 18px 18px 16px;
+  border-radius: 20px;
+  border: 2.5px solid var(--tier-secondary, #F59E0B);
+  background: linear-gradient(155deg, #1E293B 0%, #0F172A 55%, #1E1B4B 100%);
+  color: #FFFFFF;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 40px -6px var(--tier-secondary, #F59E0B);
+  overflow: hidden;
+  animation: walkoutCardSlam 560ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.walkout-foil {
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.36) 48%, rgba(251, 191, 36, 0.32) 54%, transparent 70%);
+  transform: translateX(-60%) rotate(12deg);
+  animation: walkoutFoilSweep 850ms ease-out 180ms forwards;
+  pointer-events: none;
+}
+.walkout-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  position: relative;
+  z-index: 2;
+}
+.walkout-ovr-box {
+  display: flex;
+  flex-direction: column;
+  line-height: 0.95;
+}
+.walkout-ovr {
+  font-family: var(--font-display);
+  font-size: 46px;
+  font-weight: 800;
+  color: #FDE68A;
+  text-shadow: 0 2px 14px rgba(251, 191, 36, 0.55);
+}
+.walkout-slot {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #93C5FD;
+  margin-top: 2px;
+}
+.walkout-tier-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: linear-gradient(90deg, var(--tier-primary, #1D428A), var(--tier-secondary, #F59E0B));
+  color: #FFFFFF;
+}
+.walkout-portrait-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+  position: relative;
+  z-index: 2;
+}
+.walkout-portrait-wrap .psi-avatar {
+  transform: scale(1.15);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+.walkout-footer {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+}
+.walkout-name {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+}
+.walkout-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: #CBD5E1;
+}
+.walkout-slash {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+  color: #94A3B8;
+}
+.walkout-slash strong {
+  display: block;
+  font-size: 16px;
+  color: #FFFFFF;
+}
+.walkout-skip-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 0.04em;
+}
+
+@keyframes walkoutBgIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes walkoutBgOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes walkoutBeamPulse {
+  0% { transform: scale(0.4); opacity: 0; }
+  40% { transform: scale(1.18); opacity: 0.58; }
+  100% { transform: scale(1); opacity: 0.42; }
+}
+@keyframes walkoutCardSlam {
+  0% { opacity: 0; transform: rotateY(-120deg) scale(0.55) translateY(40px); }
+  65% { opacity: 1; transform: rotateY(10deg) scale(1.05) translateY(-4px); }
+  100% { opacity: 1; transform: rotateY(0deg) scale(1) translateY(0); }
+}
+@keyframes walkoutFoilSweep {
+  from { transform: translateX(-65%) rotate(12deg); }
+  to { transform: translateX(95%) rotate(12deg); }
+}
+
+/* --- 6. NBA 2K SimCast Live 2D Animated Hardwood Court --- */
+.simcast-stage {
+  margin: 12px 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid #1E293B;
+  background: #0F172A;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+}
+.simcast-court-shell {
+  padding: 10px 10px 4px;
+  background: radial-gradient(circle at 50% 40%, #1E293B 0%, #0B1120 100%);
+}
+.simcast-court-svg {
+  display: block;
+  width: 100%;
+  max-height: 310px;
+  height: auto;
+  border-radius: 10px;
+}
+
+/* Smooth GPU-accelerated gliding of all 10 player tokens! */
+.sc-token {
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.sc-token-init {
+  fill: #FFFFFF;
+  font-family: var(--font-mono);
+  font-size: 9.2px;
+  font-weight: 800;
+}
+.sc-token-name {
+  fill: #F8FAFC;
+  font-family: var(--font-sans);
+  font-size: 8.4px;
+  font-weight: 700;
+}
+.sc-actor-ring {
+  fill: none;
+  stroke: #FBBF24;
+  stroke-width: 2.2;
+  stroke-dasharray: 4 3;
+  animation: scActorSpin 2.6s linear infinite;
+}
+.sc-hot-aura {
+  fill: rgba(249, 115, 22, 0.24);
+  stroke: rgba(251, 146, 60, 0.72);
+  stroke-width: 1.4;
+  animation: scHotPulse 1.1s ease-in-out infinite;
+}
+.sc-ball {
+  transition: transform 310ms cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.45));
+}
+.sc-pass-line {
+  opacity: 0.85;
+  animation: scDashFlow 360ms linear forwards;
+}
+.sc-shot-arc {
+  stroke-linecap: round;
+  animation: scShotDraw 340ms ease-out forwards;
+}
+.sc-vfx-c1,
+.sc-vfx-c2 {
+  fill: none;
+  stroke-width: 3;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.sc-vfx-ring.kind-three .sc-vfx-c1,
+.sc-vfx-ring.kind-three .sc-vfx-c2 { stroke: #38BDF8; }
+.sc-vfx-ring.kind-dunk .sc-vfx-c1,
+.sc-vfx-ring.kind-dunk .sc-vfx-c2 { stroke: #F97316; }
+.sc-vfx-ring.kind-make .sc-vfx-c1,
+.sc-vfx-ring.kind-make .sc-vfx-c2 { stroke: #34D399; }
+.sc-vfx-ring.kind-block .sc-vfx-c1,
+.sc-vfx-ring.kind-block .sc-vfx-c2 { stroke: #EF4444; }
+.sc-vfx-ring.kind-steal .sc-vfx-c1,
+.sc-vfx-ring.kind-steal .sc-vfx-c2 { stroke: #FBBF24; }
+.sc-vfx-ring.kind-miss .sc-vfx-c1,
+.sc-vfx-ring.kind-miss .sc-vfx-c2 { stroke: #94A3B8; }
+
+.sc-vfx-c1 { animation: scRingExpand 520ms ease-out forwards; }
+.sc-vfx-c2 { animation: scRingExpand 680ms ease-out 80ms forwards; }
+
+.sc-callout {
+  animation: scCalloutPop 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sc-callout-bg {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke: #FBBF24;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+.sc-callout.kind-dunk .sc-callout-bg { fill: #9A3412; stroke: #FDBA74; }
+.sc-callout.kind-three .sc-callout-bg { fill: #0C4A6E; stroke: #38BDF8; }
+.sc-callout.kind-block .sc-callout-bg { fill: #7F1D1D; stroke: #FCA5A5; }
+.sc-callout.kind-steal .sc-callout-bg { fill: #78350F; stroke: #FDE047; }
+.sc-callout-txt {
+  fill: #FFFFFF;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+@keyframes scActorSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes scHotPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@keyframes scRingExpand {
+  0% { opacity: 0.95; stroke-width: 4; transform: scale(0.5); }
+  100% { opacity: 0; stroke-width: 0.5; transform: scale(2.4); }
+}
+@keyframes scCalloutPop {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes scDashFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes scShotDraw {
+  from { opacity: 0.2; stroke-dashoffset: 36; }
+  to { opacity: 0.92; stroke-dashoffset: 0; }
+}
+
+/* SimCast Live Ticker + Momentum Bar */
+.simcast-footer {
+  padding: 8px 12px 10px;
+  background: #0F172A;
+  color: #F8FAFC;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sc-live-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sc-play-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #FFFFFF;
+}
+.sc-play-pill.is-a { background: #1D428A; }
+.sc-play-pill.is-b { background: #C8102E; }
+.sc-live-ticker-txt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #E2E8F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-momentum-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.sc-mom-lbl {
+  font-weight: 800;
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-mom-lbl.is-a { color: #93C5FD; }
+.sc-mom-lbl.is-b { color: #FCA5A5; }
+.sc-mom-track {
+  position: relative;
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.sc-mom-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.sc-mom-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  transition: left 260ms ease, width 260ms ease;
+}
+.sc-mom-fill.is-a { background: linear-gradient(90deg, #38BDF8, #2563EB); }
+.sc-mom-fill.is-b { background: linear-gradient(90deg, #DC2626, #F97316); }
+.sc-mom-fire {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(249, 115, 22, 0.25);
+  color: #FDBA74;
+  border: 1px solid rgba(251, 146, 60, 0.55);
+}
+
+/* Tactile Arena Micro-Shake on Dunks / Blocks / Clutch Shots */
+.is-arena-shake {
+  animation: arenaShakeMed 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+.is-arena-shake-heavy {
+  animation: arenaShakeHeavy 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes arenaShakeMed {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-3px, 1px); }
+  45% { transform: translate(3px, -2px); }
+  70% { transform: translate(-2px, 1px); }
+}
+@keyframes arenaShakeHeavy {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-5px, 2px); }
+  35% { transform: translate(5px, -3px); }
+  55% { transform: translate(-4px, 2px); }
+  75% { transform: translate(3px, -1px); }
+}
+
+/* Scoreboard Live Score Pop */
+.pbp-sb-score.is-bump {
+  animation: scoreBumpPop 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes scoreBumpPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.22); color: #FDE047; }
+  100% { transform: scale(1); }
+}
+
+/* --- 7. Responsive Polish (Mobile 390px: Zero Clipping, Zero Horizontal Overflow!) --- */
+@media (max-width: 720px) {
+  .draft-cand-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .draft-tc-card {
+    padding: 8px;
+  }
+  .draft-tc-ovr {
+    font-size: 24px;
+  }
+  .draft-court-stage {
+    padding: 10px 6px;
+  }
+  .draft-court-tier {
+    gap: 6px;
+  }
+  .draft-court-tier.is-wings,
+  .draft-court-tier.is-frontcourt {
+    padding: 0;
+  }
+  .court-slot-card {
+    width: auto;
+    flex: 1 1 0;
+    max-width: 49%;
+    padding: 6px;
+  }
+  .draft-court-tier.is-pg .court-slot-card {
+    max-width: 62%;
+  }
+  .court-slot-pk {
+    font-size: 16px;
+  }
+  .draft-bench-dugout {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .draft-bench-dugout .court-slot-card {
+    padding: 5px;
+  }
+  .draft-bench-dugout .court-slot-mid {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  .simcast-court-shell {
+    padding: 6px 6px 2px;
+  }
+  .sc-live-ticker-txt {
+    font-size: 11.5px;
+  }
+  .sc-mom-lbl {
+    max-width: 72px;
+  }
+  .walkout-card {
+    width: 248px;
+    padding: 14px;
+  }
+  .sfx-toggle-btn {
+    padding: 0 7px;
+  }
+  .sfx-toggle-lbl {
+    display: none;
+  }
+}
+
+/* --- 8. Accessibility: Respect Reduced Motion --- */
+@media (prefers-reduced-motion: reduce) {
+  .holo-card,
+  .sc-token,
+  .sc-ball,
+  .draft-tc-card,
+  .court-slot-card,
+  .walkout-card,
+  .walkout-foil,
+  .sc-actor-ring,
+  .sc-hot-aura,
+  .sc-vfx-c1,
+  .sc-vfx-c2,
+  .sc-callout,
+  .is-arena-shake,
+  .is-arena-shake-heavy,
+  .draft-drum-arena.is-spinning .draft-drum-pointer-top,
+  .draft-drum-arena.is-spinning .draft-drum-pointer-bot {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}

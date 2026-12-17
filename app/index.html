@@ -19,6 +19,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="styles_pillars.css" />
+  <link rel="stylesheet" href="styles_game.css" />
 </head>
 <body>
   <!-- SLIM 1-ROW NBA TRI-COLOR BROADCAST HEADER (5 UNIFIED PILLARS) -->
@@ -54,6 +55,11 @@
         <button id="btn-cmd-open" class="quick-jump-btn" type="button" data-i18n-title="btn_quick_jump" data-i18n-aria="aria_quick_search" title="Quick jump to any player (/ or Ctrl+K)" aria-label="Quick player search">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <span class="kbd-key">/</span>
+        </button>
+
+        <button id="btn-sfx-toggle" class="sfx-toggle-btn" type="button" aria-pressed="true" aria-label="Toggle Game Sound Effects" title="Sound FX: ON">
+          <span id="sfx-toggle-icon" aria-hidden="true">🔊</span>
+          <span class="sfx-toggle-lbl" id="sfx-toggle-lbl">SFX</span>
         </button>
 
         <button id="btn-lang-toggle" class="lang-toggle-btn" type="button" data-i18n-aria="aria_switch_lang" aria-label="Switch language">中文</button>

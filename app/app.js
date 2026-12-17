@@ -66,6 +66,8 @@ import {
   renderAvatarHtml,
 } from './headshots.js';
 import { renderTeamLogoHtml } from './teamLogos.js';
+import { isSfxMuted, playSfx, toggleSfxMuted } from './gameAudio.js';
+import { bindHoloCards, getPlayerCardTier } from './gameFx.js';
 import {
   renderFranchisesView,
   renderH2HVerdictHTML,
@@ -375,6 +377,16 @@ function updateTopStatus() {
   const thHn = document.querySelector('th[data-sort="_hn"]');
   if (thAb) thAb.textContent = L(`Ability (${abPct}%)`, `硬实力 (${abPct}%)`);
   if (thHn) thHn.textContent = L(`Honors (${hnPct}%)`, `荣誉 (${hnPct}%)`);
+
+  const sfxLbl = document.getElementById('sfx-toggle-lbl');
+  if (sfxLbl) sfxLbl.textContent = L('SFX', '音效');
+  const sfxBtn = document.getElementById('btn-sfx-toggle');
+  if (sfxBtn) {
+    const m = isSfxMuted();
+    sfxBtn.title = m
+      ? L('Sound FX: OFF (Click to enable arena audio)', '音效已静音（点击开启球馆音效）')
+      : L('Sound FX: ON (Click to mute)', '球馆音效已开启（点击静音）');
+  }
 }
 
 function updateFilterBadge() {
@@ -1466,10 +1478,11 @@ function renderPodium(filtered) {
           const tmsHtml = Array.isArray(p.tms) && p.tms.length
             ? `<span class="team-lineage-logos" style="gap:3px;margin-right:3px" title="${esc(p.tms.join(' · '))}">${p.tms.slice(0, 3).map((tc) => renderTeamLogoHtml(tc, { size: 'xs' })).join('')}</span>`
             : '';
+          const tier = getPlayerCardTier(p._psi);
           return `
-            <div class="podium-card ${idx === 0 ? 'rank-1' : ''}" data-pid="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(playerDisplayName(p))} #${idx + 1} PSI ${p._psi.toFixed(2)}">
+            <div class="podium-card holo-card tier-${tier.id} ${idx === 0 ? 'rank-1' : ''}" data-pid="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(playerDisplayName(p))} #${idx + 1} PSI ${p._psi.toFixed(2)}">
               <div class="podium-top">
-                <div class="podium-rank">#${idx + 1}${STATE.sortKey !== '_rank' ? `<span style="font-size:12px;color:var(--text-subtle);margin-left:5px;font-family:var(--font-mono)">(${L('PSI', '总榜')} #${p._rank})</span>` : ''}</div>
+                <div class="podium-rank">#${idx + 1}${STATE.sortKey !== '_rank' ? `<span style="font-size:12px;color:var(--text-subtle);margin-left:5px;font-family:var(--font-mono)">(${L('PSI', '总榜')} #${p._rank})</span>` : ''} <span class="rarity-ribbon" style="margin-left:6px;vertical-align:middle">${esc(L(tier.shortEn, tier.shortZh))}</span></div>
                 <div>
                   <div class="podium-psi">${p._psi.toFixed(2)}</div>
                   <div class="podium-psi-lbl">${L('PSI SCORE', '综合 PSI')}</div>
@@ -1511,15 +1524,18 @@ function renderPodium(filtered) {
   el.querySelectorAll('.podium-card').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.btn-pin-vs')) return;
+      playSfx('click');
       openDossier(card.dataset.pid);
     });
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        playSfx('click');
         openDossier(card.dataset.pid);
       }
     });
   });
+  bindHoloCards(el, '.holo-card');
   el.querySelectorAll('.btn-pin-vs').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -4013,6 +4029,27 @@ async function init() {
         STATE.page = 1;
         renderLeaderboard();
       });
+    });
+
+    // Global Sound FX Toggle Button (Web Audio Sports Soundboard)
+    const sfxBtn = document.getElementById('btn-sfx-toggle');
+    const syncSfxBtn = () => {
+      if (!sfxBtn) return;
+      const mutedNow = isSfxMuted();
+      sfxBtn.classList.toggle('is-muted', mutedNow);
+      sfxBtn.setAttribute('aria-pressed', String(!mutedNow));
+      sfxBtn.title = mutedNow
+        ? L('Sound FX: OFF (Click to enable arena audio)', '音效已静音（点击开启球馆音效）')
+        : L('Sound FX: ON (Click to mute)', '球馆音效已开启（点击静音）');
+      const ic = document.getElementById('sfx-toggle-icon');
+      if (ic) ic.textContent = mutedNow ? '🔇' : '🔊';
+      const lbl = document.getElementById('sfx-toggle-lbl');
+      if (lbl) lbl.textContent = L('SFX', '音效');
+    };
+    syncSfxBtn();
+    sfxBtn?.addEventListener('click', () => {
+      toggleSfxMuted();
+      syncSfxBtn();
     });
 
     // Global Command Palette + Keyboard Shortcuts

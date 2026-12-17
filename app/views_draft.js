@@ -32,6 +32,8 @@ import {
 } from './fitEngine.js';
 import { createCoachSeriesState } from './pbpEngine.js';
 import { renderCoachBroadcastStudio, stopBroadcastPlayback } from './views_broadcast.js';
+import { playSfx } from './gameAudio.js';
+import { bindHoloCards, burstParticles, dismissDraftWalkout, getPlayerCardTier, triggerDraftWalkout } from './gameFx.js';
 
 const FRANCHISE_COLORS = {
   ATL: '#C8102E', BOS: '#007A33', BKN: '#111827', CHA: '#00788C', CHI: '#CE1141',
@@ -162,6 +164,7 @@ export function stopSpinAnimation() {
 export function stopDraftTimers() {
   stopSpinAnimation();
   stopBroadcastPlayback();
+  dismissDraftWalkout();
   if (pollTimeoutId) {
     clearTimeout(pollTimeoutId);
     pollTimeoutId = null;
@@ -598,7 +601,13 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
     : `background:var(--bg);color:var(--subtle);border-color:var(--border-strong)`;
 
   const slotNames = rSize === 8 ? SLOTS_8MAN : SLOTS_5V5;
-  const renderSlotRow = (slotName, idx) => {
+  const chemIds = new Set();
+  for (const pr of (ev.teammatePairs || [])) {
+    if (pr?.a?.id) chemIds.add(pr.a.id);
+    if (pr?.b?.id) chemIds.add(pr.b.id);
+  }
+
+  const renderCourtCard = (slotName, idx) => {
     const isBenchSlot = idx >= 5;
     const entry = roster[idx];
     const inst = isBenchSlot
@@ -607,25 +616,26 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
     const prof = isBenchSlot ? null : ev.profiled[idx];
     const isSwapSrc = Boolean(swapSource && swapSource.side === side && swapSource.idx === idx);
     const swapAttrs = swapActiveHere
-      ? `data-swap-side="${side}" data-swap-idx="${idx}" role="button" tabindex="0" title="${L('Click two slots to swap starters or bench', '点击任意两个槽位互换首发或替补位置')}"`
+      ? `data-swap-side="${side}" data-swap-idx="${idx}" role="button" tabindex="0" title="${L('Click two cards to swap starters or bench', '点击任意两张球员卡互换首发或替补位置')}"`
       : '';
     if (!inst) {
       return `
-        <div class="draft-slot-row is-empty ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere && swapSource?.side === side ? 'is-swappable' : ''}" ${swapAttrs}>
+        <div class="court-slot-card is-empty ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere && swapSource?.side === side ? 'is-swappable' : ''}" ${swapAttrs}>
           <span class="draft-slot-pos ${isBenchSlot ? 'is-bench' : ''}">${slotName}</span>
-          <span class="draft-slot-placeholder">${swapSource?.side === side ? L(`Move ${slotNames[swapSource.idx]} player here ⇄`, `点此移至 ${slotName} 位 ⇄`) : (isBenchSlot ? L(`Open ${slotName} substitute slot`, `待选 ${slotName} 替补槽位`) : L(`Open ${slotName} slot`, `待选 ${slotName} 位置`))}</span>
-          <span class="sheet-sub">—</span>
+          <span style="font-size:10.5px;opacity:0.86;line-height:1.25">${swapSource?.side === side ? L(`Move to ${slotName} ⇄`, `移至 ${slotName} ⇄`) : (isBenchSlot ? L(`Open ${slotName}`, `待选 ${slotName}`) : L(`Draft ${slotName}`, `待选 ${slotName}`))}</span>
         </div>`;
     }
+    const tier = getPlayerCardTier(inst.pkScore);
+    const hasChem = !isBenchSlot && chemIds.has(inst.player?.id);
     let posBadge = '';
     if (isBenchSlot) {
-      posBadge = `<span class="pill" style="background:var(--bg);color:var(--muted)">${esc(inst.pos || inst.player?.pos || '')}</span>`;
+      posBadge = `<span class="pill" style="font-size:9px;padding:1px 4px;background:var(--bg);color:var(--muted)">${esc(inst.pos || inst.player?.pos || '')}</span>`;
     } else {
-      const tier = prof?.posTier || 'natural';
-      posBadge = tier === 'hard_oop'
-        ? `<span class="pill pill-red" title="${L('Severe out-of-position mismatch (−18 Structure, 0.82× in-slot impact, Fit cap)', '严重错位（结构 −18、该位置战力 0.82×、封顶适配评级）')}">${L('HARD OOP', '严重错位')}</span>`
-        : tier === 'flex'
-          ? `<span class="pill pill-gold" title="${L('Adjacent 1-position stretch (−3 Structure, mild adaptation)', '相邻位置客串（轻微适应成本 −3）')}">${L('FLEX', '客串')}</span>`
+      const pTier = prof?.posTier || 'natural';
+      posBadge = pTier === 'hard_oop'
+        ? `<span class="pill pill-red" style="font-size:9px;padding:1px 4px" title="${L('Severe out-of-position mismatch (−18 Structure, 0.82× in-slot impact, Fit cap)', '严重错位（结构 −18、该位置战力 0.82×、封顶适配评级）')}">${L('HARD OOP', '严重错位')}</span>`
+        : pTier === 'flex'
+          ? `<span class="pill pill-gold" style="font-size:9px;padding:1px 4px" title="${L('Adjacent 1-position stretch (−3 Structure, mild adaptation)', '相邻位置客串（轻微适应成本 −3）')}">${L('FLEX', '客串')}</span>`
           : '';
     }
     const tmBadge = entry?.tm || '';
@@ -634,25 +644,33 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
     const tmDisplayCode = eraTm?.code || tmBadge;
     const tmLogoHtml = tmBadge ? renderTeamLogoHtml(tmBadge, { year: tmYear, size: 'xs' }) : '';
     return `
-      <div class="draft-slot-row is-filled ${isBenchSlot ? 'is-bench-slot' : ''} ${swapActiveHere ? 'is-swappable' : ''} ${isSwapSrc ? 'is-swap-src' : ''}" ${swapAttrs}>
-        <span class="draft-slot-pos ${isBenchSlot ? 'is-bench' : (isB ? 'is-b' : 'is-a')}">${slotName}</span>
-        ${renderAvatarHtml(inst.player, { size: 'sm', ver: entry?.ver, tm: entry?.tm, accent: isB ? 'red' : 'blue' })}
-        <div class="draft-slot-main">
-          <div class="draft-slot-name">
-            <strong>${esc(playerDisplayName(inst.player))}</strong>
-            <span class="pill team-pill-inline">${tmLogoHtml}${esc(inst.verLabel || '')}${tmDisplayCode ? ` · ${esc(tmDisplayCode)}` : ''}</span>
-            ${posBadge}
-          </div>
-          <div class="draft-slot-meta num">
-            ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}%
+      <div class="court-slot-card holo-card tier-${tier.id} is-filled ${isBenchSlot ? 'is-bench-slot' : ''} ${hasChem ? 'has-chem-link' : ''} ${swapActiveHere ? 'is-swappable' : ''} ${isSwapSrc ? 'is-swap-src' : ''}" data-holo-sfx="0" ${swapAttrs}>
+        <div class="court-slot-head">
+          <span class="draft-slot-pos ${isBenchSlot ? 'is-bench' : (isB ? 'is-b' : 'is-a')}">${slotName}</span>
+          ${posBadge}
+          <span class="court-slot-pk num" style="color:${tier.primary}">${inst.pkScore.toFixed(0)}</span>
+        </div>
+        <div class="court-slot-mid">
+          ${renderAvatarHtml(inst.player, { size: isBenchSlot ? 'xs' : 'sm', ver: entry?.ver, tm: entry?.tm, accent: hasChem ? 'gold' : (isB ? 'red' : 'blue') })}
+          <div class="court-slot-identity">
+            <div class="court-slot-nm" title="${esc(playerDisplayName(inst.player))}">${esc(playerShortName(inst.player))}</div>
+            <div class="court-slot-ver num">${tmLogoHtml}<span>${esc(inst.verLabel || '')}${tmDisplayCode ? ` · ${esc(tmDisplayCode)}` : ''}</span></div>
           </div>
         </div>
-        <div class="draft-slot-score num">
-          <strong style="color:${titleColor}">${inst.pkScore.toFixed(1)}</strong>
-          <span>${swapActiveHere ? '⇄ PK' : L('PK', '战力')}</span>
+        <div class="court-slot-foot num">
+          <span>${inst.ppg.toFixed(1)}p/${inst.rpg.toFixed(1)}r/${inst.apg.toFixed(1)}a</span>
+          <span>${hasChem ? '⚡' : swapActiveHere ? '⇄' : L(tier.shortEn, tier.shortZh)}</span>
         </div>
       </div>`;
   };
+
+  const chemBadgesHtml = (ev.teammatePairs || []).length
+    ? `<div class="court-chem-strip">
+        ${ev.teammatePairs.slice(0, 3).map((pr) => `
+          <span class="court-chem-badge num">⚡ ${esc(playerShortName(pr.a))} × ${esc(playerShortName(pr.b))} ('${String(pr.yr).slice(-2)} ${esc(pr.tm)})</span>
+        `).join('')}
+      </div>`
+    : '';
 
   return `
     <div class="sheet ${accent} draft-board-card ${isTurn ? 'is-active-turn' : ''}">
@@ -666,7 +684,7 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
           </div>
           <div class="sheet-sub num">
             ${count}/${rSize} ${L('Drafted', '已选')} · ${L('Talent', '硬实力')} <strong>${starterCnt ? ev.rawTalent.toFixed(1) : '—'}</strong> · ${L('Fit', '适配度')} <strong style="color:${starterCnt ? ev.grade.color : 'var(--subtle)'}">${starterCnt ? ev.fitIndex.toFixed(1) : '—'}</strong>
-            ${swapActiveHere ? ` · <span style="color:var(--blue);font-weight:700">⇄ ${swapSource && swapSource.side === side ? L('Tap target slot to swap', '点击目标槽位互换') : L('Click 2 slots to swap', '点两槽互换首发/替补')}</span>` : ''}
+            ${swapActiveHere ? ` · <span style="color:var(--blue);font-weight:700">⇄ ${swapSource && swapSource.side === side ? L('Tap target card to swap', '点击目标卡片互换') : L('Click 2 cards to swap', '点两卡互换首发/替补')}</span>` : ''}
           </div>
         </div>
         <div class="fit-grade-badge" style="${fitBadgeStyle}">
@@ -675,17 +693,34 @@ function renderTeamBoard(side, teamTitle, roster, ev, { isMySide, isTurn, isLock
         </div>
       </div>
 
-      <div class="draft-slots-list">
-        ${SLOTS_5V5.map((slotName, idx) => renderSlotRow(slotName, idx)).join('')}
+      <div class="draft-court-stage ${isB ? 'is-b' : 'is-a'}">
+        <div class="draft-court-arc" aria-hidden="true"></div>
+        <div class="draft-court-paint" aria-hidden="true"></div>
+        <div class="draft-court-ft-circle" aria-hidden="true"></div>
+        <div class="draft-court-hoop" aria-hidden="true"></div>
+        <div class="draft-court-formation">
+          <div class="draft-court-tier is-pg">
+            ${renderCourtCard('PG', 0)}
+          </div>
+          <div class="draft-court-tier is-wings">
+            ${renderCourtCard('SG', 1)}
+            ${renderCourtCard('SF', 2)}
+          </div>
+          <div class="draft-court-tier is-frontcourt">
+            ${renderCourtCard('PF', 3)}
+            ${renderCourtCard('C', 4)}
+          </div>
+        </div>
+        ${chemBadgesHtml}
       </div>
 
       ${rSize === 8 ? `
         <div class="draft-bench-divider">
-          <span class="kpi-k">${L('BENCH SUBSTITUTES (3-MAN ROTATION)', '三人替补轮换席（6TH / 7TH / 8TH）')}</span>
+          <span class="kpi-k">${L('SIDELINE BENCH DUGOUT (6TH / 7TH / 8TH)', '场边替补席（6TH / 7TH / 8TH）')}</span>
           ${benchEv?.count ? `<span class="sheet-sub num">${L('Depth', '板凳战力')} <strong>${benchEv.benchScore}</strong> · ${benchEv.hasGuard ? 'G✓' : 'G·'} ${benchEv.hasWing ? 'W✓' : 'W·'} ${benchEv.hasBig ? 'B✓' : 'B·'}</span>` : ''}
         </div>
-        <div class="draft-slots-list">
-          ${['6TH', '7TH', '8TH'].map((slotName, bIdx) => renderSlotRow(slotName, 5 + bIdx)).join('')}
+        <div class="draft-bench-dugout">
+          ${['6TH', '7TH', '8TH'].map((slotName, bIdx) => renderCourtCard(slotName, 5 + bIdx)).join('')}
         </div>
       ` : ''}
 
@@ -1132,34 +1167,48 @@ export function renderDraftArena(container, state, cb) {
             ${c.matchedSeasons.map((s) => `<option value="${s[0]}" ${Number(chosenVer) === s[0] ? 'selected' : ''}>${s[0]}${s[0] === c.bestYear ? ' ★' : ''} (${s[6].toFixed(1)}p/${s[7].toFixed(1)}r/${s[8].toFixed(1)}a)</option>`).join('')}
           </select>`;
 
+      const tier = getPlayerCardTier(inst.pkScore);
       return `
-        <div class="draft-cand-row">
-          <div class="draft-cand-lead">
-            ${renderAvatarHtml(p, { size: 'sm', ver: chosenVer, tm: d.currentSpin.tm })}
-            <div class="draft-cand-info" style="min-width:0">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <strong>${esc(playerDisplayName(p))}</strong>
-                <span class="pill">${esc(posDisplay)}</span>
-                <span class="sheet-sub num">#${p._rank}</span>
-                ${posPillHtml}
-                ${twilightPill}
-              </div>
-              <div class="sheet-sub num">
-                ${inst.ppg.toFixed(1)}p / ${inst.rpg.toFixed(1)}r / ${inst.apg.toFixed(1)}a · rTS ${inst.rts >= 0 ? '+' : ''}${inst.rts.toFixed(1)}% · PK <strong>${inst.pkScore.toFixed(1)}</strong>
-              </div>
+        <div class="draft-tc-card holo-card tier-${tier.id}">
+          <div class="draft-tc-top">
+            <div class="draft-tc-ovr-col">
+              <span class="draft-tc-ovr num">${inst.pkScore.toFixed(0)}</span>
+              <span class="draft-tc-pos">${esc(posDisplay)}</span>
+            </div>
+            <div class="draft-tc-top-right">
+              <span class="rarity-ribbon">${esc(L(tier.shortEn, tier.shortZh))}</span>
+              ${renderTeamLogoHtml(d.currentSpin.tm, { year: typeof chosenVer === 'number' ? chosenVer : (d.spinRule === 'team_year' ? d.currentSpin.year : null), size: 'xs' })}
             </div>
           </div>
-          <div class="draft-cand-actions">
-            ${verControl}
-            <span class="pill num" style="background:${prevEv.grade.bg};color:${prevEv.grade.color};border:1px solid ${prevEv.grade.color}" title="${L('Projected Team Fit after drafting into this slot', '选入此位置后的球队预计适配度')}">
+
+          <div class="draft-tc-portrait">
+            ${renderAvatarHtml(p, { size: 'md', ver: chosenVer, tm: d.currentSpin.tm, accent: tier.id === 'goat' || tier.id === 'allstar' ? 'gold' : 'blue' })}
+            <span class="draft-tc-rank-chip num">#${p._rank}</span>
+          </div>
+
+          <div class="draft-tc-name" title="${esc(playerDisplayName(p))}">${esc(playerDisplayName(p))}</div>
+
+          <div class="draft-tc-stats num">
+            <span><strong>${inst.ppg.toFixed(1)}</strong>PPG</span>
+            <span><strong>${inst.rpg.toFixed(1)}</strong>RPG</span>
+            <span><strong>${inst.apg.toFixed(1)}</strong>APG</span>
+          </div>
+
+          <div class="draft-tc-pills">
+            <span class="pill num" style="font-size:10px;background:${prevEv.grade.bg};color:${prevEv.grade.color};border:1px solid ${prevEv.grade.color}" title="${L('Projected Team Fit after drafting into this slot', '选入此位置后的球队预计适配度')}">
               → ${L('Fit', '适配')} ${prevEv.fitIndex.toFixed(0)} (${prevEv.grade.grade})
             </span>
-            <button type="button" class="lab-btn lab-btn-primary lab-btn-sm btn-pick-cand" data-pid="${esc(p.id)}" data-ver="${esc(chosenVer)}">
-              ${L(`Draft ${activeTargetSlotName}`, `选入 ${activeTargetSlotName}`)}
-            </button>
+            ${posPillHtml}
+            ${twilightPill}
           </div>
+
+          <div class="draft-tc-ver">${verControl}</div>
+
+          <button type="button" class="lab-btn lab-btn-primary lab-btn-sm draft-tc-cta btn-pick-cand" data-pid="${esc(p.id)}" data-ver="${esc(chosenVer)}">
+            ${L(`DRAFT → ${activeTargetSlotName}`, `签入 ${activeTargetSlotName}`)}
+          </button>
         </div>`;
-    }).join('') || `<div style="padding:20px;text-align:center;color:var(--muted)">${L('No eligible players match your filter — clear search or switch position filter.', '没有符合条件的球员，请清空搜索或切换位置筛选。')}</div>`;
+    }).join('') || `<div style="padding:20px;text-align:center;color:var(--muted);grid-column:1/-1">${L('No eligible players match your filter — clear search or switch position filter.', '没有符合条件的球员，请清空搜索或切换位置筛选。')}</div>`;
 
     // Build candidate pool when landed
     let candidatesHtml = '';
@@ -1219,7 +1268,7 @@ export function renderDraftArena(container, state, cb) {
             <span class="sheet-sub" style="margin-left:auto">${L('Tip: Click any 2 slots on your board anytime to rearrange Starters ⇄ Bench', '提示：选入后可随时点击战队任意两槽互换首发与替补 ⇄')}</span>
           </div>
 
-          <div class="draft-cand-list" id="draft-cand-list-mount">
+          <div class="draft-cand-grid" id="draft-cand-list-mount">
             ${renderCandidateRowsHtml(filtered)}
           </div>
         </div>
@@ -1279,7 +1328,7 @@ export function renderDraftArena(container, state, cb) {
           ${d.aiLog.length && d.opponentMode === 'ai' ? `<span class="draft-ai-ticker">${esc(formatAiLogEntry(d.aiLog[d.aiLog.length - 1]))}</span>` : ''}
         </div>
 
-        <div class="draft-drum-arena ${hasLanded ? 'is-landed' : ''}">
+        <div class="draft-drum-arena ${d.spinning ? 'is-spinning' : ''} ${hasLanded ? 'is-landed' : ''}">
           <div class="draft-drum-bezel ${isSingleDrum ? 'is-centered' : ''}" id="draft-drum-bezel" style="--team-accent:${wheelColor}">
             <div class="draft-drum-pointer-top" aria-hidden="true">▼</div>
             <div class="draft-drum-stripe" id="draft-drum-stripe" style="background:${wheelColor}"></div>
@@ -1831,6 +1880,7 @@ export function renderDraftArena(container, state, cb) {
       }
     }
     cb.showToast?.(L(`Rearranged ${SLOTS_8MAN[srcIdx]} ⇄ ${SLOTS_8MAN[idx]}!`, `已互换 ${SLOTS_8MAN[srcIdx]} ⇄ ${SLOTS_8MAN[idx]} 槽位！`));
+    playSfx('swap');
     cb.rerender();
   };
 
@@ -2050,7 +2100,12 @@ export function renderDraftArena(container, state, cb) {
       }
     }
     if (stripeEl) stripeEl.style.background = col;
-    if (bezelEl) bezelEl.style.setProperty('--team-accent', col);
+    if (bezelEl) {
+      bezelEl.style.setProperty('--team-accent', col);
+      bezelEl.classList.remove('is-tick-jolt');
+      void bezelEl.offsetWidth;
+      bezelEl.classList.add('is-tick-jolt');
+    }
     if ((gLeft || gRight) && franchises.length) {
       const ci = Math.max(0, franchises.findIndex((f) => f.id === tm));
       const at = (o) => franchises[(ci + o + franchises.length) % franchises.length].id;
@@ -2091,14 +2146,17 @@ export function renderDraftArena(container, state, cb) {
     d.posFilter = 'all';
     cb.rerender();
 
-    // High-speed broadcast drum tick (zero full re-render, silky 60fps feel!)
+    // High-speed broadcast drum tick (zero full re-render, silky 60fps + synced wooden ratchet audio!)
     let idx = Math.floor(Math.random() * franchises.length);
+    let tickCount = 0;
     spinIntervalId = setInterval(() => {
       idx = (idx + 1 + Math.floor(Math.random() * 5)) % franchises.length;
       const fr = franchises[idx];
       const yr = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
       d.currentSpin = { tm: fr.id, year: yr, side: mySide };
       updateDrumDom(fr.id, yr);
+      tickCount += 1;
+      if (tickCount % 2 === 1) playSfx('tick', { pitch: 1.12, volume: 0.65 });
     }, 52);
   };
 
@@ -2112,17 +2170,30 @@ export function renderDraftArena(container, state, cb) {
     const target = pickNextSpinForSide(mySide || 'A');
     d.lastRerolledKey = '';
 
-    // Physical ease-out deceleration (3 quick ticks -> lock onto target)
-    const steps = [70, 155, 270];
+    // Physical 5-stage ease-out deceleration with slowing ratchet pitch -> dramatic team-color lock-in!
+    const steps = [55, 130, 235, 370, 540];
+    const pitches = [1.08, 0.96, 0.86, 0.74, 1.0];
     steps.forEach((delay, stepIdx) => {
       const tid = setTimeout(() => {
         if (stepIdx < steps.length - 1) {
           const rf = franchises[Math.floor(Math.random() * franchises.length)];
           const ry = d.spinRule === 'team_year' ? (1977 + Math.floor(Math.random() * 51)) : null;
           updateDrumDom(rf.id, ry);
+          playSfx('tick', { pitch: pitches[stepIdx], volume: 0.85 });
         } else {
           d.decelerating = false;
           d.currentSpin = { tm: target.tm, year: target.year || null, tier: target.tier || null, side: mySide };
+          playSfx('land');
+          const bezelRect = document.getElementById('draft-drum-bezel')?.getBoundingClientRect?.();
+          if (bezelRect && bezelRect.width > 0) {
+            burstParticles({
+              x: bezelRect.left + bezelRect.width * 0.5,
+              y: bezelRect.top + bezelRect.height * 0.5,
+              colors: [franchiseColor(target.tm), '#F59E0B', '#FFFFFF'],
+              count: 26,
+              spread: 6.5,
+            });
+          }
 
           // Snake Shared Wheel (vs AI): on AI-first rounds, AI takes 1st pick from the shared landed pool!
           const snakeOrder = snakeFirstOrderFor(rSize);
@@ -2332,6 +2403,17 @@ export function renderDraftArena(container, state, cb) {
           d.currentSpin = null;
         }
 
+        if (pickedInst && pickedInst.player) {
+          triggerDraftWalkout({
+            player: pickedInst.player,
+            inst: pickedInst,
+            slotName: SLOTS_8MAN[slotIdx] || 'PG',
+            tm: landedSpin.tm,
+            year: typeof ver === 'number' ? ver : null,
+            side: mySide,
+            accentColor: franchiseColor(landedSpin.tm),
+          });
+        }
         cb.rerender();
       })
     );
@@ -2345,9 +2427,11 @@ export function renderDraftArena(container, state, cb) {
     if (cntEl) cntEl.textContent = `${filtered.length} ${L('Available', '人可选')}`;
     listRoot.innerHTML = renderCandidateRowsHtml(filtered);
     wireCandidateListActions();
+    bindHoloCards(listRoot, '.holo-card');
   }
 
   wireCandidateListActions();
+  bindHoloCards(container, '.holo-card');
 
   const searchInp = document.getElementById('draft-cand-search');
   if (searchInp) {

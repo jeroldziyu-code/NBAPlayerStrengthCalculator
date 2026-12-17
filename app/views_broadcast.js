@@ -13,6 +13,9 @@ import { SLOTS_5V5, SLOTS_8MAN, evaluateSlotPositionFit } from './sim5v5.js';
 import { L, isZh, playerDisplayName, playerShortName } from './i18n.js';
 import { renderAvatarHtml } from './headshots.js';
 import { renderTeamLogoHtml } from './teamLogos.js';
+import { renderSimCastCourtHtml, updateSimCastCourt } from './simcastCourt.js';
+import { playBroadcastEventSfx, playSfx } from './gameAudio.js';
+import { celebrateChampionConfetti, triggerArenaShake } from './gameFx.js';
 import {
   DEFENSIVE_SCHEMES,
   OFFENSIVE_SYSTEMS,
@@ -751,6 +754,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
           </div>
         ` : ''}
 
+        ${renderSimCastCourtHtml(g)}
+
         <div class="pbp-stage-grid">
           <div class="pbp-courts-col" id="pbp-courts-mount">
             ${renderOnCourtPanel(g, 'A', g.labelA, isLivePlayable && (userSide === 'A' || userSide === 'both'), series._subPickSide === 'A' ? series._subPickBenchId : null, logoHtmlA)}
@@ -808,10 +813,38 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
   const repaintStudio = () => renderCoachBroadcastStudio(mountEl, cfg, cb);
 
   // Seamless in-place DOM patch during live playback ticks:
-  // Zero avatar re-fetch/flicker, preserves user feed scrollTop when reading older plays!
+  // Zero avatar re-fetch/flicker, glides all 10 SimCast players smoothly & fires live arena SFX!
+  const triggerPlayFeedback = (g) => {
+    const latestEv = g.events && g.events.length ? g.events[g.events.length - 1] : null;
+    if (!latestEv) return;
+    playBroadcastEventSfx(latestEv, g, { speedMs: series.speedMs || 450 });
+    if (latestEv.type === 'dunk' || latestEv.type === 'block' || latestEv.type === 'and1' || (latestEv.type === 'made_3' && latestEv.isClutch)) {
+      triggerArenaShake(mountEl.querySelector('#simcast-court-mount'), latestEv.type === 'dunk' ? 'heavy' : 'med');
+    }
+    if (latestEv.deltaA > 0) {
+      const sA = mountEl.querySelector('.pbp-sb-side.is-a .pbp-sb-score');
+      if (sA) { sA.classList.remove('is-bump'); void sA.offsetWidth; sA.classList.add('is-bump'); }
+    }
+    if (latestEv.deltaB > 0) {
+      const sB = mountEl.querySelector('.pbp-sb-side.is-b .pbp-sb-score');
+      if (sB) { sB.classList.remove('is-bump'); void sB.offsetWidth; sB.classList.add('is-bump'); }
+    }
+  };
+
+  const celebrateIfChampion = () => {
+    if (series.seriesWinner && !series._celebratedWinner) {
+      series._celebratedWinner = series.seriesWinner;
+      playSfx('championFanfare');
+      celebrateChampionConfetti(series.seriesWinner);
+    }
+  };
+
   const patchLiveTickInPlace = (g) => {
     const sbMount = mountEl.querySelector('#pbp-sb-mount');
     if (sbMount) sbMount.outerHTML = renderScoreboardHtml(g, logoHtmlA, logoHtmlB);
+
+    updateSimCastCourt(mountEl, g);
+    triggerPlayFeedback(g);
 
     const feedEl = mountEl.querySelector('#pbp-feed-scroll');
     if (feedEl) {
@@ -920,6 +953,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
         stopBroadcastPlayback();
         series.playing = false;
         recordCompletedSeriesGame(series, series.activeGame);
+        triggerPlayFeedback(series.activeGame);
+        celebrateIfChampion();
         cb?.onSeriesUpdated?.(series);
         repaintStudio();
       } else {
@@ -1006,6 +1041,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     series._subPickSide = null;
     // Step 1 opening possession right away so user immediately sees live action!
     stepNextPossession(g);
+    playSfx('whistle', { volume: 0.7 });
     repaintStudio();
   });
 
@@ -1024,6 +1060,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     series.inspectGameIdx = -1;
     series.playing = false;
     recordCompletedSeriesGame(series, g);
+    playSfx('buzzer', { dur: 0.55 });
+    celebrateIfChampion();
     cb?.onSeriesUpdated?.(series);
     repaintStudio();
   });
@@ -1048,6 +1086,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     }
     series.inspectGameIdx = -1;
     series.playing = false;
+    celebrateIfChampion();
     cb?.onSeriesUpdated?.(series);
     repaintStudio();
   });
@@ -1057,6 +1096,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     if (!series.activeGame || series.activeGame.finished) return;
     series.playing = !series.playing;
     if (series.playing) series.huddleOpen = false;
+    playSfx('click');
     repaintStudio();
   });
 
@@ -1067,9 +1107,13 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     stepNextPossession(series.activeGame);
     if (series.activeGame.finished) {
       recordCompletedSeriesGame(series, series.activeGame);
+      triggerPlayFeedback(series.activeGame);
+      celebrateIfChampion();
       cb?.onSeriesUpdated?.(series);
+      repaintStudio();
+    } else {
+      patchLiveTickInPlace(series.activeGame);
     }
-    repaintStudio();
   });
 
   mountEl.querySelectorAll('[data-pbp-speed]').forEach((btn) =>
@@ -1109,6 +1153,8 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
     series.playing = false;
     simRestOfGame(series.activeGame);
     recordCompletedSeriesGame(series, series.activeGame);
+    playSfx('buzzer', { dur: 0.55 });
+    celebrateIfChampion();
     cb?.onSeriesUpdated?.(series);
     repaintStudio();
   });
@@ -1120,6 +1166,7 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       stopBroadcastPlayback();
       series.playing = false;
       const ok = callCoachTimeout(series.activeGame, myCoachSide, 'manual');
+      if (ok) playSfx('timeout');
       if (!ok) {
         cb?.showToast?.(L('No timeouts remaining — you can still adjust tactics while paused.', '暂停已用完，暂停直播状态下仍可调整战术。'));
       }
@@ -1162,7 +1209,10 @@ export function renderCoachBroadcastStudio(mountEl, cfg, cb) {
       const ok = makeManualSubstitution(series.activeGame, side, slotIdx, series._subPickBenchId);
       series._subPickBenchId = null;
       series._subPickSide = null;
-      if (ok) cb?.showToast?.(L('Substitution complete!', '换人调整已生效！'));
+      if (ok) {
+        playSfx('swap');
+        cb?.showToast?.(L('Substitution complete!', '换人调整已生效！'));
+      }
       repaintStudio();
     })
   );

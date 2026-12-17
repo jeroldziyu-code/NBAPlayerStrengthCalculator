@@ -870,6 +870,23 @@ class TestV30PlatformUnification(unittest.TestCase):
         toml_txt = (ROOT / "netlify.toml").read_text(encoding="utf-8")
         self.assertIn('for = "/assets/logos/*"', toml_txt)
 
+    def test_v50_game_feel_modules_sw_precache_and_csp(self):
+        # 1. All v5.0 game-feel assets exist on disk and are precached in sw.js
+        sw_txt = (ROOT / "app" / "sw.js").read_text(encoding="utf-8")
+        for rel in ("styles_game.css", "gameAudio.js", "gameFx.js", "simcastCourt.js"):
+            fp = ROOT / "app" / rel
+            self.assertTrue(fp.exists() and fp.stat().st_size > 1000, f"Missing or tiny v5.0 asset: {fp}")
+            self.assertIn(f"./{rel}", sw_txt, f"Missing ./{rel} in sw.js APP_SHELL_URLS")
+
+        # 2. index.html links styles_game.css & exposes #btn-sfx-toggle with zero inline handlers (CSP strict)
+        idx_txt = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="styles_game.css"', idx_txt)
+        self.assertIn('id="btn-sfx-toggle"', idx_txt)
+        for fname in ("gameAudio.js", "gameFx.js", "simcastCourt.js", "views_draft.js", "views_broadcast.js"):
+            src = (ROOT / "app" / fname).read_text(encoding="utf-8")
+            self.assertNotIn("onclick=", src.lower(), f"CSP violation: inline onclick= in {fname}")
+            self.assertNotIn("onerror=", src.lower(), f"CSP violation: inline onerror= in {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,8 @@ import {
 } from './engine.js';
 import { renderAvatarHtml } from './headshots.js';
 import { renderFranchiseLineageLogosHtml, renderTeamLogoHtml } from './teamLogos.js';
+import { bindHoloCards, getPlayerCardTier } from './gameFx.js';
+import { playSfx } from './gameAudio.js';
 import {
   DECADES_ZH,
   L,
@@ -245,11 +247,12 @@ export function renderFranchisesView(container, state, cb) {
       </div>
       <div class="rushmore-grid">
         ${rushmore
-          .map(
-            (e, idx) => `
-          <div class="rushmore-card" data-pid="${esc(e.id)}">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
-              <span class="kpi-label" style="color:var(--accent)">#${idx + 1} ${L('Franchise', '队史')}</span>
+          .map((e, idx) => {
+            const tier = getPlayerCardTier(e.fPsi);
+            return `
+          <div class="rushmore-card holo-card tier-${tier.id}" data-pid="${esc(e.id)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+              <span class="kpi-label" style="color:var(--accent)">#${idx + 1} ${L('Franchise', '队史')} <span class="rarity-ribbon" style="margin-left:4px">${esc(L(tier.shortEn, tier.shortZh))}</span></span>
               <span class="psi-pill num">${e.fPsi.toFixed(2)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:9px;margin-bottom:8px">
@@ -263,8 +266,8 @@ export function renderFranchisesView(container, state, cb) {
               <span class="num">${e.ppg.toFixed(1)} / ${e.rpg.toFixed(1)} / ${e.apg.toFixed(1)}</span>
               <span class="num"><strong>${e.rings}</strong>${L('R', '冠')} · <strong>${e.fmvp}</strong>FMVP · <strong>${e.mvp}</strong>MVP</span>
             </div>
-          </div>`
-          )
+          </div>`;
+          })
           .join('')}
       </div>
 
@@ -324,6 +327,7 @@ export function renderFranchisesView(container, state, cb) {
 
     container.querySelectorAll('.fr-pill').forEach((btn) =>
       btn.addEventListener('click', () => {
+        playSfx('click');
         state.selectedFranchise = btn.dataset.frid;
         renderFranchisesView(container, state, cb);
       })
@@ -331,8 +335,13 @@ export function renderFranchisesView(container, state, cb) {
     document.getElementById('btn-fr-send-a').addEventListener('click', () => cb.sendToSim('A', L(`All-Time ${frName}`, `${frName}队史 8 人`), s8Ids));
     document.getElementById('btn-fr-send-b').addEventListener('click', () => cb.sendToSim('B', L(`All-Time ${frName}`, `${frName}队史 8 人`), s8Ids));
     container.querySelectorAll('[data-pid]').forEach((el) =>
-      el.addEventListener('click', () => el.dataset.pid && cb.openDossier(el.dataset.pid))
+      el.addEventListener('click', () => {
+        if (!el.dataset.pid) return;
+        playSfx('click');
+        cb.openDossier(el.dataset.pid);
+      })
     );
+    bindHoloCards(container, '.holo-card');
     return;
   }
 

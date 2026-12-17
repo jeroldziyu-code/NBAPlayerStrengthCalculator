@@ -93,6 +93,9 @@ import {
   TEAM_LOGO_FILES, getFranchiseLineageLogos, renderFranchiseLineageLogosHtml,
   renderTeamLogoHtml, resolveEraIdentity, resolveTeamLogoUrl
 } from '/app/teamLogos.js';
+import { isSfxMuted, playBroadcastEventSfx, playSfx, setSfxMuted, toggleSfxMuted } from '/app/gameAudio.js';
+import { dismissDraftWalkout, getPlayerCardTier, triggerDraftWalkout } from '/app/gameFx.js';
+import { renderSimCastCourtHtml, updateSimCastCourt } from '/app/simcastCourt.js';
 import {
   generateBracketChampShareCardDataUrl,
   generateFormulaTop10ShareCardDataUrl,
@@ -1312,6 +1315,82 @@ async function runTest(name, fn) {
     assert(linHtml.includes('OKC.svg') && linHtml.includes('SEA.png'), 'OKC lineage HTML must render both OKC.svg and SEA.png');
     assert(resolveTeamLogoUrl('OKC', 1996).endsWith('/SEA.png'), 'resolveTeamLogoUrl(OKC, 1996) should return SEA.png');
     assert(renderTeamLogoHtml('LAL', { year: 1954, size: 'sm' }).includes('MNL.png'), '1954 LAL should render MNL.png');
+  });
+
+  await runTest('v5.0 AAA Game-Feel: Audio Mute/SFX, Holo Rarity Tiers, Walkout Reveal, Half-Court Draft Board & Live 2D SimCast Court', async () => {
+    const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
+
+    // 1. Procedural Audio mute persistence & safe event SFX invocation
+    setSfxMuted(true);
+    assert(isSfxMuted() === true, 'setSfxMuted(true) failed');
+    assert(playSfx('dunk') === false, 'Muted playSfx should short-circuit cleanly');
+    assert(toggleSfxMuted() === false, 'toggleSfxMuted should unmute');
+    assert(isSfxMuted() === false, 'isSfxMuted should be false after toggle');
+    setSfxMuted(true); // keep headless browser silent during test run
+
+    // 2. Rarity Tier boundaries (Dark Matter 86+, Galaxy Opal 76+, Gold 64+, Sapphire 52+, Emerald <52)
+    assert(getPlayerCardTier(92).id === 'goat', 'Expected 92 -> goat');
+    assert(getPlayerCardTier(80).id === 'legend', 'Expected 80 -> legend');
+    assert(getPlayerCardTier(70).id === 'allstar', 'Expected 70 -> allstar');
+    assert(getPlayerCardTier(58).id === 'starter', 'Expected 58 -> starter');
+    assert(getPlayerCardTier(41).id === 'role', 'Expected 41 -> role');
+
+    // 3. Spin-Draft Half-Court Hardwood Formation, Chemistry Badges & Holographic Trading Card Candidate Grid
+    const dHost = document.createElement('div');
+    document.body.appendChild(dHost);
+    const ds = createInitialDraftState(8);
+    ds.currentSpin = { tm: 'CHI', year: null, side: 'A', tier: 1 };
+    ds.rosterA[0] = { id: 'harpero01', ver: 1996, tm: 'CHI' };
+    ds.rosterA[1] = { id: 'jordami01', ver: 1996, tm: 'CHI' };
+    ds.rosterA[2] = { id: 'pippesc01', ver: 1996, tm: 'CHI' };
+    const dSt = { data: { db, players: db.players, ranked, byId }, activeView: 'arena', arenaTab: 'draft', draft: ds };
+    const dCb = { rerender: () => renderDraftArena(dHost, dSt, dCb), showToast: () => {} };
+    renderDraftArena(dHost, dSt, dCb);
+    assert(dHost.querySelectorAll('.draft-court-stage').length === 2, 'Expected 2 Half-Court Hardwood stages');
+    assert(dHost.querySelectorAll('.draft-bench-dugout').length === 2, 'Expected 2 Sideline Bench Dugouts');
+    assert(dHost.querySelectorAll('.court-chem-badge').length >= 1, 'Expected real-life teammate chemistry badge on 96 CHI floor');
+    assert(dHost.querySelectorAll('.draft-cand-grid .draft-tc-card.holo-card').length >= 8, 'Expected holographic trading card candidate grid');
+    assert(dHost.querySelectorAll('svg').length === 0, 'Half-Court Draft Board must remain 100% SVG-free (XSS gate)');
+
+    // 4. Draft Walkout Reveal DOM lifecycle & clean dismissal
+    const mj = byId.get('jordami01');
+    const mjInst = resolvePlayerInstance({ id: 'jordami01', ver: 1996, tm: 'CHI' }, byId, { officialBaseline: true });
+    triggerDraftWalkout({ player: mj, inst: mjInst, slotName: 'SG', tm: 'CHI', year: 1996, side: 'A' });
+    dismissDraftWalkout();
+    stopDraftTimers();
+    dHost.remove();
+
+    // 5. Live 2D SimCast Court: 10 gliding tokens + enriched zone/playType metadata + smooth in-place DOM updates!
+    const rA = [
+      { id: 'curryst01', ver: 2016, tm: 'GSW' }, { id: 'thompkl01', ver: 2016, tm: 'GSW' },
+      { id: 'duranke01', ver: 2017, tm: 'GSW' }, { id: 'greendr01', ver: 2016, tm: 'GSW' },
+      { id: 'jokicni01', ver: 2023, tm: 'DEN' }, { id: 'iguodan01', ver: 2016, tm: 'GSW' },
+      { id: 'ginobma01', ver: 2008, tm: 'SAS' }, { id: 'rodmade01', ver: 1996, tm: 'CHI' },
+    ];
+    const rB = [
+      { id: 'paulch01', ver: 2008, tm: 'NOP' }, { id: 'jordami01', ver: 1996, tm: 'CHI' },
+      { id: 'pippesc01', ver: 1996, tm: 'CHI' }, { id: 'duncati01', ver: 2003, tm: 'SAS' },
+      { id: 'olajuha01', ver: 1994, tm: 'HOU' }, { id: 'kerrst01', ver: 1996, tm: 'CHI' },
+      { id: 'horryro01', ver: 2002, tm: 'LAL' }, { id: 'mutomdi01', ver: 2001, tm: 'PHI' },
+    ];
+    const g = createLiveGameState({ rosterA: rA, rosterB: rB, labelA: 'Blue', labelB: 'Red', byId, seed: 20270555, gameNumber: 1 });
+    const scHost = document.createElement('div');
+    scHost.innerHTML = renderSimCastCourtHtml(g);
+    document.body.appendChild(scHost);
+    assert(scHost.querySelectorAll('.simcast-court-svg .sc-token').length === 10, 'SimCast court must render exactly 10 on-court player tokens');
+    const firstTokenRef = scHost.querySelector('.sc-token');
+    let sawZoneMeta = false;
+    for (let i = 0; i < 18; i++) {
+      const ev = stepNextPossession(g);
+      if (ev && ev.zone && ev.playType) sawZoneMeta = true;
+      updateSimCastCourt(scHost, g);
+      playBroadcastEventSfx(ev, g);
+    }
+    assert(sawZoneMeta, 'pbpEngine shot events missing v5.0 zone/playType metadata');
+    assert(scHost.querySelectorAll('.simcast-court-svg .sc-token').length === 10, 'SimCast court token count drifted after 18 live possessions');
+    assert(Boolean(scHost.querySelector('#sc-fx-layer .sc-ball')), 'SimCast court missing animated basketball element');
+    assert(Boolean(firstTokenRef), 'Missing initial token ref');
+    scHost.remove();
   });
 
   window.__TEST_RESULTS__ = results;

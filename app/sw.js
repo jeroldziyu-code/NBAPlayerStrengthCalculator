@@ -6,7 +6,7 @@
  *  - Network-Only (Bypass): /api/*, non-GET requests, cross-origin media, Range requests (MP4 streaming)
  */
 
-const CACHE_VERSION = 'psi-v14-v41-0';
+const CACHE_VERSION = 'psi-v14-v50-0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const CHUNK_CACHE = `${CACHE_VERSION}-chunks`;
 const LIVE_CACHE = `${CACHE_VERSION}-live`;
@@ -17,12 +17,16 @@ const APP_SHELL_URLS = [
   './index.html',
   './styles.css',
   './styles_pillars.css',
+  './styles_game.css',
   './app.js',
   './dataStore.js',
   './router.js',
   './engine.js',
   './fitEngine.js',
   './pbpEngine.js',
+  './gameAudio.js',
+  './gameFx.js',
+  './simcastCourt.js',
   './headshots.js',
   './teamLogos.js',
   './sim5v5.js',
