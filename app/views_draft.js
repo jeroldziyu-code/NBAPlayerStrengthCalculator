@@ -1398,7 +1398,7 @@ export function renderDraftArena(container, state, cb) {
               <button type="button" class="lab-btn lab-btn-primary draft-spin-cta pack-rip-main-btn" id="btn-wheel-spin" ${(!canAct || isCharging) ? 'disabled' : ''}>
                 ✨ ${isCharging ? L('Opening 3D Pack…', '正在开启 3D 卡包…') : L('PULL 3D MYSTERY PACK', '抽出 3D 神秘卡包')}
               </button>
-              <span class="pack-kbd-hint">${L('Full-Screen Naked-Eye 3D Pack · Swipe to Tear or Press Space', '全屏裸眼 3D 飞出卡包 · 滑动撕开或按空格')}</span>
+              <span class="pack-kbd-hint">${L('Rip Pack → 3D Poker Riffle Shuffle → Pull Any Card & Flip!', '撕开卡包 → 3D 扑克洗牌展扇 → 拔出一张翻开！')}</span>
             `}
           </div>
         </div>

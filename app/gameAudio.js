@@ -331,6 +331,46 @@ export function playSfx(name, opts = {}) {
         break;
       }
 
+      case 'cardRiffle': {
+        // Authentic casino poker riffle-shuffle ("哗啦啦啦啦") — 18 rapid crisp cardstock flaps + bridge snap!
+        const nFlaps = 18;
+        for (let i = 0; i < nFlaps; i++) {
+          const st = i * 0.032 + Math.sin(i * 0.6) * 0.004;
+          const f = 1950 + (i / nFlaps) * 1650 + (i % 2 ? 260 : -140);
+          playFilteredNoise(ctx, { filterType: 'bandpass', freq: f, q: 2.8, start: st, dur: 0.022, gain: (0.095 + (i / nFlaps) * 0.045) * vol, attack: 0.002 });
+          playTone(ctx, { type: 'triangle', freq: 340 + i * 24, endFreq: 180, start: st, dur: 0.018, gain: 0.032 * vol, attack: 0.001 });
+        }
+        // Soft crisp bridge snap at end
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 3200, endFreq: 1400, q: 1.6, start: 0.60, dur: 0.09, gain: 0.12 * vol, attack: 0.004 });
+        break;
+      }
+
+      case 'cardFan': {
+        // Silky playing-card spread swoosh across the air!
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 1400, endFreq: 4200, q: 1.5, dur: 0.28, gain: 0.11 * vol, attack: 0.015 });
+        for (let i = 0; i < 7; i++) {
+          playFilteredNoise(ctx, { filterType: 'highpass', freq: 2400 + i * 220, q: 2.0, start: i * 0.028, dur: 0.025, gain: 0.055 * vol, attack: 0.002 });
+        }
+        break;
+      }
+
+      case 'cardPull': {
+        // Tactile crisp cardstock slide-out zip ("拔出来一张")
+        playFilteredNoise(ctx, { filterType: 'bandpass', freq: 2200, endFreq: 4800, q: 1.8, dur: 0.14, gain: 0.12 * vol, attack: 0.006 });
+        playTone(ctx, { type: 'sine', freq: 420, endFreq: 780, dur: 0.14, gain: 0.08 * vol, attack: 0.005 });
+        break;
+      }
+
+      case 'cardFlip': {
+        // Crisp mid-air card snap flip + refined reveal chord ("再打开")
+        playFilteredNoise(ctx, { filterType: 'highpass', freq: 2800, q: 1.6, dur: 0.055, gain: 0.13 * vol, attack: 0.002 });
+        playTone(ctx, { type: 'sine', freq: 185, endFreq: 72, dur: 0.16, gain: 0.16 * vol, start: 0.04, attack: 0.004 });
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+          playTone(ctx, { type: 'triangle', freq: f, start: 0.06 + idx * 0.038, dur: 0.34, gain: (0.075 - idx * 0.008) * vol, attack: 0.008 });
+        });
+        break;
+      }
+
       case 'comboPop': {
         // Balatro-style ascending harmonic pitch pop for sequential synergy multipliers!
         const step = Math.max(0, Math.min(8, Number(opts.step ?? 0)));
