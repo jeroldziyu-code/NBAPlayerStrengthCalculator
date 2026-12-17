@@ -976,12 +976,14 @@ class TestV30PlatformUnification(unittest.TestCase):
         self.assertIn("rebuildShotArcRibbon", a3d_src)
         self.assertIn("netSwishL", a3d_src)
 
-        # 3. Full-Screen Naked-Eye 3D Pack Fly-Out + 3D Poker Riffle Shuffle & Card-Pull API + Clean Light Theme
+        # 3. Full-Screen Naked-Eye 3D Multi-Pack Carousel -> Team Pack Reveal -> Swipe-to-Rip -> 3D Player Cards Erupt Into Draft Pool + Clean Light Theme
         pv_src = (ROOT / "app" / "packVault3d.js").read_text(encoding="utf-8")
         self.assertIn("export function launchFullscreenPack3D", pv_src)
-        self.assertIn("enterRiffleShuffle", pv_src)
-        self.assertIn("pullAndFlipCard", pv_src)
-        self.assertIn("raycastFanCard", pv_src)
+        self.assertIn("selectMysteryPack", pv_src)
+        self.assertIn("ripTeamPackAndEruptCards", pv_src)
+        self.assertIn("raycastMysteryPack", pv_src)
+        self.assertIn("screenToWorldAtZ", pv_src)
+        self.assertIn("buildPlayer3DCardTexture", pv_src)
         ga_src = (ROOT / "app" / "gameAudio.js").read_text(encoding="utf-8")
         for sfx_key in ("case 'cardRiffle'", "case 'cardFan'", "case 'cardPull'", "case 'cardFlip'"):
             self.assertIn(sfx_key, ga_src, f"Missing poker card SFX {sfx_key} in gameAudio.js")

@@ -2186,7 +2186,21 @@ export function renderDraftArena(container, state, cb) {
     const tColor = franchiseColor(target.tm);
     const tLogoUrl = resolveTeamLogoUrl(target.tm, d.spinRule === 'team_year' ? target.year : null);
 
-    const finalizePull = () => {
+    let pullFinalized = false;
+    let landingCardEls = [];
+    const finalizePull = ({ prepareLanding = false } = {}) => {
+      if (pullFinalized) {
+        // Ensure every candidate card is cleanly revealed on final completion!
+        if (!prepareLanding) {
+          landingCardEls.forEach((el) => {
+            if (!el || !el.isConnected) return;
+            el.classList.remove('is-pack-incoming');
+            el.classList.add('is-pack-landed');
+          });
+        }
+        return [];
+      }
+      pullFinalized = true;
       d.spinning = false;
       d.decelerating = false;
       d.currentSpin = { tm: target.tm, year: target.year || null, tier: target.tier || null, side: mySide };
@@ -2218,9 +2232,46 @@ export function renderDraftArena(container, state, cb) {
         pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
       }
       cb.rerender();
+
+      if (prepareLanding) {
+        const listMount = document.getElementById('draft-cand-list-mount');
+        if (listMount) {
+          const mRect = listMount.getBoundingClientRect();
+          if (mRect.top > window.innerHeight * 0.65 || mRect.bottom < 120) {
+            listMount.scrollIntoView({ behavior: 'instant', block: 'center' });
+          }
+          landingCardEls = Array.from(listMount.querySelectorAll('.draft-tc-card')).slice(0, 8);
+          landingCardEls.forEach((el) => el.classList.add('is-pack-incoming'));
+          return landingCardEls.map((el) => el.getBoundingClientRect());
+        }
+      }
+      return [];
     };
 
-    // Launch Full-Screen Naked-Eye 3D Pearl-White NBA Pack flying right toward the viewer!
+    // Pre-resolve the team's top 8 real eligible players using the EXACT same default season as the Candidate Grid!
+    const previewPool = getPoolForSpin(target, getAllExcludedIds(d));
+    const topPlayers = previewPool.slice(0, 8).map((c) => {
+      const p = c.player;
+      const ver = d.spinRule === 'team_year'
+        ? target.year
+        : (c.bestYear || `team_prime:${target.tm}`);
+      const inst = resolvePlayerInstance({ id: p.id, ver, tm: target.tm }, byId, { officialBaseline: true });
+      const ovr = Math.round(inst?.pkScore ?? c.bestFranchisePk ?? 65);
+      const tierInfo = getPlayerCardTier(ovr);
+      return {
+        id: p.id,
+        name: playerShortName(p),
+        ovr,
+        pos: p.pos || 'F',
+        tierId: tierInfo.id,
+        tierLabel: isZh() ? tierInfo.zh : (tierInfo.shortEn || tierInfo.en),
+        playerObj: p,
+        ver,
+        tm: target.tm,
+      };
+    });
+
+    // Launch Full-Screen Naked-Eye 3D Multi-Pack Carousel -> Team Pack Reveal -> Swipe-to-Rip -> 3D Cards Dive Into Candidate Grid!
     launchFullscreenPack3D({
       tm: target.tm,
       year: target.year || null,
@@ -2229,7 +2280,16 @@ export function renderDraftArena(container, state, cb) {
       teamColor: tColor,
       logoUrl: tLogoUrl,
       tier: target.tier || null,
-      onComplete: finalizePull,
+      topPlayers,
+      onRipStart: () => finalizePull({ prepareLanding: true }),
+      onCardLanded: (idx) => {
+        const el = landingCardEls[idx];
+        if (el && el.isConnected) {
+          el.classList.remove('is-pack-incoming');
+          el.classList.add('is-pack-landed');
+        }
+      },
+      onComplete: () => finalizePull({ prepareLanding: false }),
     });
   };
 
