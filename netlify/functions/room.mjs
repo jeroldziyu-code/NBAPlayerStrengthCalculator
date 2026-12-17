@@ -81,25 +81,34 @@ function clampFinite(raw, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+function sanitizeVer(raw) {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1947 && raw <= 2035) {
+    return raw;
+  }
+  const s = String(raw ?? '').trim();
+  if (s === 'career') return 'career';
+  if (/^\d{4}$/.test(s)) {
+    const y = Number(s);
+    if (y >= 1947 && y <= 2035) return y;
+  }
+  if (/^team_prime:[A-Z0-9]{2,4}$/i.test(s)) {
+    return `team_prime:${s.slice('team_prime:'.length).toUpperCase()}`;
+  }
+  return 'prime';
+}
+
+function sanitizePickObj(x) {
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[a-z0-9_]+$/i.test(x.id)) return null;
+  const tm = typeof x.tm === 'string' ? x.tm.replace(/[^A-Z0-9/]/gi, '').slice(0, 6).toUpperCase() : '';
+  return { id: x.id, ver: sanitizeVer(x.ver), tm };
+}
+
 function sanitizeRoster(arr, rosterSize = 5) {
   const n = rosterSize === 8 ? 8 : 5;
   const out = Array.from({ length: n }, () => null);
   if (!Array.isArray(arr)) return out;
   for (let i = 0; i < n; i++) {
-    const x = arr[i];
-    if (x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9_]+$/i.test(x.id)) {
-      let ver = 'prime';
-      if (typeof x.ver === 'number' && Number.isInteger(x.ver) && x.ver >= 1947 && x.ver <= 2035) {
-        ver = x.ver;
-      } else if (x.ver === 'career') {
-        ver = 'career';
-      } else if (/^\d{4}$/.test(String(x.ver || ''))) {
-        const y = Number(x.ver);
-        if (y >= 1947 && y <= 2035) ver = y;
-      }
-      const tm = typeof x.tm === 'string' ? x.tm.replace(/[^A-Z0-9/]/gi, '').slice(0, 6).toUpperCase() : '';
-      out[i] = { id: x.id, ver, tm };
-    }
+    out[i] = sanitizePickObj(arr[i]);
   }
   return out;
 }

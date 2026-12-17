@@ -203,8 +203,8 @@ jobs:
       - name: Publish GitHub Release with direct downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.1' }}
-          name: "NBA Draft Arena (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.1' }}) — Android APK & Windows EXE"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.2' }}
+          name: "NBA Draft Arena (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.2' }}) — Android APK & Windows EXE"
           make_latest: true
           files: dist-release/*
           body: |

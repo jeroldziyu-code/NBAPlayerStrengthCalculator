@@ -20,8 +20,8 @@ APP_MAIN = ANDROID_DIR / "app" / "src" / "main"
 RES_DIR = APP_MAIN / "res"
 ICONS_SRC = CAP_DIR / "icons"
 
-APP_VERSION_NAME = "10.1.0"
-APP_VERSION_CODE = 10100
+APP_VERSION_NAME = "10.2.0"
+APP_VERSION_CODE = 10200
 
 
 def install_icons() -> None:

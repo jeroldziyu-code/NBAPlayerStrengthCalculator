@@ -50,4 +50,4 @@
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' https://cdn.jsdelivr.net blob:; img-src 'self' data: blob: https://cdn.nba.com https://ak-static.cms.nba.com https://www.basketball-reference.com; font-src 'self' data:; connect-src 'self' https://*.pages.dev; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' https://cdn.jsdelivr.net blob:; img-src 'self' data: blob: https://cdn.nba.com https://ak-static.cms.nba.com https://www.basketball-reference.com; font-src 'self' data:; connect-src 'self' https://*.pages.dev wss://*.pages.dev https://*.workers.dev wss://*.workers.dev; frame-ancestors 'self'

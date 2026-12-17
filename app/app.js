@@ -4370,7 +4370,7 @@ async function init() {
       refreshDataFacade();
       if (initRoute.draftRoom) {
         STATE.draft.opponentMode = 'online';
-        STATE.draft.pendingJoinCode = initRoute.draftRoom;
+        STATE.draft.pendingJoinCode = '';
         await draftMod.joinOnlineRoomByCode(STATE, initRoute.draftRoom, makeDraftCallbacks());
       } else if (initRoute.draftChal) {
         const decoded = draftMod.decodeChallengePayload(initRoute.draftChal);

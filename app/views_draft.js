@@ -55,6 +55,12 @@ let pollInFlight = false;
 let pollIdleCount = 0;
 let pollVisHandler = null;
 let keyHandlerBound = null;
+let roomWs = null;
+let roomWsCode = '';
+let roomWsPingTimer = null;
+let roomWsReconnectTimer = null;
+let roomWsSeq = 0;
+const roomWsPending = new Map();
 
 function esc(s) {
   return String(s ?? '')
@@ -151,6 +157,11 @@ export function createInitialDraftState(rosterSize = 8) {
     roomBusy: false,
     roomError: '',
     pendingJoinCode: '',
+    roomWsSupported: false,
+    roomWsConnected: false,
+    roomPingMs: null,
+    pickSubmitting: false,
+    pendingRemoteRerender: false,
   };
 }
 
@@ -163,6 +174,33 @@ export function stopSpinAnimation() {
   decelTimeoutIds = [];
 }
 
+function closeRoomWebSocket() {
+  if (roomWsPingTimer) {
+    clearInterval(roomWsPingTimer);
+    roomWsPingTimer = null;
+  }
+  if (roomWsReconnectTimer) {
+    clearTimeout(roomWsReconnectTimer);
+    roomWsReconnectTimer = null;
+  }
+  for (const [, p] of roomWsPending.entries()) {
+    clearTimeout(p.timer);
+    p.resolve(null);
+  }
+  roomWsPending.clear();
+  if (roomWs) {
+    try {
+      roomWs.onopen = null;
+      roomWs.onmessage = null;
+      roomWs.onclose = null;
+      roomWs.onerror = null;
+      roomWs.close(1000, 'Client closed');
+    } catch { /* ignore */ }
+    roomWs = null;
+  }
+  roomWsCode = '';
+}
+
 export function stopDraftTimers() {
   stopSpinAnimation();
   stopBroadcastPlayback();
@@ -170,6 +208,7 @@ export function stopDraftTimers() {
   dismissPackRip();
   dismissFullscreenPack3D();
   cancelActiveCardDrag();
+  closeRoomWebSocket();
   if (pollTimeoutId) {
     clearTimeout(pollTimeoutId);
     pollTimeoutId = null;
@@ -259,7 +298,7 @@ function canLocalSideActNow(d) {
 }
 
 /* ===================================================
-   ONLINE ROOM API CLIENT (/api/room)
+   ONLINE ROOM API + REAL-TIME WEBSOCKET CLIENT (/api/room)
    =================================================== */
 function resolveRoomApiUrl(qs = '') {
   const customBase =
@@ -269,24 +308,132 @@ function resolveRoomApiUrl(qs = '') {
   return `${customBase}/api/room${qs ? `?${qs}` : ''}`;
 }
 
-async function apiRoomPost(payload) {
+function resolveRoomWsUrl(code, token = '') {
+  const baseHttp = resolveRoomApiUrl(`ws=1&code=${encodeURIComponent(code)}${token ? `&token=${encodeURIComponent(token)}` : ''}`);
+  const full = /^https?:\/\//i.test(baseHttp)
+    ? baseHttp
+    : `${window.location.origin}${baseHttp.startsWith('/') ? '' : '/'}${baseHttp}`;
+  return full.replace(/^http/i, 'ws');
+}
+
+function updateRoomPingBadgeDom(d) {
+  const el = document.getElementById('draft-room-ping-pill');
+  if (!el) return;
+  const ms = Number.isFinite(d.roomPingMs) ? Math.round(d.roomPingMs) : null;
+  const isWs = Boolean(d.roomWsConnected);
+  const cls = ms !== null && ms >= 800
+    ? 'pill pill-red'
+    : ms !== null && ms >= 300
+      ? 'pill pill-gold'
+      : isWs
+        ? 'pill pill-green'
+        : 'pill pill-blue';
+  el.className = `${cls} num`;
+  if (ms !== null && ms >= 800) {
+    el.textContent = isWs
+      ? L(`⚠ WS ${ms}ms (Switch VPN → HK/SG/JP)`, `⚠ 延迟偏高 ${ms}ms（建议切香港/新加坡节点）`)
+      : L(`⚠ ${ms}ms Lag (Switch VPN → HK/SG/JP)`, `⚠ 延迟偏高 ${ms}ms（建议切香港/新加坡节点）`);
+  } else if (ms !== null) {
+    el.textContent = isWs
+      ? L(`⚡ Live WS · ${ms}ms`, `⚡ 实时直连 · ${ms}ms`)
+      : L(`● Sync · ${ms}ms`, `● 轮询同步 · ${ms}ms`);
+  } else {
+    el.textContent = isWs ? L('⚡ Live WS', '⚡ 实时直连') : L('● Syncing', '● 同步中');
+  }
+}
+
+async function apiRoomPost(payload, d = null) {
+  const t0 = performance.now();
   const res = await fetch(resolveRoomApiUrl(), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
+  if (d) {
+    d.roomPingMs = Math.round(performance.now() - t0);
+    if (data?.ws) d.roomWsSupported = true;
+    updateRoomPingBadgeDom(d);
+  }
   return { status: res.status, ok: res.ok, data };
 }
 
-async function apiRoomGet(code, since = 0) {
+async function apiRoomGet(code, since = 0, d = null) {
+  const t0 = performance.now();
   const qs = since > 0 ? `code=${encodeURIComponent(code)}&since=${encodeURIComponent(since)}` : `code=${encodeURIComponent(code)}`;
   const res = await fetch(resolveRoomApiUrl(qs), { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
+  if (d) {
+    d.roomPingMs = Math.round(performance.now() - t0);
+    if (data?.ws) d.roomWsSupported = true;
+    updateRoomPingBadgeDom(d);
+  }
   return { status: res.status, ok: res.ok, data };
 }
 
-function applyRoomSnapshotToDraft(d, room) {
+function sendViaRoomSocket(d, payload, timeoutMs = 5500) {
+  if (!roomWs || roomWs.readyState !== WebSocket.OPEN || roomWsCode !== d.roomCode) {
+    return Promise.resolve(null);
+  }
+  const reqId = `r${++roomWsSeq}`;
+  const t0 = performance.now();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      roomWsPending.delete(reqId);
+      resolve(null);
+    }, timeoutMs);
+    roomWsPending.set(reqId, {
+      timer,
+      resolve: (ack) => {
+        if (ack) {
+          d.roomPingMs = Math.round(performance.now() - t0);
+          updateRoomPingBadgeDom(d);
+        }
+        resolve(ack);
+      },
+    });
+    try {
+      roomWs.send(JSON.stringify({ type: 'action', reqId, payload }));
+    } catch {
+      clearTimeout(timer);
+      roomWsPending.delete(reqId);
+      resolve(null);
+    }
+  });
+}
+
+async function sendRoomAction(d, payload) {
+  const wsAck = await sendViaRoomSocket(d, payload);
+  if (wsAck) return wsAck;
+  return apiRoomPost(payload, d);
+}
+
+function isInteractiveOverlayBusy(d) {
+  if (d.spinning || d.decelerating || d.pickSubmitting) return true;
+  if (typeof document === 'undefined') return false;
+  if (document.querySelector('.pack3d-fullscreen-overlay')) return true;
+  if (document.activeElement?.id === 'draft-cand-search') return true;
+  return false;
+}
+
+function formatRoomErrorMsg(rawErr) {
+  const msg = String(rawErr || '');
+  if (/already drafted by opponent/i.test(msg)) {
+    return L('Opponent just drafted that player! Pick another player from your pack.', '对手抢先选走了该球星！请从当前卡包另选一位。');
+  }
+  if (/not your turn/i.test(msg)) {
+    return L("Wait for your opponent's turn before drafting.", '当前为对手回合，请等待对手选完后再选。');
+  }
+  if (/slot is already filled/i.test(msg)) {
+    return L('That slot was already filled — synced latest roster.', '该位置已被占用，已自动同步最新阵容。');
+  }
+  if (/locked draft player/i.test(msg)) {
+    return L('Roster state synced with server — please try your move again.', '阵容状态已与服务器重新对齐，请重试一次。');
+  }
+  return msg || L('Sync conflict — refreshed latest room state.', '同步冲突，已刷新最新房间状态。');
+}
+
+function applyRoomSnapshotToDraft(d, room, { preserveLocalSide = false } = {}) {
   if (!room) return;
   const prevRematch = d.roomData?.rematchCount ?? 0;
   const rSize = room.rosterSize === 8 ? 8 : 5;
@@ -300,11 +447,19 @@ function applyRoomSnapshotToDraft(d, room) {
   d.seed = room.seed ?? d.seed;
   d.nameA = room.sideA?.name || L('Player A', '玩家 A');
   d.nameB = room.sideB?.joined ? (room.sideB?.name || L('Player B', '玩家 B')) : '';
-  d.rosterA = Array.isArray(room.sideA?.roster) ? room.sideA.roster.slice(0, rSize) : Array.from({ length: rSize }, () => null);
-  d.rosterB = Array.isArray(room.sideB?.roster) ? room.sideB.roster.slice(0, rSize) : Array.from({ length: rSize }, () => null);
-  d.rerollsA = room.sideA?.rerollsLeft ?? defaultRerollsForRule(d.spinRule, rSize);
-  d.rerollsB = room.sideB?.rerollsLeft ?? defaultRerollsForRule(d.spinRule, rSize);
+  const srvA = Array.isArray(room.sideA?.roster) ? room.sideA.roster.slice(0, rSize) : Array.from({ length: rSize }, () => null);
+  const srvB = Array.isArray(room.sideB?.roster) ? room.sideB.roster.slice(0, rSize) : Array.from({ length: rSize }, () => null);
+  if (!(preserveLocalSide && d.roomSide === 'A')) {
+    d.rosterA = srvA;
+    d.rerollsA = room.sideA?.rerollsLeft ?? defaultRerollsForRule(d.spinRule, rSize);
+  }
+  if (!(preserveLocalSide && d.roomSide === 'B')) {
+    d.rosterB = srvB;
+    d.rerollsB = room.sideB?.rerollsLeft ?? defaultRerollsForRule(d.spinRule, rSize);
+  }
   if ((room.rematchCount || 0) > prevRematch) {
+    d.rosterA = srvA;
+    d.rosterB = srvB;
     d.currentSpin = null;
     d.seriesResult = null;
     d.seriesRunIdx = 0;
@@ -313,13 +468,127 @@ function applyRoomSnapshotToDraft(d, room) {
   }
 }
 
+function handleIncomingRoomUpdate(d, nextRoom, cb) {
+  if (!nextRoom) return;
+  const prevUpdated = d.roomData?.updatedAt || 0;
+  const prevJoined = Boolean(d.roomData?.sideB?.joined);
+  const changed = nextRoom.updatedAt !== prevUpdated || Boolean(nextRoom.sideB?.joined) !== prevJoined;
+  if (!changed) return;
+
+  const mySpin = d.currentSpin;
+  const busy = isInteractiveOverlayBusy(d);
+  applyRoomSnapshotToDraft(d, nextRoom, { preserveLocalSide: busy });
+  d.currentSpin = mySpin;
+
+  // Update connection pill in place immediately even if full rerender is deferred during a 3D pack rip
+  const connPill = document.getElementById('draft-room-conn-pill');
+  if (connPill && nextRoom.sideB?.joined) {
+    connPill.className = 'pill pill-green';
+    connPill.textContent = L('2/2 Connected ●', '双方已连线 ●');
+  }
+  if (!prevJoined && nextRoom.sideB?.joined && d.roomSide === 'A') {
+    cb.showToast?.(L(`${nextRoom.sideB.name || 'Friend'} joined Room ${d.roomCode}!`, `${nextRoom.sideB.name || '好友'} 已加入房间 ${d.roomCode}！`));
+  }
+
+  if (busy) {
+    d.pendingRemoteRerender = true;
+    return;
+  }
+  d.pendingRemoteRerender = false;
+  cb.rerender();
+}
+
+function ensureOnlineRoomSocket(state, cb) {
+  const d = state.draft;
+  if (d.opponentMode !== 'online' || !d.roomCode || !d.roomWsSupported || typeof WebSocket === 'undefined') {
+    if (roomWs) closeRoomWebSocket();
+    d.roomWsConnected = false;
+    return;
+  }
+  if (roomWs && roomWsCode === d.roomCode && (roomWs.readyState === WebSocket.OPEN || roomWs.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  closeRoomWebSocket();
+  const targetCode = d.roomCode;
+  roomWsCode = targetCode;
+  let ws;
+  try {
+    ws = new WebSocket(resolveRoomWsUrl(targetCode, d.roomToken || ''));
+  } catch {
+    d.roomWsConnected = false;
+    return;
+  }
+  roomWs = ws;
+
+  ws.onopen = () => {
+    if (roomWs !== ws || d.roomCode !== targetCode) return;
+    d.roomWsConnected = true;
+    updateRoomPingBadgeDom(d);
+    try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })); } catch { /* ignore */ }
+    if (roomWsPingTimer) clearInterval(roomWsPingTimer);
+    roomWsPingTimer = setInterval(() => {
+      if (roomWs === ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({ type: 'ping', t: Date.now() })); } catch { /* ignore */ }
+      }
+    }, 12000);
+  };
+
+  ws.onmessage = (ev) => {
+    if (roomWs !== ws || d.roomCode !== targetCode) return;
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'pong' && Number.isFinite(msg.t)) {
+      d.roomPingMs = Math.max(1, Math.round(Date.now() - msg.t));
+      updateRoomPingBadgeDom(d);
+      return;
+    }
+    if (msg.type === 'ack' && msg.reqId && roomWsPending.has(msg.reqId)) {
+      const entry = roomWsPending.get(msg.reqId);
+      roomWsPending.delete(msg.reqId);
+      clearTimeout(entry.timer);
+      entry.resolve({ status: msg.status, ok: Boolean(msg.ok), data: msg.data || {} });
+      return;
+    }
+    if (msg.type === 'room_update' && msg.room) {
+      handleIncomingRoomUpdate(d, msg.room, cb);
+    }
+  };
+
+  ws.onclose = () => {
+    if (roomWs !== ws) return;
+    d.roomWsConnected = false;
+    updateRoomPingBadgeDom(d);
+    if (roomWsPingTimer) { clearInterval(roomWsPingTimer); roomWsPingTimer = null; }
+    for (const [, p] of roomWsPending.entries()) {
+      clearTimeout(p.timer);
+      p.resolve(null);
+    }
+    roomWsPending.clear();
+    if (d.opponentMode === 'online' && d.roomCode === targetCode && d.roomWsSupported) {
+      if (roomWsReconnectTimer) clearTimeout(roomWsReconnectTimer);
+      roomWsReconnectTimer = setTimeout(() => {
+        roomWsReconnectTimer = null;
+        if (d.opponentMode === 'online' && d.roomCode === targetCode) ensureOnlineRoomSocket(state, cb);
+      }, 2200);
+    }
+  };
+
+  ws.onerror = () => {
+    d.roomWsConnected = false;
+  };
+}
+
 export async function joinOnlineRoomByCode(state, code, cb, playerName = '') {
   const d = state.draft;
+  if (d.roomBusy) return false;
   const clean = String(code || '').trim().toUpperCase();
   if (!/^[A-Z0-9]{4,8}$/.test(clean)) {
     d.roomError = L('Enter a valid 4-character room code.', '请输入有效的 4 位房间号。');
     cb.rerender();
     return false;
+  }
+  if (d.roomCode === clean && d.roomSide && d.roomSide !== 'spectator' && d.roomToken) {
+    return true;
   }
   d.opponentMode = 'online';
   d.roomBusy = true;
@@ -334,7 +603,7 @@ export async function joinOnlineRoomByCode(state, code, cb, playerName = '') {
       code: clean,
       token: saved?.token || '',
       name: playerName || d.nameB || L('Challenger', '挑战者'),
-    });
+    }, d);
     d.roomBusy = false;
     if (!resp.ok || !resp.data?.room) {
       d.roomError = resp.data?.error || L('Room not found or expired.', '房间不存在或已过期。');
@@ -344,6 +613,7 @@ export async function joinOnlineRoomByCode(state, code, cb, playerName = '') {
     d.roomCode = resp.data.code;
     d.roomSide = resp.data.side;
     d.roomToken = resp.data.token || '';
+    d.roomWsSupported = Boolean(resp.data.ws);
     if (d.roomToken) saveRoomToken(d.roomCode, d.roomSide, d.roomToken);
     applyRoomSnapshotToDraft(d, resp.data.room);
     d.currentSpin = null;
@@ -377,7 +647,7 @@ async function createOnlineRoom(state, cb) {
       fitWeight: d.fitWeight,
       ruleset: d.ruleset,
       name: d.nameA || L('Host GM', '房主 GM'),
-    });
+    }, d);
     d.roomBusy = false;
     if (!resp.ok || !resp.data?.room) {
       d.roomError = resp.data?.error || L('Online room API unavailable in static preview.', '当前静态环境未启用实时房间服务。');
@@ -387,6 +657,7 @@ async function createOnlineRoom(state, cb) {
     d.roomCode = resp.data.code;
     d.roomSide = 'A';
     d.roomToken = resp.data.token;
+    d.roomWsSupported = Boolean(resp.data.ws);
     saveRoomToken(d.roomCode, 'A', d.roomToken);
     applyRoomSnapshotToDraft(d, resp.data.room);
     d.currentSpin = null;
@@ -409,25 +680,87 @@ async function createOnlineRoom(state, cb) {
   }
 }
 
-async function pushLocalSideToRoom(state, cb, spinOverride = undefined) {
+/* Lightweight fire-and-forget SPIN broadcast (ONLY updates spin indicator, NEVER touches roster!) */
+function pushSpinStatusToRoom(state, spinVal) {
+  const d = state.draft;
+  if (d.opponentMode !== 'online' || !d.roomCode || !d.roomToken) return;
+  const rerollsLeft = d.roomSide === 'B' ? d.rerollsB : d.rerollsA;
+  sendRoomAction(d, {
+    action: 'spin',
+    code: d.roomCode,
+    token: d.roomToken,
+    spin: spinVal,
+    rerollsLeft,
+  }).catch(() => {});
+}
+
+async function pushAtomicPickToRoom(state, cb, slotIdx, pick) {
   const d = state.draft;
   if (d.opponentMode !== 'online' || !d.roomCode || !d.roomToken) return { ok: true };
   const side = d.roomSide;
-  const roster = getRosterForSide(d, side);
   const rerollsLeft = side === 'B' ? d.rerollsB : d.rerollsA;
-  const spinVal = spinOverride !== undefined ? spinOverride : (d.currentSpin ? { tm: d.currentSpin.tm, year: d.currentSpin.year || null, spinning: d.spinning } : null);
   try {
-    const resp = await apiRoomPost({
-      action: 'sync_side',
+    let resp = await sendRoomAction(d, {
+      action: 'pick',
       code: d.roomCode,
       token: d.roomToken,
-      roster,
-      spin: spinVal,
+      slotIdx,
+      pick,
       rerollsLeft,
     });
+    // Graceful backward compatibility if talking to an older relay that only implements sync_side
+    if (resp.status === 400 && /unknown action/i.test(String(resp.data?.error || ''))) {
+      resp = await sendRoomAction(d, {
+        action: 'sync_side',
+        code: d.roomCode,
+        token: d.roomToken,
+        roster: getRosterForSide(d, side),
+        spin: null,
+        rerollsLeft,
+      });
+    }
     if (resp.status === 409) {
       if (resp.data?.room) applyRoomSnapshotToDraft(d, resp.data.room);
-      cb.showToast?.(L('Opponent just drafted that player! Pick another player from your wheel.', '对手抢先选走了该球星！请从当前球队另选一位。'));
+      cb.showToast?.(formatRoomErrorMsg(resp.data?.error));
+      cb.rerender();
+      return { ok: false, conflict: true };
+    }
+    if (resp.ok && resp.data?.room) {
+      applyRoomSnapshotToDraft(d, resp.data.room);
+      return { ok: true };
+    }
+    if (resp.data?.error) {
+      cb.showToast?.(formatRoomErrorMsg(resp.data.error));
+    }
+  } catch { /* ignore transient network drop */ }
+  return { ok: false };
+}
+
+async function pushAtomicSwapToRoom(state, cb, idxA, idxB) {
+  const d = state.draft;
+  if (d.opponentMode !== 'online' || !d.roomCode || !d.roomToken) return { ok: true };
+  const side = d.roomSide;
+  const rerollsLeft = side === 'B' ? d.rerollsB : d.rerollsA;
+  try {
+    let resp = await sendRoomAction(d, {
+      action: 'swap',
+      code: d.roomCode,
+      token: d.roomToken,
+      idxA,
+      idxB,
+    });
+    if (resp.status === 400 && /unknown action/i.test(String(resp.data?.error || ''))) {
+      resp = await sendRoomAction(d, {
+        action: 'sync_side',
+        code: d.roomCode,
+        token: d.roomToken,
+        roster: getRosterForSide(d, side),
+        rerollsLeft,
+      });
+    }
+    if (resp.status === 409) {
+      if (resp.data?.room) applyRoomSnapshotToDraft(d, resp.data.room);
+      cb.showToast?.(formatRoomErrorMsg(resp.data?.error));
       cb.rerender();
       return { ok: false, conflict: true };
     }
@@ -449,13 +782,22 @@ function ensureOnlineRoomPolling(state, cb) {
     pollVisHandler = null;
   }
   const d = state.draft;
-  if (d.opponentMode !== 'online' || !d.roomCode) return;
+  if (d.opponentMode !== 'online' || !d.roomCode) {
+    if (roomWs) closeRoomWebSocket();
+    d.roomWsConnected = false;
+    return;
+  }
+
+  // Upgrade to zero-lag persistent WebSocket whenever Durable Object backend advertises `ws: true`
+  ensureOnlineRoomSocket(state, cb);
 
   const nextDelayMs = () => {
+    // When WebSocket push is active, HTTP polling is only an 18s backup heartbeat!
+    if (d.roomWsConnected && roomWs && roomWs.readyState === WebSocket.OPEN) return 18000;
     const r = d.roomData;
-    if (!r || !r.sideB?.joined) return pollIdleCount >= 4 ? 5500 : 3000;
-    if (r.turn === 'done') return 6000;
-    return 1800;
+    if (!r || !r.sideB?.joined) return pollIdleCount >= 8 ? 2200 : 850;
+    if (r.turn === 'done') return 3500;
+    return 950;
   };
 
   const runPoll = async () => {
@@ -470,14 +812,18 @@ function ensureOnlineRoomPolling(state, cb) {
       return;
     }
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (pollInFlight || d.spinning || d.decelerating) {
-      pollTimeoutId = setTimeout(runPoll, 1200);
+    if (pollInFlight || d.pickSubmitting) {
+      pollTimeoutId = setTimeout(runPoll, 700);
       return;
     }
     pollInFlight = true;
     try {
       const since = d.roomData?.updatedAt || 0;
-      const resp = await apiRoomGet(d.roomCode, since);
+      const resp = await apiRoomGet(d.roomCode, since, d);
+      if (resp.data?.ws && !d.roomWsConnected) {
+        d.roomWsSupported = true;
+        ensureOnlineRoomSocket(state, cb);
+      }
       if (resp.status === 404) {
         stopDraftTimers();
         d.roomError = L('Live room expired (24h TTL). Create a new room to play again.', '实时房间已过期（超过 24 小时），请重新创建房间。');
@@ -493,15 +839,7 @@ function ensureOnlineRoomPolling(state, cb) {
         pollIdleCount = Math.min(12, pollIdleCount + 1);
       } else if (resp.ok && resp.data?.room) {
         pollIdleCount = 0;
-        const prevUpdated = d.roomData?.updatedAt || 0;
-        const nextRoom = resp.data.room;
-        if (nextRoom.updatedAt !== prevUpdated || nextRoom.sideB?.joined !== d.roomData?.sideB?.joined) {
-          const mySpin = d.currentSpin;
-          applyRoomSnapshotToDraft(d, nextRoom);
-          d.currentSpin = mySpin;
-          cb.rerender();
-          return;
-        }
+        handleIncomingRoomUpdate(d, resp.data.room, cb);
       }
     } catch { /* ignore transient poll errors */ }
     finally {
@@ -514,9 +852,12 @@ function ensureOnlineRoomPolling(state, cb) {
 
   if (typeof document !== 'undefined') {
     pollVisHandler = () => {
-      if (!document.hidden && d.opponentMode === 'online' && d.roomCode && !pollTimeoutId) {
-        pollIdleCount = 0;
-        pollTimeoutId = setTimeout(runPoll, 250);
+      if (!document.hidden && d.opponentMode === 'online' && d.roomCode) {
+        if (d.roomWsSupported && !d.roomWsConnected) ensureOnlineRoomSocket(state, cb);
+        if (!pollTimeoutId) {
+          pollIdleCount = 0;
+          pollTimeoutId = setTimeout(runPoll, 200);
+        }
       }
     };
     document.addEventListener('visibilitychange', pollVisHandler);
@@ -834,8 +1175,15 @@ export function renderDraftArena(container, state, cb) {
           <span class="pill ${d.roomSide === 'A' ? 'pill-blue' : d.roomSide === 'B' ? 'pill-red' : ''}">
             ${d.roomSide === 'spectator' ? L('Spectator', '观战') : L(`Player ${d.roomSide}`, `玩家 ${d.roomSide}`)}
           </span>
-          <span class="pill ${d.roomData.sideB?.joined ? 'pill-green' : 'pill-gold'}">
+          <span class="pill ${d.roomData.sideB?.joined ? 'pill-green' : 'pill-gold'}" id="draft-room-conn-pill">
             ${d.roomData.sideB?.joined ? L('2/2 Connected ●', '双方已连线 ●') : L('Waiting for Friend…', '等待好友加入…')}
+          </span>
+          <span class="pill ${d.roomPingMs !== null && d.roomPingMs >= 800 ? 'pill-red' : d.roomWsConnected ? 'pill-green' : 'pill-blue'} num" id="draft-room-ping-pill">
+            ${d.roomPingMs !== null && d.roomPingMs >= 800
+              ? L(`⚠ ${d.roomPingMs}ms (Switch VPN → HK/SG/JP)`, `⚠ 延迟 ${d.roomPingMs}ms（切香港/新加坡节点）`)
+              : d.roomWsConnected
+                ? (d.roomPingMs !== null ? L(`⚡ Live WS · ${d.roomPingMs}ms`, `⚡ 实时直连 · ${d.roomPingMs}ms`) : L('⚡ Live WS', '⚡ 实时直连'))
+                : (d.roomPingMs !== null ? L(`● Sync · ${d.roomPingMs}ms`, `● 轮询同步 · ${d.roomPingMs}ms`) : L('● Syncing', '● 同步中'))}
           </span>
           <span class="pill">${d.turnMode === 'simultaneous' ? L('Simultaneous Spin', '双方同时抽签') : L('Alternating Turns', '轮流交替抽签')}</span>
         </div>
@@ -1910,13 +2258,21 @@ export function renderDraftArena(container, state, cb) {
       d.selectedSlotIdx = firstOpenSlot(nextRoster);
     }
     if (d.opponentMode === 'online' && d.roomCode && d.roomToken && side === d.roomSide) {
-      const res = await pushLocalSideToRoom(state, cb);
+      if (d.pickSubmitting) return;
+      d.pickSubmitting = true;
+      let res;
+      try {
+        res = await pushAtomicSwapToRoom(state, cb, srcIdx, idx);
+      } finally {
+        d.pickSubmitting = false;
+      }
       if (!res.ok && !res.conflict) {
         setRosterForSide(d, side, prevRoster);
         cb.showToast?.(L('Network error syncing slot swap — please retry.', '同步换位网络异常，请重试。'));
         cb.rerender();
         return;
       }
+      if (res.conflict) return;
     }
     cb.showToast?.(L(`Rearranged ${SLOTS_8MAN[srcIdx]} ⇄ ${SLOTS_8MAN[idx]}!`, `已互换 ${SLOTS_8MAN[srcIdx]} ⇄ ${SLOTS_8MAN[idx]} 槽位！`));
     playSfx('swap');
@@ -1936,7 +2292,7 @@ export function renderDraftArena(container, state, cb) {
   document.getElementById('draft-ruleset-sel')?.addEventListener('change', (e) => {
     d.ruleset = e.target.value;
     if (d.opponentMode === 'online' && d.roomCode && d.roomToken) {
-      apiRoomPost({ action: 'update_meta', code: d.roomCode, token: d.roomToken, ruleset: d.ruleset }).catch(() => {});
+      sendRoomAction(d, { action: 'update_meta', code: d.roomCode, token: d.roomToken, ruleset: d.ruleset }).catch(() => {});
     }
     cb.rerender();
   });
@@ -1984,7 +2340,7 @@ export function renderDraftArena(container, state, cb) {
     });
     document.getElementById('btn-pk-rematch')?.addEventListener('click', async () => {
       if (d.opponentMode === 'online' && d.roomCode && d.roomToken) {
-        const rm = await apiRoomPost({ action: 'rematch', code: d.roomCode, token: d.roomToken });
+        const rm = await sendRoomAction(d, { action: 'rematch', code: d.roomCode, token: d.roomToken });
         if (!rm.ok) {
           cb.showToast?.(rm.data?.error || L('Rematch available once both teams finish drafting.', '双方选满五人后即可开启新一局重赛。'));
           return;
@@ -2031,7 +2387,7 @@ export function renderDraftArena(container, state, cb) {
 
   document.getElementById('draft-fit-slider')?.addEventListener('change', () => {
     if (d.opponentMode === 'online' && d.roomCode && d.roomToken) {
-      apiRoomPost({ action: 'update_meta', code: d.roomCode, token: d.roomToken, fitWeight: d.fitWeight }).catch(() => {});
+      sendRoomAction(d, { action: 'update_meta', code: d.roomCode, token: d.roomToken, fitWeight: d.fitWeight }).catch(() => {});
     }
   });
 
@@ -2054,7 +2410,7 @@ export function renderDraftArena(container, state, cb) {
 
   document.getElementById('btn-draft-reset')?.addEventListener('click', async () => {
     if (d.opponentMode === 'online' && d.roomCode && d.roomToken) {
-      const rm = await apiRoomPost({ action: 'rematch', code: d.roomCode, token: d.roomToken });
+      const rm = await sendRoomAction(d, { action: 'rematch', code: d.roomCode, token: d.roomToken });
       if (!rm.ok) {
         cb.showToast?.(rm.data?.error || L('Rematch available once both teams finish drafting (or leave room).', '双方选满五人后可重赛，或点击「退出房间」重新开局。'));
         return;
@@ -2101,6 +2457,11 @@ export function renderDraftArena(container, state, cb) {
     d.roomSide = '';
     d.roomToken = '';
     d.roomData = null;
+    d.roomWsSupported = false;
+    d.roomWsConnected = false;
+    d.roomPingMs = null;
+    d.pickSubmitting = false;
+    d.pendingRemoteRerender = false;
     d.currentSpin = null;
     d.selectedSlotIdx = null;
     d.swapSource = null;
@@ -2205,6 +2566,10 @@ export function renderDraftArena(container, state, cb) {
             el.classList.remove('is-pack-incoming');
             el.classList.add('is-pack-landed');
           });
+          if (d.pendingRemoteRerender) {
+            d.pendingRemoteRerender = false;
+            setTimeout(() => cb.rerender(), 360);
+          }
         }
         return [];
       }
@@ -2237,7 +2602,7 @@ export function renderDraftArena(container, state, cb) {
       }
 
       if (d.opponentMode === 'online') {
-        pushLocalSideToRoom(state, cb, { tm: target.tm, year: target.year || null, spinning: false });
+        pushSpinStatusToRoom(state, { tm: target.tm, year: target.year || null, spinning: false });
       }
       cb.rerender();
 
@@ -2353,8 +2718,8 @@ export function renderDraftArena(container, state, cb) {
   window.addEventListener('keydown', keyHandlerBound);
 
   // Shared commit helper used by BOTH click (.btn-pick-cand) AND Marvel Snap-style drag-and-drop onto court slots!
-  const commitCandidatePick = async (pid, rawVer, overrideSlotIdx = null, dropAnchorEl = null) => {
-    if (!mySide || !myRoster || !d.currentSpin) return;
+  const commitCandidatePick = async (pid, rawVer, overrideSlotIdx = null, dropAnchorEl = null, clickedBtn = null) => {
+    if (!mySide || !myRoster || !d.currentSpin || d.pickSubmitting) return;
     const ver = (rawVer === 'prime' || String(rawVer).startsWith('team_prime:')) ? rawVer : Number(rawVer);
     const pickedInst = resolvePlayerInstance({ id: pid, ver, tm: d.currentSpin.tm }, byId, { officialBaseline: true });
     let slotIdx;
@@ -2371,11 +2736,27 @@ export function renderDraftArena(container, state, cb) {
     const prevRoster = myRoster.slice();
     const prevEval = evaluateLineupFit5v5(prevRoster.slice(0, 5), byId, d.ruleset);
     const nextRoster = myRoster.slice();
-    nextRoster[slotIdx] = { id: pid, ver, tm: landedSpin.tm };
+    const pickPayload = { id: pid, ver, tm: landedSpin.tm };
+    nextRoster[slotIdx] = pickPayload;
     setRosterForSide(d, mySide, nextRoster);
 
     if (d.opponentMode === 'online') {
-      const res = await pushLocalSideToRoom(state, cb, null);
+      d.pickSubmitting = true;
+      const origBtnText = clickedBtn ? clickedBtn.textContent : '';
+      if (clickedBtn) {
+        clickedBtn.disabled = true;
+        clickedBtn.textContent = L('Syncing…', '同步中…');
+      }
+      let res;
+      try {
+        res = await pushAtomicPickToRoom(state, cb, slotIdx, pickPayload);
+      } finally {
+        d.pickSubmitting = false;
+        if (clickedBtn && clickedBtn.isConnected) {
+          clickedBtn.disabled = false;
+          clickedBtn.textContent = origBtnText;
+        }
+      }
       if (!res.ok) {
         if (!res.conflict) {
           setRosterForSide(d, mySide, prevRoster);
@@ -2547,7 +2928,7 @@ export function renderDraftArena(container, state, cb) {
       })
     );
     listRoot.querySelectorAll('.btn-pick-cand').forEach((btn) =>
-      btn.addEventListener('click', () => commitCandidatePick(btn.dataset.pid, btn.dataset.ver))
+      btn.addEventListener('click', () => commitCandidatePick(btn.dataset.pid, btn.dataset.ver, null, null, btn))
     );
   };
 
@@ -2580,6 +2961,12 @@ export function renderDraftArena(container, state, cb) {
       if (imeComposing) return;
       d.searchQuery = e.target.value;
       refreshCandidateListInPlace();
+    });
+    searchInp.addEventListener('blur', () => {
+      if (d.pendingRemoteRerender && !d.pickSubmitting && !d.spinning) {
+        d.pendingRemoteRerender = false;
+        setTimeout(() => cb.rerender(), 80);
+      }
     });
   }
 

@@ -1,0 +1,12 @@
+{
+  "name": "nba-draft-rooms",
+  "version": "10.2.0",
+  "private": true,
+  "description": "Cloudflare Workers + SQLite Durable Objects Real-Time WebSocket Room Engine for NBA Draft Arena",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.12.0"
+  }
+}

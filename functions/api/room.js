@@ -80,25 +80,34 @@ function clampFinite(raw, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+function sanitizeVer(raw) {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1947 && raw <= 2035) {
+    return raw;
+  }
+  const s = String(raw ?? '').trim();
+  if (s === 'career') return 'career';
+  if (/^\d{4}$/.test(s)) {
+    const y = Number(s);
+    if (y >= 1947 && y <= 2035) return y;
+  }
+  if (/^team_prime:[A-Z0-9]{2,4}$/i.test(s)) {
+    return `team_prime:${s.slice('team_prime:'.length).toUpperCase()}`;
+  }
+  return 'prime';
+}
+
+function sanitizePickObj(x) {
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[a-z0-9_]+$/i.test(x.id)) return null;
+  const tm = typeof x.tm === 'string' ? x.tm.replace(/[^A-Z0-9/]/gi, '').slice(0, 6).toUpperCase() : '';
+  return { id: x.id, ver: sanitizeVer(x.ver), tm };
+}
+
 function sanitizeRoster(arr, rosterSize = 5) {
   const n = rosterSize === 8 ? 8 : 5;
   const out = Array.from({ length: n }, () => null);
   if (!Array.isArray(arr)) return out;
   for (let i = 0; i < n; i++) {
-    const x = arr[i];
-    if (x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9_]+$/i.test(x.id)) {
-      let ver = 'prime';
-      if (typeof x.ver === 'number' && Number.isInteger(x.ver) && x.ver >= 1947 && x.ver <= 2035) {
-        ver = x.ver;
-      } else if (x.ver === 'career') {
-        ver = 'career';
-      } else if (/^\d{4}$/.test(String(x.ver || ''))) {
-        const y = Number(x.ver);
-        if (y >= 1947 && y <= 2035) ver = y;
-      }
-      const tm = typeof x.tm === 'string' ? x.tm.replace(/[^A-Z0-9/]/gi, '').slice(0, 6).toUpperCase() : '';
-      out[i] = { id: x.id, ver, tm };
-    }
+    out[i] = sanitizePickObj(arr[i]);
   }
   return out;
 }
@@ -190,6 +199,11 @@ async function writeRoom(env, code, room) {
 
 export async function onRequest(context) {
   const { request: req, env } = context;
+
+  // Prefer Durable Objects Real-Time WebSocket Worker when Service Binding `ROOM_REALTIME` is attached!
+  if (env?.ROOM_REALTIME) {
+    return env.ROOM_REALTIME.fetch(req);
+  }
 
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -321,6 +335,92 @@ export async function onRequest(context) {
       return jsonResp({ ok: true, code, side: 'B', token: tokenB, room: computeRoomView(room) });
     }
     return jsonResp({ ok: true, code, side: 'spectator', token: '', room: computeRoomView(room) });
+  }
+
+  if (action === 'spin') {
+    const reqTok = String(body.token || '');
+    const isA = safeTokenEq(reqTok, room.sideA?.token);
+    const isB = safeTokenEq(reqTok, room.sideB?.token);
+    if (!isA && !isB) return jsonResp({ error: 'Unauthorized room token' }, 403);
+    const sideKey = isA ? 'sideA' : 'sideB';
+    const mine = room[sideKey];
+    const prevRerolls = Number.isFinite(mine.rerollsLeft) ? mine.rerollsLeft : 1;
+    const reqRerolls = body.rerollsLeft !== undefined
+      ? Math.floor(clampFinite(body.rerollsLeft, 0, prevRerolls, prevRerolls))
+      : prevRerolls;
+    const now = Date.now();
+    room.updatedAt = now;
+    room[sideKey] = { ...mine, spin: sanitizeSpin(body.spin), rerollsLeft: reqRerolls, updatedAt: now };
+    await writeRoom(env, code, room);
+    return jsonResp({ ok: true, room: computeRoomView(room) });
+  }
+
+  if (action === 'pick') {
+    const reqTok = String(body.token || '');
+    const isA = safeTokenEq(reqTok, room.sideA?.token);
+    const isB = safeTokenEq(reqTok, room.sideB?.token);
+    if (!isA && !isB) return jsonResp({ error: 'Unauthorized room token' }, 403);
+    const sideKey = isA ? 'sideA' : 'sideB';
+    const mine = room[sideKey];
+    const opp = isA ? room.sideB : room.sideA;
+    const rSize = room.rosterSize === 8 ? 8 : 5;
+    const slotIdx = Number(body.slotIdx);
+    const pick = sanitizePickObj(body.pick);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= rSize || !pick) {
+      return jsonResp({ error: 'Invalid slot index or player pick', room: computeRoomView(room) }, 400);
+    }
+    const prevRoster = sanitizeRoster(mine.roster, rSize);
+    if (prevRoster[slotIdx]) {
+      return jsonResp({ error: 'Target slot is already filled', room: computeRoomView(room) }, 409);
+    }
+    if (prevRoster.some((x) => x && x.id === pick.id)) {
+      return jsonResp({ error: 'Duplicate player within same roster', duplicateId: pick.id, room: computeRoomView(room) }, 400);
+    }
+    if (room.turnMode === 'alternating') {
+      const curTurn = computeTurn(room.turnMode, room.sideA?.roster, room.sideB?.roster, rSize);
+      if (curTurn !== (isA ? 'A' : 'B')) {
+        return jsonResp({ error: 'Not your turn to draft', turn: curTurn, room: computeRoomView(room) }, 409);
+      }
+    }
+    const oppIds = new Set((opp?.roster || []).filter(Boolean).map((x) => x.id));
+    if (oppIds.has(pick.id)) {
+      return jsonResp({ error: 'Player already drafted by opponent', duplicateId: pick.id, room: computeRoomView(room) }, 409);
+    }
+    const nextRoster = prevRoster.slice();
+    nextRoster[slotIdx] = pick;
+    const prevRerolls = Number.isFinite(mine.rerollsLeft) ? mine.rerollsLeft : 1;
+    const reqRerolls = body.rerollsLeft !== undefined
+      ? Math.floor(clampFinite(body.rerollsLeft, 0, prevRerolls, prevRerolls))
+      : prevRerolls;
+    const now = Date.now();
+    room.updatedAt = now;
+    room[sideKey] = { ...mine, roster: nextRoster, spin: null, rerollsLeft: reqRerolls, updatedAt: now };
+    await writeRoom(env, code, room);
+    return jsonResp({ ok: true, room: computeRoomView(room) });
+  }
+
+  if (action === 'swap') {
+    const reqTok = String(body.token || '');
+    const isA = safeTokenEq(reqTok, room.sideA?.token);
+    const isB = safeTokenEq(reqTok, room.sideB?.token);
+    if (!isA && !isB) return jsonResp({ error: 'Unauthorized room token' }, 403);
+    const sideKey = isA ? 'sideA' : 'sideB';
+    const mine = room[sideKey];
+    const rSize = room.rosterSize === 8 ? 8 : 5;
+    const idxA = Number(body.idxA);
+    const idxB = Number(body.idxB);
+    if (!Number.isInteger(idxA) || !Number.isInteger(idxB) || idxA < 0 || idxA >= rSize || idxB < 0 || idxB >= rSize || idxA === idxB) {
+      return jsonResp({ error: 'Invalid slot swap indices', room: computeRoomView(room) }, 400);
+    }
+    const nextRoster = sanitizeRoster(mine.roster, rSize);
+    const tmp = nextRoster[idxA];
+    nextRoster[idxA] = nextRoster[idxB];
+    nextRoster[idxB] = tmp;
+    const now = Date.now();
+    room.updatedAt = now;
+    room[sideKey] = { ...mine, roster: nextRoster, updatedAt: now };
+    await writeRoom(env, code, room);
+    return jsonResp({ ok: true, room: computeRoomView(room) });
   }
 
   if (action === 'sync_side') {

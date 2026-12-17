@@ -1070,6 +1070,93 @@ class TestV30PlatformUnification(unittest.TestCase):
         for tok in ("/data/chunks/*", "/assets/models/*", "/game.html", "Content-Security-Policy"):
             self.assertIn(tok, cf_hdr, f"Missing {tok} in app/_headers")
 
+    def test_v102_realtime_multiplayer_atomic_pick_swap_team_prime_and_do_worker(self):
+        import launch_calculator as lc
+
+        # 1. Full 8-man simultaneous 2P game with team_prime:* versions, interleaved spins, swaps & zero lost picks!
+        st, cr = lc.handle_local_room_api("POST", "", {"action": "create", "mode": "franchise", "rosterSize": 8, "turnMode": "simultaneous", "name": "HostA"})
+        self.assertEqual(st, 200)
+        code, tok_a = cr["code"], cr["token"]
+        st, jn = lc.handle_local_room_api("POST", "", {"action": "join", "code": code, "name": "GuestB"})
+        self.assertEqual(st, 200)
+        tok_b = jn["token"]
+
+        picks_a = [
+            ("johnsma02", "team_prime:LAL", "LAL"),
+            ("jordami01", "team_prime:CHI", "CHI"),
+            ("birdla01", "team_prime:BOS", "BOS"),
+            ("duncati01", "team_prime:SAS", "SAS"),
+            ("onealsh01", "team_prime:LAL", "LAL"),
+            ("ginobma01", "team_prime:SAS", "SAS"),
+            ("pippesc01", "team_prime:CHI", "CHI"),
+            ("garneke01", "team_prime:MIN", "MIN"),
+        ]
+        picks_b = [
+            ("curryst01", "team_prime:GSW", "GSW"),
+            ("bryanko01", "team_prime:LAL", "LAL"),
+            ("jamesle01", "team_prime:MIA", "MIA"),
+            ("nowitdi01", "team_prime:DAL", "DAL"),
+            ("olajuha01", "team_prime:HOU", "HOU"),
+            ("wadedw01", "team_prime:MIA", "MIA"),
+            ("duranke01", "team_prime:OKC", "OKC"),
+            ("jokicni01", "team_prime:DEN", "DEN"),
+        ]
+
+        # Interleave fire-and-forget spins + atomic picks on both sides; also verify duplicate opponent pick rejected
+        for i in range(8):
+            st_sa, _ = lc.handle_local_room_api("POST", "", {"action": "spin", "code": code, "token": tok_a, "spin": {"tm": picks_a[i][2], "year": None, "spinning": False}})
+            self.assertEqual(st_sa, 200)
+            st_pa, res_a = lc.handle_local_room_api("POST", "", {"action": "pick", "code": code, "token": tok_a, "slotIdx": i, "pick": {"id": picks_a[i][0], "ver": picks_a[i][1], "tm": picks_a[i][2]}})
+            self.assertEqual(st_pa, 200, f"Pick A #{i} failed: {res_a}")
+            # Confirm team_prime:* version preserved verbatim (previously stripped to 'prime' causing 409 lockouts!)
+            self.assertEqual(res_a["room"]["sideA"]["roster"][i]["ver"], picks_a[i][1])
+
+            if i == 0:
+                # Duplicate opponent pick must be rejected cleanly with 409
+                st_dup, dup_res = lc.handle_local_room_api("POST", "", {"action": "pick", "code": code, "token": tok_b, "slotIdx": 0, "pick": {"id": picks_a[0][0], "ver": picks_a[0][1], "tm": picks_a[0][2]}})
+                self.assertEqual(st_dup, 409)
+                self.assertIn("opponent", dup_res["error"].lower())
+
+            st_sb, _ = lc.handle_local_room_api("POST", "", {"action": "spin", "code": code, "token": tok_b, "spin": {"tm": picks_b[i][2], "year": None, "spinning": False}})
+            self.assertEqual(st_sb, 200)
+            st_pb, res_b = lc.handle_local_room_api("POST", "", {"action": "pick", "code": code, "token": tok_b, "slotIdx": i, "pick": {"id": picks_b[i][0], "ver": picks_b[i][1], "tm": picks_b[i][2]}})
+            self.assertEqual(st_pb, 200, f"Pick B #{i} failed: {res_b}")
+            self.assertEqual(res_b["room"]["sideB"]["roster"][i]["ver"], picks_b[i][1])
+
+        # Verify full 8v8 completion + atomic swap + rematch
+        st_g, fin = lc.handle_local_room_api("GET", f"code={code}")
+        self.assertEqual(st_g, 200)
+        self.assertEqual(fin["room"]["turn"], "done")
+        self.assertEqual(len([x for x in fin["room"]["sideA"]["roster"] if x]), 8)
+        self.assertEqual(len([x for x in fin["room"]["sideB"]["roster"] if x]), 8)
+
+        st_sw, sw = lc.handle_local_room_api("POST", "", {"action": "swap", "code": code, "token": tok_a, "idxA": 0, "idxB": 5})
+        self.assertEqual(st_sw, 200)
+        self.assertEqual(sw["room"]["sideA"]["roster"][0]["id"], "ginobma01")
+        self.assertEqual(sw["room"]["sideA"]["roster"][5]["id"], "johnsma02")
+
+        st_rm, rm = lc.handle_local_room_api("POST", "", {"action": "rematch", "code": code, "token": tok_a})
+        self.assertEqual(st_rm, 200)
+        self.assertEqual(rm["room"]["rematchCount"], 1)
+
+        # 2. Verify Cloudflare Durable Object WebSocket Worker + Service Binding proxy + WebSocket CSP + Client WS
+        do_src = (ROOT / "workers" / "room-realtime" / "src" / "index.js").read_text(encoding="utf-8")
+        for tok in ("export class DraftRoomDO extends DurableObject", "acceptWebSocket", "webSocketMessage", "broadcastRoom", "team_prime:", "action === 'pick'", "action === 'spin'", "action === 'swap'"):
+            self.assertIn(tok, do_src, f"Missing {tok} in workers/room-realtime/src/index.js")
+        wrangler_cfg = json.loads((ROOT / "workers" / "room-realtime" / "wrangler.jsonc").read_text(encoding="utf-8"))
+        self.assertEqual(wrangler_cfg["durable_objects"]["bindings"][0]["class_name"], "DraftRoomDO")
+        self.assertIn("DraftRoomDO", wrangler_cfg["migrations"][0]["new_sqlite_classes"])
+
+        cf_room = (ROOT / "functions" / "api" / "room.js").read_text(encoding="utf-8")
+        self.assertIn("env?.ROOM_REALTIME", cf_room)
+        self.assertIn("team_prime:", cf_room)
+        cf_hdr = (ROOT / "app" / "_headers").read_text(encoding="utf-8")
+        self.assertIn("wss://*.pages.dev", cf_hdr)
+
+        draft_src = (ROOT / "app" / "views_draft.js").read_text(encoding="utf-8")
+        for tok in ("ensureOnlineRoomSocket", "pushSpinStatusToRoom", "pushAtomicPickToRoom", "pushAtomicSwapToRoom", "draft-room-ping-pill"):
+            self.assertIn(tok, draft_src, f"Missing {tok} in app/views_draft.js")
+
 
 if __name__ == "__main__":
     unittest.main()

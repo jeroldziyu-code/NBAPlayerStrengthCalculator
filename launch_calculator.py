@@ -89,27 +89,36 @@ def _room_safe_tok_eq(a: object, b: object) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
+def _room_sanitize_ver(raw_ver: object) -> object:
+    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and 1947 <= raw_ver <= 2035:
+        return raw_ver
+    s = str(raw_ver or "").strip()
+    if s == "career":
+        return "career"
+    if re.match(r"^\d{4}$", s):
+        y = int(s)
+        if 1947 <= y <= 2035:
+            return y
+    if re.match(r"^team_prime:[A-Z0-9]{2,4}$", s, re.I):
+        return f"team_prime:{s[len('team_prime:'):].upper()}"
+    return "prime"
+
+
+def _room_sanitize_pick(x: object) -> dict | None:
+    if isinstance(x, dict) and isinstance(x.get("id"), str) and re.match(r"^[a-z0-9_]+$", x["id"], re.I):
+        tm_raw = x.get("tm")
+        tm = re.sub(r"[^A-Z0-9/]", "", tm_raw.upper())[:6] if isinstance(tm_raw, str) else ""
+        return {"id": x["id"], "ver": _room_sanitize_ver(x.get("ver")), "tm": tm}
+    return None
+
+
 def _room_sanitize_roster(arr: object, roster_size: int = 5) -> list:
     n = 8 if roster_size == 8 else 5
     out: list = [None] * n
     if not isinstance(arr, list):
         return out
     for i in range(min(n, len(arr))):
-        x = arr[i]
-        if isinstance(x, dict) and isinstance(x.get("id"), str) and re.match(r"^[a-z0-9_]+$", x["id"], re.I):
-            raw_ver = x.get("ver")
-            ver: object = "prime"
-            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and 1947 <= raw_ver <= 2035:
-                ver = raw_ver
-            elif raw_ver == "career":
-                ver = "career"
-            elif re.match(r"^\d{4}$", str(raw_ver or "")):
-                y = int(str(raw_ver))
-                if 1947 <= y <= 2035:
-                    ver = y
-            tm_raw = x.get("tm")
-            tm = re.sub(r"[^A-Z0-9/]", "", tm_raw.upper())[:6] if isinstance(tm_raw, str) else ""
-            out[i] = {"id": x["id"], "ver": ver, "tm": tm}
+        out[i] = _room_sanitize_pick(arr[i])
     return out
 
 
@@ -297,6 +306,80 @@ def handle_local_room_api(method: str, query_str: str, body: dict | None = None)
                 meta["updatedAt"] = now
                 return 200, {"ok": True, "code": code, "side": "B", "token": token_b, "room": _room_compute_view(entry)}
             return 200, {"ok": True, "code": code, "side": "spectator", "token": "", "room": _room_compute_view(entry)}
+
+        if action == "spin":
+            req_tok = str(payload.get("token") or "")
+            is_a = _room_safe_tok_eq(req_tok, side_a.get("token"))
+            is_b = _room_safe_tok_eq(req_tok, side_b.get("token"))
+            if not is_a and not is_b:
+                return 403, {"error": "Unauthorized room token"}
+            mine = side_a if is_a else side_b
+            prev_rerolls = int(mine.get("rerollsLeft", 1))
+            if "rerollsLeft" in payload:
+                mine["rerollsLeft"] = int(_room_clamp_finite(payload.get("rerollsLeft"), 0, prev_rerolls, prev_rerolls))
+            mine["spin"] = _room_sanitize_spin(payload.get("spin"))
+            mine["updatedAt"] = now
+            meta["updatedAt"] = now
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
+
+        if action == "pick":
+            req_tok = str(payload.get("token") or "")
+            is_a = _room_safe_tok_eq(req_tok, side_a.get("token"))
+            is_b = _room_safe_tok_eq(req_tok, side_b.get("token"))
+            if not is_a and not is_b:
+                return 403, {"error": "Unauthorized room token"}
+            mine = side_a if is_a else side_b
+            opp = side_b if is_a else side_a
+            r_size = 8 if meta.get("rosterSize") == 8 else 5
+            slot_idx = payload.get("slotIdx")
+            pick = _room_sanitize_pick(payload.get("pick"))
+            if not isinstance(slot_idx, int) or isinstance(slot_idx, bool) or slot_idx < 0 or slot_idx >= r_size or not pick:
+                return 400, {"error": "Invalid slot index or player pick", "room": _room_compute_view(entry)}
+            prev_roster = _room_sanitize_roster(mine.get("roster"), r_size)
+            if prev_roster[slot_idx] is not None:
+                return 409, {"error": "Target slot is already filled", "room": _room_compute_view(entry)}
+            if any(x and x["id"] == pick["id"] for x in prev_roster):
+                return 400, {"error": "Duplicate player within same roster", "duplicateId": pick["id"], "room": _room_compute_view(entry)}
+            if meta["turnMode"] == "alternating":
+                cur_turn = _room_compute_turn(meta["turnMode"], side_a.get("roster", []), side_b.get("roster", []), r_size)
+                if cur_turn != ("A" if is_a else "B"):
+                    return 409, {"error": "Not your turn to draft", "turn": cur_turn, "room": _room_compute_view(entry)}
+            opp_ids = {x["id"] for x in opp.get("roster", []) if isinstance(x, dict) and x.get("id")}
+            if pick["id"] in opp_ids:
+                return 409, {"error": "Player already drafted by opponent", "duplicateId": pick["id"], "room": _room_compute_view(entry)}
+            next_roster = list(prev_roster)
+            next_roster[slot_idx] = pick
+            prev_rerolls = int(mine.get("rerollsLeft", 1))
+            if "rerollsLeft" in payload:
+                mine["rerollsLeft"] = int(_room_clamp_finite(payload.get("rerollsLeft"), 0, prev_rerolls, prev_rerolls))
+            mine["roster"] = next_roster
+            mine["spin"] = None
+            mine["updatedAt"] = now
+            meta["updatedAt"] = now
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
+
+        if action == "swap":
+            req_tok = str(payload.get("token") or "")
+            is_a = _room_safe_tok_eq(req_tok, side_a.get("token"))
+            is_b = _room_safe_tok_eq(req_tok, side_b.get("token"))
+            if not is_a and not is_b:
+                return 403, {"error": "Unauthorized room token"}
+            mine = side_a if is_a else side_b
+            r_size = 8 if meta.get("rosterSize") == 8 else 5
+            idx_a = payload.get("idxA")
+            idx_b = payload.get("idxB")
+            if (
+                not isinstance(idx_a, int) or isinstance(idx_a, bool)
+                or not isinstance(idx_b, int) or isinstance(idx_b, bool)
+                or idx_a < 0 or idx_a >= r_size or idx_b < 0 or idx_b >= r_size or idx_a == idx_b
+            ):
+                return 400, {"error": "Invalid slot swap indices", "room": _room_compute_view(entry)}
+            next_roster = _room_sanitize_roster(mine.get("roster"), r_size)
+            next_roster[idx_a], next_roster[idx_b] = next_roster[idx_b], next_roster[idx_a]
+            mine["roster"] = next_roster
+            mine["updatedAt"] = now
+            meta["updatedAt"] = now
+            return 200, {"ok": True, "room": _room_compute_view(entry)}
 
         if action == "sync_side":
             req_tok = str(payload.get("token") or "")

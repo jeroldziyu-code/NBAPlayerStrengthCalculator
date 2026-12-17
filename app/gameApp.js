@@ -605,7 +605,7 @@ async function initGameApp() {
       STATE.draft = createInitialDraftState();
       if (initRoute.draftRoom) {
         STATE.draft.opponentMode = 'online';
-        STATE.draft.pendingJoinCode = initRoute.draftRoom;
+        STATE.draft.pendingJoinCode = '';
         switchGameMode('draft');
         await joinOnlineRoomByCode(STATE, initRoute.draftRoom, makeDraftCallbacks());
       } else if (initRoute.draftChal) {
