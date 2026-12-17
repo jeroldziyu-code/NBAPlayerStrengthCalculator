@@ -1469,16 +1469,15 @@ async function runTest(name, fn) {
 
     ds.currentSpin = { tm: 'LAL', year: null, side: 'A', tier: 1 };
     renderDraftArena(dHost, dSt, dCb);
-    assert(Boolean(dHost.querySelector('.pack-pull-arena.is-opened #pack-leapt-card')), 'Expected Franchise Card leaping out of opened pouch');
-    assert(Boolean(dHost.querySelector('.pack-torn-pouch .pack-pouch-img')), 'Expected torn metallic pouch beneath leapt card');
+    assert(Boolean(dHost.querySelector('.pack-pull-arena.is-opened #pack-leapt-card')), 'Expected Franchise Card displayed after opening pack');
     assert(dHost.querySelectorAll('.draft-tc-card[data-drag-pid]').length >= 8, 'Missing draggable candidate cards');
     assert(dHost.querySelectorAll('.court-slot-card[data-drop-side="A"]').length === 8, 'Expected 8 drop-ready slots on Team A');
     stopDraftTimers();
     dHost.remove();
   });
 
-  // Test 23: v7.0 HDR Bloom Post-Processing, Blender Jumbotron + Tearable 3D Pack Nodes & Dark Studio Hooks
-  await runTest('v7.0 HDR Bloom Pipeline, Blender Jumbotron/Pack3D Nodes (PackTopCap/PackBody) & PackVault3D API', async () => {
+  // Test 23: v8.0 Full-Screen Naked-Eye 3D Pack Engine, Blender Jumbotron/White Pack Nodes & HDR Broadcast Pipeline
+  await runTest('v8.0 Full-Screen Naked-Eye 3D Pack API, Blender White Pack/Jumbotron Nodes & HDR Broadcast Pipeline', async () => {
     const loader = new GLTFLoader();
 
     // 1. Parse Blender 5.2 arena_jumbotron.glb & verify multi-mesh geometry
@@ -1487,7 +1486,7 @@ async function runTest(name, fn) {
     jumboGltf.scene.traverse((o) => { if (o.isMesh) jumboMeshes++; });
     assert(jumboMeshes >= 6, `Expected >= 6 meshes in arena_jumbotron.glb, got ${jumboMeshes}`);
 
-    // 2. Parse Blender 5.2 mystery_pack_3d.glb & verify separate tearable PackTopCap + PackBody nodes!
+    // 2. Parse Blender 5.2 White-NBA mystery_pack_3d.glb & verify separate tearable PackTopCap + PackBody nodes!
     const packGltf = await new Promise((resolve, reject) => loader.load('/app/assets/models/mystery_pack_3d.glb', resolve, undefined, reject));
     let hasCap = false;
     let hasBody = false;
@@ -1497,15 +1496,15 @@ async function runTest(name, fn) {
     });
     assert(hasCap && hasBody, `mystery_pack_3d.glb missing tearable nodes (PackTopCap=${hasCap}, PackBody=${hasBody})`);
 
-    // 3. Dynamic ES-module import check for Three.js HDR Bloom pipeline & packVault3d.js!
+    // 3. Dynamic ES-module import check for Three.js HDR Bloom pipeline & v8.0 Full-Screen Naked-Eye 3D Pack API!
     const { EffectComposer } = await import('/app/vendor/three/post/EffectComposer.js');
     const { UnrealBloomPass } = await import('/app/vendor/three/post/UnrealBloomPass.js');
     const { OutputPass } = await import('/app/vendor/three/post/OutputPass.js');
     const pvMod = await import('/app/packVault3d.js');
     assert(typeof EffectComposer === 'function' && typeof UnrealBloomPass === 'function' && typeof OutputPass === 'function', 'HDR Bloom modules failed to export constructors');
-    assert(typeof pvMod.mountPackVault3D === 'function' && typeof pvMod.setPackVault3DState === 'function' && typeof pvMod.disposePackVault3D === 'function', 'packVault3d.js exports incomplete');
+    assert(typeof pvMod.launchFullscreenPack3D === 'function' && typeof pvMod.dismissFullscreenPack3D === 'function', 'packVault3d.js v8.0 full-screen exports missing');
 
-    // 4. Verify v7.0 DOM hooks (#pack-vault-canvas, .pack-supernova-flash, .arena3d-vfx-burst)
+    // 4. Verify v8.0 clean inline pack trigger & clean launch/dismiss lifecycle of Full-Screen 3D Pack Overlay!
     const { ranked } = recalculatePool(db.players, w, 'alltime', true, hasLivePo, optsBase);
     const dHost = document.createElement('div');
     document.body.appendChild(dHost);
@@ -1513,8 +1512,10 @@ async function runTest(name, fn) {
     const dSt = { data: { db, players: db.players, ranked, byId }, activeView: 'arena', arenaTab: 'draft', draft: ds };
     const dCb = { rerender: () => renderDraftArena(dHost, dSt, dCb), showToast: () => {} };
     renderDraftArena(dHost, dSt, dCb);
-    assert(Boolean(dHost.querySelector('#pack-vault-canvas')), 'Missing #pack-vault-canvas in Draft Pack Vault');
-    assert(Boolean(dHost.querySelector('.pack-supernova-flash')), 'Missing .pack-supernova-flash overlay');
+    assert(Boolean(dHost.querySelector('.pack-mini-badge')), 'Missing clean white-NBA inline pack mini trigger');
+    pvMod.launchFullscreenPack3D({ tm: 'LAL', teamCode: 'LAL', teamName: 'Los Angeles Lakers', teamColor: '#552583', onComplete: () => {} });
+    assert(Boolean(document.querySelector('#pack3d-fullscreen-overlay #pack3d-fs-canvas')), 'Full-screen Naked-Eye 3D pack overlay failed to mount');
+    pvMod.dismissFullscreenPack3D();
     stopDraftTimers();
     dHost.remove();
   });

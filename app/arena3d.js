@@ -1,19 +1,16 @@
-/* NBA PSI v7.0 — World-Class HDR Bloom 3D WebGL Broadcast Stadium Engine
+/* NBA PSI v8.0 — Broadcast-Video-Grade 3D WebGL Stadium & Multi-Phase Motion Engine
  *
- * Powered by:
- *  - Self-hosted Three.js r169 + EffectComposer + UnrealBloomPass + OutputPass (zero CDN, strict CSP)
- *  - 4 Real Blender 5.2 Sculpted GLB Models:
- *      `pro_basketball.glb`, `nba_hoop.glb` (w/ LED 24s Shot Clock), `larry_trophy.glb`, `arena_jumbotron.glb`
- *  - Bespoke Studio Textures & VFX:
- *      `hardwood_maple.webp`, `arena_stadium_bg.webp`, `vfx_energy_burst.webp`, `vfx_fire_ring.webp` (Canva MCP)
- *
- * Visual Highlights (Zero Bowling Pins!):
- *  - True HDR UnrealBloomPass lighting on Jumbotron screens, LED court apron, Shot Clocks, trails & bursts
- *  - 10 AAA Holographic Floating Player Shield Medallions displaying REAL CORS-safe player portraits,
- *    sculpted metallic bezels, stamina meters, neon floor discs & spinning additive Canva fire rings when Hot
- *  - Curved panoramic dark championship stadium backdrop + 4 volumetric spotlight god-ray cones
- *  - 220-particle 3D GPU spark & fireworks explosion engine + tapering HDR energy comet trail behind the 3D ball
- *  - 3 Live Camera Modes (2K Broadcast / Courtside Rim / Tactical Overhead) + drag orbit + micro-shake & highlight zoom
+ * Designed to watch like a fluid ESPN / TNT / NBA CourtOptix broadcast video:
+ *  - ZERO cone spotlight meshes, ZERO sci-fi neon clutter — crisp authentic TV arena lighting
+ *  - Clean Pearl-White & NBA Royal-Blue / Crimson-Red Real-Portrait Holographic Player Medallions
+ *    with grounded dynamic contact shadows (shrinking on jump), stride bobbing & velocity lean!
+ *  - Multi-Phase Choreographed Possession Timeline (60 FPS continuous motion):
+ *      Stage 1: Live rhythmic hardwood dribble + curved off-ball cuts & screens
+ *      Stage 2: Crisp chest/lob pass w/ CourtOptix glowing floor pass vector
+ *      Stage 3: Authentic signature finish — airborne rim-driving Slam Dunk, step-back rainbow 3PT
+ *               w/ live growing 3D Shot-Tracker Ribbon + 3D Net Swish Physics + post-swish bounce,
+ *               mid-air Block deflection ricochet, passing-lane Steal lunge, or Rim-Clank Rebound!
+ *  - Self-hosted Three.js r169 + restrained HDR UnrealBloomPass + 4 Blender 5.2 GLB models
  */
 
 import * as THREE from './vendor/three/three.module.min.js';
@@ -83,36 +80,50 @@ function loadHardwoodImage() {
 function getSharedArenaTextures() {
   if (cachedTextures) return cachedTextures;
   const loader = new THREE.TextureLoader();
-  const loadTex = (url, srgb = true) => {
+  const loadTex = (url) => {
     const tex = loader.load(url);
-    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   };
-  // Procedural glowing soft spark particle sprite (pure additive)
+
+  // Soft radial spark sprite
   const sc = document.createElement('canvas');
   sc.width = 64;
   sc.height = 64;
   const sctx = sc.getContext('2d');
   const sg = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
   sg.addColorStop(0, 'rgba(255,255,255,1)');
-  sg.addColorStop(0.28, 'rgba(255,245,210,0.92)');
-  sg.addColorStop(0.62, 'rgba(255,190,80,0.32)');
+  sg.addColorStop(0.32, 'rgba(255,244,205,0.92)');
+  sg.addColorStop(0.68, 'rgba(245,158,11,0.32)');
   sg.addColorStop(1, 'rgba(0,0,0,0)');
   sctx.fillStyle = sg;
   sctx.fillRect(0, 0, 64, 64);
   const sparkTex = new THREE.CanvasTexture(sc);
 
+  // Soft grounded contact shadow texture for players & basketball!
+  const shc = document.createElement('canvas');
+  shc.width = 64;
+  shc.height = 64;
+  const shctx = shc.getContext('2d');
+  const shg = shctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  shg.addColorStop(0, 'rgba(8, 12, 24, 0.56)');
+  shg.addColorStop(0.55, 'rgba(8, 12, 24, 0.24)');
+  shg.addColorStop(1, 'rgba(8, 12, 24, 0)');
+  shctx.fillStyle = shg;
+  shctx.fillRect(0, 0, 64, 64);
+  const shadowTex = new THREE.CanvasTexture(shc);
+
   cachedTextures = {
-    stadiumBg: loadTex('./assets/game/arena_stadium_bg.webp', true),
-    energyBurst: loadTex('./assets/game/vfx_energy_burst.webp', true),
-    fireRing: loadTex('./assets/game/vfx_fire_ring.webp', true),
+    stadiumBg: loadTex('./assets/game/arena_stadium_bg.webp'),
+    fireRing: loadTex('./assets/game/vfx_fire_ring.webp'),
     sparkTex,
+    shadowTex,
   };
   return cachedTextures;
 }
 
 /**
- * Paint a crisp 2048x1088 varnished maple hardwood + regulation NBA court markings texture.
+ * Paint crisp 2048x1088 varnished NBA Broadcast Maple Hardwood + Regulation Lines + Center Emblem.
  */
 function buildCourtCanvasTexture(woodImg) {
   const W = 2048;
@@ -122,7 +133,6 @@ function buildCourtCanvasTexture(woodImg) {
   c.height = H;
   const ctx = c.getContext('2d');
 
-  // 1. Base maple hardwood planks
   if (woodImg) {
     const pat = ctx.createPattern(woodImg, 'repeat');
     if (pat) {
@@ -136,18 +146,18 @@ function buildCourtCanvasTexture(woodImg) {
     }
   } else {
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#D49E62');
-    g.addColorStop(0.5, '#E4B87C');
-    g.addColorStop(1, '#C79050');
+    g.addColorStop(0, '#D9A76C');
+    g.addColorStop(0.5, '#E8BF86');
+    g.addColorStop(1, '#CE9858');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // Dramatic arena spotlight pool sheen in center + deep vignette at edges
-  const sheen = ctx.createRadialGradient(W * 0.5, H * 0.5, 60, W * 0.5, H * 0.5, W * 0.55);
-  sheen.addColorStop(0, 'rgba(255, 248, 224, 0.22)');
-  sheen.addColorStop(0.65, 'rgba(20, 14, 6, 0.05)');
-  sheen.addColorStop(1, 'rgba(4, 8, 18, 0.42)');
+  // Realistic arena ceiling gloss sheen across center floor
+  const sheen = ctx.createRadialGradient(W * 0.5, H * 0.5, 60, W * 0.5, H * 0.5, W * 0.54);
+  sheen.addColorStop(0, 'rgba(255, 250, 236, 0.22)');
+  sheen.addColorStop(0.7, 'rgba(255, 248, 230, 0.04)');
+  sheen.addColorStop(1, 'rgba(15, 23, 42, 0.16)');
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, W, H);
 
@@ -158,33 +168,26 @@ function buildCourtCanvasTexture(woodImg) {
   const midX = W / 2;
   const midY = H / 2;
 
-  // 2. Dark obsidian-gold arena outer apron
-  ctx.strokeStyle = '#060A14';
+  // Classic NBA Navy Outer Court Apron
+  ctx.strokeStyle = '#13223E';
   ctx.lineWidth = padY * 2;
   ctx.strokeRect(0, 0, W, H);
 
-  // Subtle metallic gold inner apron trim
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
-  ctx.lineWidth = 4;
+  // Subtle White Outer Border Stripe
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 3;
   ctx.strokeRect(padX - 18, padY - 18, cw + 36, ch + 36);
 
-  // 3. Rich Painted Keys (Home Royal Blue Left / Away Crimson Red Right)
+  // Painted Keys (Official NBA Royal Blue Left / NBA Crimson Red Right)
   const keyW = cw * 0.198;
   const keyH = ch * 0.325;
-  const gLeft = ctx.createLinearGradient(padX, midY, padX + keyW, midY);
-  gLeft.addColorStop(0, 'rgba(18, 46, 108, 0.94)');
-  gLeft.addColorStop(1, 'rgba(29, 66, 138, 0.84)');
-  ctx.fillStyle = gLeft;
+  ctx.fillStyle = 'rgba(29, 66, 138, 0.90)';
   ctx.fillRect(padX, midY - keyH / 2, keyW, keyH);
-
-  const gRight = ctx.createLinearGradient(W - padX - keyW, midY, W - padX, midY);
-  gRight.addColorStop(0, 'rgba(200, 16, 46, 0.84)');
-  gRight.addColorStop(1, 'rgba(136, 12, 32, 0.94)');
-  ctx.fillStyle = gRight;
+  ctx.fillStyle = 'rgba(200, 16, 46, 0.90)';
   ctx.fillRect(W - padX - keyW, midY - keyH / 2, keyW, keyH);
 
-  // 4. Crisp White Regulation Court Lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+  // Crisp White Regulation Markings
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
   ctx.lineWidth = 7;
   ctx.strokeRect(padX, padY, cw, ch);
   ctx.strokeRect(padX, midY - keyH / 2, keyW, keyH);
@@ -196,44 +199,33 @@ function buildCourtCanvasTexture(woodImg) {
   ctx.lineTo(midX, H - padY);
   ctx.stroke();
 
-  // Luxury Center Court NBA PSI Gold-Obsidian Emblem
+  // Clean White-Primary NBA Tri-Color Center Court Logo!
   ctx.save();
   ctx.beginPath();
-  ctx.arc(midX, midY, 140, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(7, 11, 22, 0.95)';
-  ctx.fill();
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = '#F59E0B';
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(midX, midY, 122, 0, Math.PI * 2);
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.stroke();
-
-  // Split blue/red subtle top/bottom crest arcs
-  ctx.beginPath();
-  ctx.arc(midX, midY, 112, Math.PI, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(59, 130, 246, 0.75)';
-  ctx.lineWidth = 5;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(midX, midY, 112, 0, Math.PI);
-  ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
-  ctx.stroke();
-
+  ctx.arc(midX, midY, 136, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 56px "Barlow Condensed", "Impact", sans-serif';
+  ctx.fill();
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#1D428A';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(midX, midY, 122, -Math.PI * 0.5, Math.PI * 0.5);
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#C8102E';
+  ctx.stroke();
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '900 58px "Barlow Condensed", "Impact", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('NBA PSI', midX, midY - 18);
-  ctx.fillStyle = '#FDE047';
-  ctx.font = '800 26px monospace';
-  ctx.fillText('CHAMPIONSHIP', midX, midY + 34);
+  ctx.fillText('NBA PSI', midX, midY - 16);
+  ctx.fillStyle = '#1D428A';
+  ctx.font = '800 24px monospace';
+  ctx.fillText('LIVE ARENA', midX, midY + 34);
   ctx.restore();
 
-  // Free-throw circles
+  // Free-throw circles & restricted arcs
   const ftR = keyH * 0.42;
   ctx.beginPath();
   ctx.arc(padX + keyW, midY, ftR, 0, Math.PI * 2);
@@ -242,7 +234,7 @@ function buildCourtCanvasTexture(woodImg) {
   ctx.arc(W - padX - keyW, midY, ftR, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Left & Right 3-Point Arcs
+  // 3-Point Arcs
   const arcR = ch * 0.452;
   const cornerLen = cw * 0.095;
   const cornerY = 66;
@@ -267,8 +259,7 @@ function buildCourtCanvasTexture(woodImg) {
 }
 
 /**
- * Paint an AAA Holographic Floating Player Shield Medallion (256x320) with REAL player portrait!
- * Completely replaces basic geometric bowling pins with broadcast-grade sports game medallions.
+ * Paint a Crisp Pearl-White & NBA Blue/Red Broadcast Player Medallion (256x316) with REAL Portrait!
  */
 function buildPlayerMedallionTexture({ slotLbl, shortName, isBlue, isHot, isActor, stamina = 100, portraitImg = null }) {
   const W = 256;
@@ -279,18 +270,16 @@ function buildPlayerMedallionTexture({ slotLbl, shortName, isBlue, isHot, isActo
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, W, H);
 
-  const primary = isHot ? '#F97316' : isActor ? '#FBBF24' : (isBlue ? '#3B82F6' : '#EF4444');
-  const darkBase = isBlue ? '#0B1836' : '#2D0A14';
-  const accentGlow = isHot ? 'rgba(249,115,22,0.75)' : isActor ? 'rgba(251,191,36,0.8)' : (isBlue ? 'rgba(59,130,246,0.65)' : 'rgba(239,68,68,0.65)');
+  const teamMain = isBlue ? '#1D428A' : '#C8102E';
+  const rimCol = isHot ? '#EA580C' : isActor ? '#D97706' : teamMain;
 
-  // Outer sculpted chamfered shield path
-  const traceShield = (pad) => {
+  const traceCard = (pad) => {
     const x0 = pad;
     const x1 = W - pad;
     const y0 = pad + 8;
-    const yMid = H - pad - 54;
-    const yBot = H - pad - 8;
-    const cut = 26;
+    const yMid = H - pad - 48;
+    const yBot = H - pad - 6;
+    const cut = 22;
     ctx.beginPath();
     ctx.moveTo(x0 + cut, y0);
     ctx.lineTo(x1 - cut, y0);
@@ -302,76 +291,56 @@ function buildPlayerMedallionTexture({ slotLbl, shortName, isBlue, isHot, isActo
     ctx.closePath();
   };
 
-  // Ambient outer neon aura
+  // Crisp Pearl-White Broadcast Card Body w/ Clean Drop Shadow
   ctx.save();
-  ctx.shadowColor = accentGlow;
-  ctx.shadowBlur = 22;
-  traceShield(16);
-  const bgGrad = ctx.createLinearGradient(0, 20, 0, H - 16);
-  bgGrad.addColorStop(0, isHot ? '#3B1206' : darkBase);
-  bgGrad.addColorStop(0.65, '#070B14');
-  bgGrad.addColorStop(1, '#03050A');
+  ctx.shadowColor = isActor ? 'rgba(217, 119, 6, 0.55)' : 'rgba(15, 23, 42, 0.48)';
+  ctx.shadowBlur = 18;
+  traceCard(16);
+  const bgGrad = ctx.createLinearGradient(0, 18, 0, H - 14);
+  bgGrad.addColorStop(0, '#FFFFFF');
+  bgGrad.addColorStop(0.70, '#F8FAFC');
+  bgGrad.addColorStop(1, isBlue ? '#E0E7FF' : '#FFE4E6');
   ctx.fillStyle = bgGrad;
   ctx.fill();
   ctx.restore();
 
-  // Metallic gradient bevel border
+  // Official NBA Tri-Color / Gold Perimeter Trim
   ctx.save();
-  traceShield(16);
-  const rimGrad = ctx.createLinearGradient(0, 16, W, H - 16);
-  rimGrad.addColorStop(0, '#FFFBEB');
-  rimGrad.addColorStop(0.28, primary);
-  rimGrad.addColorStop(0.65, '#FDE047');
-  rimGrad.addColorStop(1, primary);
+  traceCard(16);
   ctx.lineWidth = isActor || isHot ? 8 : 6;
-  ctx.strokeStyle = rimGrad;
-  ctx.stroke();
-
-  // Subtle inner metallic hairline
-  traceShield(24);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.strokeStyle = rimCol;
   ctx.stroke();
   ctx.restore();
 
-  // Circular Portrait Spotlight Window (center at W/2, y=126, r=74)
+  // Portrait Spotlight Circle (large & crystal-clear!)
   const cx = W * 0.5;
-  const cy = 122;
+  const cy = 120;
   const r = 74;
 
-  // Radial glow backdrop behind portrait
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   const pBg = ctx.createRadialGradient(cx, cy - 12, 8, cx, cy, r);
-  pBg.addColorStop(0, isHot ? '#EA580C' : (isBlue ? '#2563EB' : '#DC2626'));
-  pBg.addColorStop(1, '#060A14');
+  pBg.addColorStop(0, isBlue ? '#EFF6FF' : '#FFF1F2');
+  pBg.addColorStop(1, isBlue ? '#CBD5E1' : '#FECDD3');
   ctx.fillStyle = pBg;
   ctx.fill();
   ctx.clip();
 
   if (portraitImg && portraitImg.naturalWidth > 0 && portraitImg.naturalHeight > 0) {
-    // Top-biased cover crop so player face + jersey collar shine cleanly!
     const iw = portraitImg.naturalWidth;
     const ih = portraitImg.naturalHeight;
     const d = r * 2;
-    const scale = Math.max(d / iw, d / ih) * 1.06;
+    const scale = Math.max(d / iw, d / ih) * 1.08;
     const dw = iw * scale;
     const dh = ih * scale;
-    const dx = cx - dw * 0.5;
-    const dy = cy - dh * 0.42;
-    ctx.drawImage(portraitImg, dx, dy, dw, dh);
+    ctx.drawImage(portraitImg, cx - dw * 0.5, cy - dh * 0.42, dw, dh);
   } else {
-    // Sculpted metallic monogram crest fallback (never blank or bowling-pin!)
     const parts = String(shortName || slotLbl || '?').trim().split(/\s+/);
     const mono = parts.length >= 2
       ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
       : String(shortName || slotLbl || '?').slice(0, 2).toUpperCase();
-    ctx.fillStyle = 'rgba(255,255,255,0.14)';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 56, 52, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = teamMain;
     ctx.font = '900 54px "Barlow Condensed", "Impact", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -379,72 +348,62 @@ function buildPlayerMedallionTexture({ slotLbl, shortName, isBlue, isHot, isActo
   }
   ctx.restore();
 
-  // Crisp gold/neon portrait ring
+  // Crisp metallic ring around portrait
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.lineWidth = 4.5;
-  ctx.strokeStyle = isActor ? '#FDE047' : isHot ? '#FB923C' : '#FFFFFF';
+  ctx.strokeStyle = isActor ? '#D97706' : teamMain;
   ctx.stroke();
   ctx.restore();
 
-  // Top-Left Slot Badge Pill (PG / SG / SF / PF / C)
+  // Top-Left Slot Badge (PG/SG/SF/PF/C)
   ctx.save();
-  ctx.fillStyle = isBlue ? '#1D428A' : '#C8102E';
+  ctx.fillStyle = teamMain;
   ctx.beginPath();
-  ctx.roundRect(28, 30, 60, 32, 8);
+  ctx.roundRect(26, 28, 56, 30, 7);
   ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = '#FDE047';
-  ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 20px monospace';
+  ctx.font = '900 19px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(slotLbl || 'P', 58, 47);
+  ctx.fillText(slotLbl || 'P', 54, 44);
   ctx.restore();
 
-  // Top-Right Hot / Actor Emblem
+  // Top-Right Hot / Ball-Carrier Badge
   if (isHot || isActor) {
     ctx.save();
     ctx.fillStyle = isHot ? '#EA580C' : '#D97706';
     ctx.beginPath();
-    ctx.arc(W - 48, 46, 17, 0, Math.PI * 2);
+    ctx.arc(W - 44, 44, 16, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#FEF08A';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '900 18px sans-serif';
+    ctx.font = '900 17px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isHot ? '🔥' : '★', W - 48, 47);
+    ctx.fillText(isHot ? '🔥' : '★', W - 44, 45);
     ctx.restore();
   }
 
-  // Player Short Name Banner
+  // Dark Navy Bold Broadcast Name Bar
   const cleanNm = (shortName || '').length > 12 ? shortName.slice(0, 11) + '…' : (shortName || '');
-  ctx.save();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.fillStyle = '#0F172A';
   ctx.font = '900 28px "Barlow Condensed", "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0,0,0,0.95)';
-  ctx.shadowBlur = 8;
-  ctx.fillText(cleanNm.toUpperCase(), cx, 224);
-  ctx.restore();
+  ctx.fillText(cleanNm.toUpperCase(), cx, 222);
 
-  // Live Stamina Energy Bar right under name
+  // Clean Live Stamina Micro-Bar
   const stPct = Math.max(0.08, Math.min(1, (Number(stamina) || 100) / 100));
   const bw = 136;
   const bh = 9;
   const bx = cx - bw * 0.5;
-  const by = 248;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  const by = 246;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
   ctx.beginPath();
   ctx.roundRect(bx, by, bw, bh, 5);
   ctx.fill();
-  ctx.fillStyle = stPct > 0.65 ? '#34D399' : stPct > 0.38 ? '#FBBF24' : '#EF4444';
+  ctx.fillStyle = stPct > 0.65 ? '#059669' : stPct > 0.38 ? '#D97706' : '#DC2626';
   ctx.beginPath();
   ctx.roundRect(bx, by, bw * stPct, bh, 5);
   ctx.fill();
@@ -455,14 +414,14 @@ function buildPlayerMedallionTexture({ slotLbl, shortName, isBlue, isHot, isActo
 }
 
 /* ===================================================
-   3D TACTICAL COORDINATES (HALF-COURT -> 3D XZ)
+   3D TACTICAL FORMATIONS & MULTI-PHASE CHOREOGRAPHY
    =================================================== */
 const OFF_3D = {
-  balanced: [[3.4, 0], [5.8, -5.2], [10.4, 5.8], [7.2, 2.8], [10.2, -1.5]],
-  pnr: [[4.4, -1.2], [10.5, -5.9], [10.5, 5.9], [5.8, 4.4], [6.4, -0.4]],
-  motion: [[3.2, 0], [5.5, -5.5], [5.5, 5.5], [10.8, -6.0], [10.8, 6.0]],
-  iso: [[5.2, 0], [10.8, -6.1], [10.8, 6.1], [4.6, -5.2], [9.6, 2.8]],
-  post: [[3.8, 1.0], [6.0, -5.2], [10.4, 5.8], [7.8, -2.5], [9.6, 2.2]],
+  balanced: [[3.2, 0], [5.8, -5.2], [10.4, 5.8], [7.2, 2.8], [10.2, -1.5]],
+  pnr: [[4.0, -1.2], [10.5, -5.9], [10.5, 5.9], [5.8, 4.4], [6.4, -0.4]],
+  motion: [[3.0, 0], [5.5, -5.5], [5.5, 5.5], [10.8, -6.0], [10.8, 6.0]],
+  iso: [[4.8, 0], [10.8, -6.1], [10.8, 6.1], [4.6, -5.2], [9.6, 2.8]],
+  post: [[3.6, 1.0], [6.0, -5.2], [10.4, 5.8], [7.8, -2.5], [9.6, 2.2]],
   transition: [[6.2, 0], [8.8, -4.6], [9.2, 4.6], [3.2, -2.2], [1.2, 1.8]],
   ft: [[7.8, 0], [2.2, -2.4], [2.2, 2.4], [9.6, -2.2], [9.6, 2.2]],
   tipoff: [[-3.2, 0], [-2.0, -3.6], [-2.0, 3.6], [-1.3, -1.8], [-0.7, 0]],
@@ -479,7 +438,7 @@ function resolveShooter3D(ev, attackLeft, possIdx) {
   const jz = hashJit(possIdx * 5 + 2, 0.9);
   const z = ev?.zone || (ev?.type === 'made_3' ? 'three' : ev?.type === 'dunk' ? 'rim' : 'mid');
   if (ev?.type === 'ft') return { x: sgn * 7.8, z: 0 };
-  if (ev?.type === 'dunk' || z === 'rim') return { x: sgn * (11.2 + jx * 0.3), z: jz * 1.1 };
+  if (ev?.type === 'dunk' || z === 'rim') return { x: sgn * (11.1 + jx * 0.25), z: jz * 0.9 };
   if (z === 'three' || ev?.type === 'made_3') {
     const spots = [[4.2, 0], [5.8, -5.4], [5.8, 5.4], [11.2, -6.3], [11.2, 6.3]];
     const p = spots[Math.abs(possIdx) % spots.length];
@@ -539,7 +498,14 @@ function build3DFrame(g) {
     targets.set(p.id, { x: Math.max(-13.0, Math.min(13.0, x)), z: Math.max(-6.5, Math.min(6.5, z)), player: p, side: offSide === 'A' ? 'B' : 'A', slot });
   });
 
-  return { ev, offSide, attackLeft, hoopPos, playKey, onA, onB, targets };
+  // Identify realistic passer (assisterId or team PG if different from shooter!)
+  let passerId = ev?.assisterId || null;
+  if (!passerId && ev?.shooterId && !['ft', 'tipoff', 'timeout', 'sub'].includes(ev.type)) {
+    const pg = offList[0];
+    if (pg && pg.id !== ev.shooterId) passerId = pg.id;
+  }
+
+  return { ev, offSide, attackLeft, hoopPos, playKey, onA, onB, offList, defList, targets, passerId };
 }
 
 function calloutForEvent(ev) {
@@ -564,7 +530,7 @@ function calloutForEvent(ev) {
 }
 
 /* ===================================================
-   HTML SHELL FOR HDR 3D ARENA STAGE
+   HTML SHELL FOR BROADCAST 3D ARENA STAGE
    =================================================== */
 export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false } = {}) {
   const ev = g.events && g.events.length ? g.events[g.events.length - 1] : null;
@@ -581,7 +547,7 @@ export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false }
     tipoff: L('TIP-OFF', '跳球开局'),
   };
   const playKey = ev?.playType || 'balanced';
-  const ticker = ev ? (zh ? ev.textZh : ev.textEn) : L('HDR 3D Arena ready — tip off!', 'HDR 3D 球馆就绪，准备跳球！');
+  const ticker = ev ? (zh ? ev.textZh : ev.textEn) : L('Broadcast 3D Arena ready — tip off!', '3D 实景转播球馆就绪，准备跳球！');
   const runSide = g.runSide;
   const runPts = g.runPts || 0;
   const runShift = runSide === 'A' ? Math.min(48, runPts * 3.8) : runSide === 'B' ? -Math.min(48, runPts * 3.8) : 0;
@@ -590,14 +556,14 @@ export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false }
   return `
     <div class="arena3d-stage" id="simcast-court-mount" data-arena-mode="3d" data-cam-mode="${esc(camMode)}">
       <div class="arena3d-viewport" id="arena3d-viewport">
-        <canvas class="arena3d-canvas" id="arena3d-canvas" aria-label="${esc(L('Interactive HDR 3D NBA Basketball Arena', '交互式 HDR 3D NBA 实景球馆'))}"></canvas>
+        <canvas class="arena3d-canvas" id="arena3d-canvas" aria-label="${esc(L('Interactive Broadcast 3D NBA Arena', '交互式 3D NBA 实景转播球馆'))}"></canvas>
 
-        <!-- Additive Supernova Screen Flash Overlay on Big Plays -->
+        <!-- Clean CourtOptix Highlight Flash Overlay -->
         <div class="arena3d-vfx-burst" id="arena3d-vfx-burst" aria-hidden="true"></div>
 
         <!-- Top-Left Camera & View Controls -->
         <div class="arena3d-hud-tl">
-          <span class="arena3d-badge-3d">● HDR 3D</span>
+          <span class="arena3d-badge-3d">● LIVE 3D</span>
           <div class="arena3d-cam-pills" role="group" aria-label="3D Camera Angle">
             <button type="button" class="arena3d-cam-btn ${camMode === '2k' ? 'active' : ''}" data-cam="2k">🎥 2K</button>
             <button type="button" class="arena3d-cam-btn ${camMode === 'courtside' ? 'active' : ''}" data-cam="courtside">🎯 ${L('RIM', '篮下')}</button>
@@ -611,7 +577,7 @@ export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false }
           ${showTrophy ? `<span class="arena3d-trophy-pill">🏆 ${L('3D CHAMPIONSHIP TROPHY', '3D 总冠军奖杯')}</span>` : `<span class="arena3d-orbit-hint">${L('Drag to Orbit 3D', '拖拽旋转视角')}</span>`}
         </div>
 
-        <!-- Center-Top Floating Arcade Callout Banner -->
+        <!-- Center-Top Floating Broadcast Callout Banner -->
         <div class="arena3d-callout-wrap" id="arena3d-callout-wrap" hidden></div>
 
         <!-- Shot Meter Overlay Mount -->
@@ -639,7 +605,7 @@ export function renderArena3DShellHtml(g, { camMode = '2k', showTrophy = false }
 }
 
 /* ===================================================
-   3D WEBGL SCENE LIFECYCLE, HDR BLOOM & 60FPS LOOP
+   3D BROADCAST SCENE, MULTI-PHASE PLAY ENGINE & VFX
    =================================================== */
 export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } = {}) {
   const stage = mountEl?.querySelector?.('#simcast-court-mount[data-arena-mode="3d"]');
@@ -658,23 +624,23 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   renderer.setPixelRatio(dpr);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x040711);
-  scene.fog = new THREE.FogExp2(0x040711, 0.011);
+  scene.background = new THREE.Color(0x0b1220);
+  scene.fog = new THREE.FogExp2(0x0b1220, 0.0085);
 
   const initW = Math.max(320, viewport.clientWidth || 720);
-  const initH = Math.max(240, viewport.clientHeight || 390);
+  const initH = Math.max(240, viewport.clientHeight || 400);
   renderer.setSize(initW, initH, false);
 
-  const camera = new THREE.PerspectiveCamera(44, initW / initH, 0.2, 140);
-  camera.position.set(0, 14.0, 18.0);
-  camera.lookAt(0, 1.4, 0);
+  const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.2, 140);
+  camera.position.set(0, 13.8, 18.0);
+  camera.lookAt(0, 1.3, 0);
 
-  // Real HDR Bloom Post-Processing Pipeline!
+  // Clean Restrained HDR Bloom (highlights ONLY Shot Clocks, CourtOptix Shot Arcs & Sparks — zero glare!)
   let composer = null;
   let bloomPass = null;
   try {
@@ -682,7 +648,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     composer.setPixelRatio(dpr);
     composer.setSize(initW, initH);
     composer.addPass(new RenderPass(scene, camera));
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.44, 0.38, 0.80);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.28, 0.32, 0.86);
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   } catch {
@@ -691,38 +657,30 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
 
   const sharedTex = getSharedArenaTextures();
 
-  // --- Arena Broadcast Studio Lighting ---
-  const hemi = new THREE.HemisphereLight(0xc7d2fe, 0x0f172a, 0.85);
+  // --- Clean Authentic ESPN / TNT NBA Television Arena Lighting (ZERO Cone Meshes!) ---
+  const hemi = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.18);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.75);
-  keyLight.position.set(5, 24, 15);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.left = -18;
-  keyLight.shadow.camera.right = 18;
-  keyLight.shadow.camera.top = 12;
-  keyLight.shadow.camera.bottom = -12;
-  scene.add(keyLight);
+  const overheadMain = new THREE.DirectionalLight(0xfffcf5, 1.85);
+  overheadMain.position.set(4, 26, 14);
+  overheadMain.castShadow = true;
+  overheadMain.shadow.mapSize.set(1024, 1024);
+  overheadMain.shadow.camera.left = -18;
+  overheadMain.shadow.camera.right = 18;
+  overheadMain.shadow.camera.top = 12;
+  overheadMain.shadow.camera.bottom = -12;
+  scene.add(overheadMain);
 
-  const blueSpot = new THREE.PointLight(0x3b82f6, 26, 36, 1.4);
-  blueSpot.position.set(-12.5, 9.5, 0);
-  scene.add(blueSpot);
-
-  const redSpot = new THREE.PointLight(0xef4444, 26, 36, 1.4);
-  redSpot.position.set(12.5, 9.5, 0);
-  scene.add(redSpot);
-
-  const goldCenterLight = new THREE.PointLight(0xfbbf24, 18, 28, 1.5);
-  goldCenterLight.position.set(0, 11, 2);
-  scene.add(goldCenterLight);
+  const fillBack = new THREE.DirectionalLight(0xdbeafe, 0.65);
+  fillBack.position.set(-8, 16, -12);
+  scene.add(fillBack);
 
   // --- 1. Glossy Varnished 3D Hardwood Court Plane ---
   const courtGeo = new THREE.PlaneGeometry(COURT_LEN + 2.8, COURT_WID + 2.4);
   const courtMat = new THREE.MeshStandardMaterial({
     map: buildCourtCanvasTexture(cachedWoodImg),
-    roughness: 0.22,
-    metalness: 0.12,
+    roughness: 0.24,
+    metalness: 0.08,
   });
   const courtMesh = new THREE.Mesh(courtGeo, courtMat);
   courtMesh.rotation.x = -Math.PI / 2;
@@ -739,97 +697,122 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     });
   }
 
-  // --- 2. Panoramic Sold-Out Dark Championship Stadium Backdrop + Glowing HDR LED Ribbons ---
-  const bowlGeo = new THREE.CylinderGeometry(36, 33, 22, 48, 1, true, Math.PI * 0.55, Math.PI * 1.9);
+  // --- 2. Realistic TV Broadcast Arena Bowl + Scorer's Table + Subtle Courtside Fascia ---
+  const bowlGeo = new THREE.CylinderGeometry(36, 33, 20, 48, 1, true, Math.PI * 0.55, Math.PI * 1.9);
   const bowlMat = new THREE.MeshBasicMaterial({
     map: sharedTex.stadiumBg,
     side: THREE.BackSide,
-    color: 0xdbeafe,
+    color: 0x8ca2c2,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.84,
   });
   const stadiumBowl = new THREE.Mesh(bowlGeo, bowlMat);
-  stadiumBowl.position.set(0, 7.6, -1.5);
+  stadiumBowl.position.set(0, 7.2, -1.8);
   scene.add(stadiumBowl);
 
-  // Courtside Glowing HDR LED Fascia Ribbons (North, West, East)
-  const ledMatA = new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x3b82f6, emissiveIntensity: 1.45, roughness: 0.25 });
-  const ledMatB = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 1.45, roughness: 0.25 });
-  const ledMatGold = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xfbbf24, emissiveIntensity: 1.35, roughness: 0.2 });
+  // Authentic Courtside Scorer's Table & Team Bench Sideline Tables (North Sideline)
+  const tableMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.25 });
+  const trimBlue = new THREE.MeshStandardMaterial({ color: 0x1d428a, emissive: 0x1d428a, emissiveIntensity: 0.42, roughness: 0.35 });
+  const trimRed = new THREE.MeshStandardMaterial({ color: 0xc8102e, emissive: 0xc8102e, emissiveIntensity: 0.42, roughness: 0.35 });
+  const scorersTable = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.85, 0.7), tableMat);
+  scorersTable.position.set(0, 0.42, -9.1);
+  scene.add(scorersTable);
+  const leftAd = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.58, 0.18), trimBlue);
+  leftAd.position.set(-10.2, 0.30, -9.0);
+  scene.add(leftAd);
+  const rightAd = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.58, 0.18), trimRed);
+  rightAd.position.set(10.2, 0.30, -9.0);
+  scene.add(rightAd);
 
-  const northLedL = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.42, 0.22), ledMatA);
-  northLedL.position.set(-7.6, 0.36, -8.9);
-  scene.add(northLedL);
-  const northLedR = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.42, 0.22), ledMatB);
-  northLedR.position.set(7.6, 0.36, -8.9);
-  scene.add(northLedR);
-  const centerLedBar = new THREE.Mesh(new THREE.BoxGeometry(31.2, 0.12, 0.26), ledMatGold);
-  centerLedBar.position.set(0, 0.64, -8.9);
-  scene.add(centerLedBar);
-
-  // --- 3. 4 Dramatic Volumetric Stadium Spotlight God-Ray Cones ---
-  const spotlightCones = [];
-  const beamGeo = new THREE.ConeGeometry(4.4, 22, 24, 1, true);
-  const beamSpecs = [
-    { pos: [-11.5, 9.2, -5.5], rot: [0.34, 0, -0.26], col: 0x60a5fa },
-    { pos: [11.5, 9.2, -5.5], rot: [0.34, 0, 0.26], col: 0xf87171 },
-    { pos: [-4.5, 10.0, -6.5], rot: [0.40, 0, -0.10], col: 0xfde68a },
-    { pos: [4.5, 10.0, -6.5], rot: [0.40, 0, 0.10], col: 0xfde68a },
-  ];
-  for (const bs of beamSpecs) {
-    const bm = new THREE.MeshBasicMaterial({
-      color: bs.col,
-      transparent: true,
-      opacity: 0.055,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const cone = new THREE.Mesh(beamGeo, bm);
-    cone.position.set(...bs.pos);
-    cone.rotation.set(...bs.rot);
-    scene.add(cone);
-    spotlightCones.push(cone);
-  }
-
-  // Twinkling arena camera flashbulbs in upper crowd bowl
+  // Subtle camera flashes in upper stands
   const flashGeo = new THREE.BufferGeometry();
-  const flashCount = 110;
+  const flashCount = 72;
   const flashPos = new Float32Array(flashCount * 3);
   for (let i = 0; i < flashCount; i++) {
-    const ang = -Math.PI * 0.88 + Math.random() * Math.PI * 1.76;
-    const rad = 21 + Math.random() * 10;
+    const ang = -Math.PI * 0.82 + Math.random() * Math.PI * 1.64;
+    const rad = 22 + Math.random() * 9;
     flashPos[i * 3] = Math.sin(ang) * rad;
-    flashPos[i * 3 + 1] = 2.4 + Math.random() * 8.5;
-    flashPos[i * 3 + 2] = -Math.abs(Math.cos(ang)) * rad * 0.72 - 4.0;
+    flashPos[i * 3 + 1] = 2.6 + Math.random() * 7.5;
+    flashPos[i * 3 + 2] = -Math.abs(Math.cos(ang)) * rad * 0.72 - 4.2;
   }
   flashGeo.setAttribute('position', new THREE.BufferAttribute(flashPos, 3));
   const flashMat = new THREE.PointsMaterial({
     map: sharedTex.sparkTex,
-    color: 0xfef9c3,
-    size: 0.65,
+    color: 0xffffff,
+    size: 0.46,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.32,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   scene.add(new THREE.Points(flashGeo, flashMat));
 
-  // --- 4. Real 3D 220-Particle GPU Explosion Fountain (3PT / Dunk / Green Release / Fireworks) ---
-  const MAX_SPARKS = 220;
+  // --- 3. Real-Time CourtOptix Luminous 3D Shot-Tracker Ribbon + Floor Pass Line + Floor Highlight ---
+  const ARC_SEGS = 44;
+  const arcPointsBuf = Array.from({ length: ARC_SEGS }, () => new THREE.Vector3());
+  const arcLineGeo = new THREE.BufferGeometry();
+  const arcPosAttr = new Float32Array(ARC_SEGS * 3);
+  arcLineGeo.setAttribute('position', new THREE.BufferAttribute(arcPosAttr, 3));
+  const arcRibbonMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  let activeShotTube = null;
+
+  // Glowing CourtOptix Pass Vector Strip on the Hardwood!
+  const passLineGeo = new THREE.BufferGeometry();
+  passLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const passLineMat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0 });
+  const passLine = new THREE.Line(passLineGeo, passLineMat);
+  scene.add(passLine);
+
+  // Subtle Dribble / Impact Ripple Ring on Hardwood
+  const impactRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const impactRing = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.44, 32), impactRingMat);
+  impactRing.rotation.x = -Math.PI / 2;
+  impactRing.position.set(0, 0.04, 0);
+  scene.add(impactRing);
+
+  // Expanding Hoop / Rim Shockwave Ring on Big Plays
+  const swishRingMat = new THREE.MeshBasicMaterial({
+    map: sharedTex.fireRing,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const swishRing = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), swishRingMat);
+  swishRing.rotation.x = -Math.PI / 2;
+  swishRing.position.set(0, 0.07, 0);
+  scene.add(swishRing);
+
+  // --- 4. 200-Particle 3D GPU Spark Fountain (Swish / Dunk / Green Release / Trophy) ---
+  const MAX_SPARKS = 200;
   const sparkPos = new Float32Array(MAX_SPARKS * 3);
   const sparkCol = new Float32Array(MAX_SPARKS * 3);
   const sparkVel = Array.from({ length: MAX_SPARKS }, () => new THREE.Vector3());
   const sparkLife = new Float32Array(MAX_SPARKS);
+  for (let i = 0; i < MAX_SPARKS; i++) sparkPos[i * 3 + 1] = -999;
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
   sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
   const sparkMat = new THREE.PointsMaterial({
     map: sharedTex.sparkTex,
-    size: 0.72,
+    size: 0.56,
     vertexColors: true,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -838,89 +821,69 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
   scene.add(sparkPoints);
 
   let sparkCursor = 0;
-  const emit3DSparks = (origin, hexColors, count = 68, speed = 8.5, lift = 5.5) => {
+  const emit3DSparks = (origin, hexColors, count = 56, speed = 8.0, lift = 5.0) => {
     const tmpCol = new THREE.Color();
     for (let i = 0; i < count; i++) {
       const idx = sparkCursor % MAX_SPARKS;
       sparkCursor += 1;
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.68;
+      const phi = Math.random() * Math.PI * 0.65;
       const spd = speed * (0.4 + Math.random() * 0.85);
-      sparkPos[idx * 3] = origin.x + (Math.random() - 0.5) * 0.4;
-      sparkPos[idx * 3 + 1] = Math.max(0.2, origin.y + (Math.random() - 0.5) * 0.3);
-      sparkPos[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.4;
+      sparkPos[idx * 3] = origin.x + (Math.random() - 0.5) * 0.32;
+      sparkPos[idx * 3 + 1] = Math.max(0.2, origin.y + (Math.random() - 0.5) * 0.25);
+      sparkPos[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.32;
       sparkVel[idx].set(
         Math.cos(theta) * Math.sin(phi) * spd,
-        Math.cos(phi) * spd + lift * (0.4 + Math.random() * 0.6),
+        Math.cos(phi) * spd + lift * (0.4 + Math.random() * 0.55),
         Math.sin(theta) * Math.sin(phi) * spd
       );
-      sparkLife[idx] = 0.65 + Math.random() * 0.65;
+      sparkLife[idx] = 0.55 + Math.random() * 0.55;
       tmpCol.setHex(hexColors[i % hexColors.length]);
-      sparkCol[idx * 3] = tmpCol.r * 1.45;
-      sparkCol[idx * 3 + 1] = tmpCol.g * 1.45;
-      sparkCol[idx * 3 + 2] = tmpCol.b * 1.45;
+      sparkCol[idx * 3] = tmpCol.r * 1.3;
+      sparkCol[idx * 3 + 1] = tmpCol.g * 1.3;
+      sparkCol[idx * 3 + 2] = tmpCol.b * 1.3;
     }
     sparkGeo.attributes.position.needsUpdate = true;
     sparkGeo.attributes.color.needsUpdate = true;
   };
 
-  // --- 5. Blender 5.2 Basketball + Volumetric HDR Tapering Comet Trail ---
+  // --- 5. Blender 5.2 Basketball + Grounded Ball Shadow + Sleek Luminous Ball Trail ---
   const ballGroup = new THREE.Group();
   const fallbackBall = new THREE.Mesh(
-    new THREE.SphereGeometry(0.32, 20, 16),
-    new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4, metalness: 0.08 })
+    new THREE.SphereGeometry(0.30, 20, 16),
+    new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.42, metalness: 0.05 })
   );
   fallbackBall.castShadow = true;
   ballGroup.add(fallbackBall);
-  ballGroup.position.set(0, 1.8, 0);
+  ballGroup.position.set(0, 1.6, 0);
   scene.add(ballGroup);
 
-  // Tapering HDR Glowing Spheres Comet Trail!
-  const TRAIL_ORBS = 16;
+  // Grounded dynamic shadow right beneath the basketball (makes height instantly readable!)
+  const ballShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.95, 0.95),
+    new THREE.MeshBasicMaterial({ map: sharedTex.shadowTex, transparent: true, opacity: 0.62, depthWrite: false })
+  );
+  ballShadow.rotation.x = -Math.PI / 2;
+  ballShadow.position.set(0, 0.025, 0);
+  scene.add(ballShadow);
+
+  const TRAIL_ORBS = 14;
   const trailOrbs = [];
-  const trailOrbGeo = new THREE.SphereGeometry(0.18, 10, 8);
+  const trailOrbGeo = new THREE.SphereGeometry(0.14, 10, 8);
   const trailHistory = Array.from({ length: TRAIL_ORBS }, () => new THREE.Vector3(0, -10, 0));
   for (let i = 0; i < TRAIL_ORBS; i++) {
     const om = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      color: 0x38bdf8,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const m = new THREE.Mesh(trailOrbGeo, om);
-    const s = 1 - (i / TRAIL_ORBS) * 0.78;
-    m.scale.setScalar(s);
+    m.scale.setScalar(1 - (i / TRAIL_ORBS) * 0.78);
     scene.add(m);
     trailOrbs.push(m);
   }
-
-  // Additive Expanding 3D Shockwave Ring (Canva Fire Ring + Supernova Energy Burst!)
-  const vfxPlaneMat = new THREE.MeshBasicMaterial({
-    map: sharedTex.fireRing,
-    color: 0xfbbf24,
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const vfxPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), vfxPlaneMat);
-  vfxPlane.rotation.x = -Math.PI / 2;
-  vfxPlane.position.set(0, 0.08, 0);
-  scene.add(vfxPlane);
-
-  const rimBurstMat = new THREE.SpriteMaterial({
-    map: sharedTex.energyBurst,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const rimBurstSprite = new THREE.Sprite(rimBurstMat);
-  rimBurstSprite.position.set(0, 3.0, 0);
-  scene.add(rimBurstSprite);
 
   const hoopsGroup = new THREE.Group();
   scene.add(hoopsGroup);
@@ -932,10 +895,13 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
   const playersGroup = new THREE.Group();
   scene.add(playersGroup);
 
-  // Load ALL 4 Blender 5.2 GLB models asynchronously!
+  // Load ALL 4 Blender 5.2 GLB models (tracking separate Net meshes for real 3D Net Swish Physics!)
   let leftHoopObj = null;
   let rightHoopObj = null;
+  let leftNetObj = null;
+  let rightNetObj = null;
   let jumbotronObj = null;
+
   loadBlenderModels().then(({ ball, hoop, trophy, jumbotron }) => {
     if (inst.disposed) return;
     if (ball) {
@@ -946,84 +912,49 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
       ballGroup.add(bClone);
     }
     if (hoop) {
-      const enhanceHoop = (hObj) => {
+      const setupHoop = (hObj) => {
+        let netRef = null;
         hObj.traverse((o) => {
           if (o.isMesh) {
             o.castShadow = true;
+            if (o.name?.includes('Net')) netRef = o;
             if (o.material?.name?.includes('ShotClockLED')) {
               o.material.emissive = new THREE.Color(0xff2200);
-              o.material.emissiveIntensity = 2.4;
+              o.material.emissiveIntensity = 1.9;
             }
           }
         });
+        return netRef;
       };
       leftHoopObj = hoop.clone(true);
       leftHoopObj.position.set(-HOOP_X, 0, 0);
-      enhanceHoop(leftHoopObj);
+      leftNetObj = setupHoop(leftHoopObj);
       hoopsGroup.add(leftHoopObj);
 
       rightHoopObj = hoop.clone(true);
       rightHoopObj.position.set(HOOP_X, 0, 0);
       rightHoopObj.rotation.y = Math.PI;
-      enhanceHoop(rightHoopObj);
+      rightNetObj = setupHoop(rightHoopObj);
       hoopsGroup.add(rightHoopObj);
     }
     if (jumbotron) {
       jumbotronObj = jumbotron.clone(true);
-      jumbotronObj.scale.setScalar(1.12);
-      jumbotronObj.position.set(0, 8.2, -5.2);
-      jumbotronObj.traverse((o) => {
-        if (o.isMesh && o.material) {
-          if (o.material.name?.includes('Halo')) {
-            o.material.emissiveIntensity = 1.15;
-          } else if (o.material.name?.includes('Screen')) {
-            o.material.emissiveIntensity = 1.1;
-          }
-        }
-      });
+      jumbotronObj.scale.setScalar(1.08);
+      jumbotronObj.position.set(0, 8.6, -5.6);
       jumbotronGroup.add(jumbotronObj);
     }
     if (trophy) {
       const tClone = trophy.clone(true);
       tClone.scale.setScalar(2.15);
       tClone.position.set(0, 0.12, 0);
-      tClone.traverse((o) => {
-        if (o.isMesh && o.material) {
-          o.material.metalness = 0.82;
-          o.material.roughness = 0.18;
-          if (o.material.name && o.material.name.includes('Gold')) {
-            o.material.emissive = new THREE.Color(0x92400e);
-            o.material.emissiveIntensity = 0.72;
-          }
-        }
-      });
       trophyGroup.add(tClone);
-      const tLight1 = new THREE.PointLight(0xfde047, 56, 26, 1.2);
-      tLight1.position.set(3.4, 6.2, 3.6);
+      const tLight1 = new THREE.PointLight(0xfde047, 46, 24, 1.3);
+      tLight1.position.set(3.4, 6.0, 3.6);
       trophyGroup.add(tLight1);
-      const tLight2 = new THREE.PointLight(0xfffbeb, 42, 24, 1.2);
-      tLight2.position.set(-3.4, 5.4, -3.4);
-      trophyGroup.add(tLight2);
-      // Spinning golden fire-ring under the Championship Trophy!
-      const pedestalFire = new THREE.Mesh(
-        new THREE.PlaneGeometry(5.6, 5.6),
-        new THREE.MeshBasicMaterial({
-          map: sharedTex.fireRing,
-          color: 0xfbbf24,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      pedestalFire.rotation.x = -Math.PI / 2;
-      pedestalFire.position.y = 0.06;
-      trophyGroup.add(pedestalFire);
-      inst.trophyFire = pedestalFire;
     }
   });
 
-  // Instance state
+  // Instance state + Multi-Phase Play Choreography Engine!
   const inst = {
     disposed: false,
     renderer,
@@ -1038,27 +969,49 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     orbitPitch: 0,
     camShake: 0,
     zoomBoost: 0,
-    zoomTarget: new THREE.Vector3(0, 1.4, 0),
+    zoomTarget: new THREE.Vector3(0, 1.5, 0),
     tokens: new Map(),
-    ballAnim: {
-      start: new THREE.Vector3(0, 1.8, 0),
-      end: new THREE.Vector3(0, 1.8, 0),
-      peakY: 3.4,
-      t: 1,
-      dur: 0.65,
-      color: 0xfbbf24,
-      spin: 8,
-    },
-    vfxAnim: { t: 1, pos: new THREE.Vector3(0, 0.1, 0), rimPos: new THREE.Vector3(0, 3.0, 0), color: 0x38bdf8, big: false },
+    // Active multi-phase possession choreography
+    choreo: null,
+    // Ongoing ambient ball handler ID (dribbles realistically between plays!)
+    carrierId: null,
+    swishAnim: { t: 1, pos: new THREE.Vector3(0, 0.08, 0), color: 0x38bdf8 },
+    impactAnim: { t: 1, pos: new THREE.Vector3(0, 0.04, 0), color: 0xffffff },
+    shotArcAlpha: 0,
+    passAlpha: 0,
     hoopShakeL: 0,
     hoopShakeR: 0,
+    netSwishL: 0,
+    netSwishR: 0,
     trophyGroup,
-    trophyFire: null,
     fireworkCd: 0,
     rafId: null,
     lastTs: performance.now(),
     calloutTimer: null,
   };
+
+  function rebuildShotArcRibbon(startV, endV, peakY, colorHex) {
+    if (activeShotTube) {
+      scene.remove(activeShotTube);
+      activeShotTube.geometry.dispose();
+      activeShotTube = null;
+    }
+    const pts = [];
+    for (let i = 0; i < 28; i++) {
+      const u = i / 27;
+      const x = THREE.MathUtils.lerp(startV.x, endV.x, u);
+      const z = THREE.MathUtils.lerp(startV.z, endV.z, u);
+      const y = (1 - u) * (1 - u) * startV.y + 2 * (1 - u) * u * peakY + u * u * endV.y;
+      pts.push(new THREE.Vector3(x, Math.max(0.25, y), z));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.065, 8, false);
+    arcRibbonMat.color.setHex(colorHex);
+    arcRibbonMat.opacity = 0.72;
+    activeShotTube = new THREE.Mesh(tubeGeo, arcRibbonMat);
+    scene.add(activeShotTube);
+    inst.shotArcAlpha = 1.0;
+  }
 
   // Pointer Orbit Drag on the 3D Viewport
   let dragging = false;
@@ -1092,7 +1045,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
   const onResize = () => {
     if (inst.disposed || !viewport.isConnected) return;
     const w = Math.max(300, viewport.clientWidth || 720);
-    const h = Math.max(220, viewport.clientHeight || 390);
+    const h = Math.max(220, viewport.clientHeight || 400);
     renderer.setSize(w, h, false);
     if (composer) composer.setSize(w, h);
     if (bloomPass) bloomPass.setSize(w, h);
@@ -1109,12 +1062,10 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     ro?.disconnect();
   };
 
-  // Shared geometries for AAA Holographic Player Medallions (zero bowling pins!)
-  const puckGeo = new THREE.CylinderGeometry(0.56, 0.66, 0.14, 24);
-  const puckObsidianMat = new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.25, metalness: 0.78 });
-  const rimTorusGeo = new THREE.TorusGeometry(0.62, 0.055, 10, 32);
-  const beamCylGeo = new THREE.CylinderGeometry(0.38, 0.56, 0.92, 18, 1, true);
-  const fireFloorGeo = new THREE.PlaneGeometry(2.35, 2.35);
+  // Shared Broadcast Player Token Geometries (Grounded Shadow + Clean Ring + Real Portrait Medallion!)
+  const shadowPlaneGeo = new THREE.PlaneGeometry(1.75, 1.75);
+  const ringGeo = new THREE.RingGeometry(0.52, 0.68, 32);
+  const fireFloorGeo = new THREE.PlaneGeometry(2.1, 2.1);
 
   function repaintMedallion(tk, p, slotLbl, isBlue, isHot, isActor) {
     const tex = buildPlayerMedallionTexture({
@@ -1139,8 +1090,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
         playersGroup.remove(tk.group);
         tk.medallion.material.map?.dispose();
         tk.medallion.material.dispose();
-        tk.torusMat.dispose();
-        tk.beamMat.dispose();
+        tk.ringMat.dispose();
         tk.fireMat.dispose();
         inst.tokens.delete(id);
       }
@@ -1159,45 +1109,27 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
       if (!tk) {
         const grp = new THREE.Group();
 
-        // 1. Sleek Obsidian-Metallic Energy Base Puck locked on hardwood
-        const puck = new THREE.Mesh(puckGeo, puckObsidianMat);
-        puck.position.y = 0.07;
-        puck.receiveShadow = true;
-        grp.add(puck);
+        // 1. Realistic Soft Contact Shadow on Maple Planks (shrinks when player jumps!)
+        const shMat = new THREE.MeshBasicMaterial({ map: sharedTex.shadowTex, transparent: true, opacity: 0.65, depthWrite: false });
+        const shadowMesh = new THREE.Mesh(shadowPlaneGeo, shMat);
+        shadowMesh.rotation.x = -Math.PI / 2;
+        shadowMesh.position.y = 0.02;
+        grp.add(shadowMesh);
 
-        // 2. HDR Emissive Neon Perimeter Ring (blooms cleanly!)
-        const baseHex = isBlue ? 0x3b82f6 : 0xef4444;
-        const torusMat = new THREE.MeshStandardMaterial({
-          color: baseHex,
-          emissive: baseHex,
-          emissiveIntensity: 1.85,
-          roughness: 0.2,
-          metalness: 0.4,
-        });
-        const torus = new THREE.Mesh(rimTorusGeo, torusMat);
-        torus.rotation.x = Math.PI / 2;
-        torus.position.y = 0.12;
-        grp.add(torus);
+        // 2. Crisp CourtOptix Broadcast Floor Telemetry Ring
+        const baseHex = isBlue ? 0x1d428a : 0xc8102e;
+        const ringMat = new THREE.MeshBasicMaterial({ color: baseHex, side: THREE.DoubleSide, transparent: true, opacity: 0.88, depthWrite: false });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.035;
+        grp.add(ring);
 
-        // 3. Subtle Vertical Holographic Light Projection Beam
-        const beamMat = new THREE.MeshBasicMaterial({
-          color: baseHex,
-          transparent: true,
-          opacity: 0.16,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
-        const beam = new THREE.Mesh(beamCylGeo, beamMat);
-        beam.position.y = 0.56;
-        grp.add(beam);
-
-        // 4. Spinning Canva Additive Fire Aura Floor Ring (ignites when Hot or Ball-Handler!)
+        // 3. Hot-Hand Fire Aura (strictly on players with hotStreak >= 2!)
         const fireMat = new THREE.MeshBasicMaterial({
           map: sharedTex.fireRing,
           color: 0xf97316,
           transparent: true,
-          opacity: isHot ? 0.85 : 0,
+          opacity: isHot ? 0.78 : 0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
@@ -1207,7 +1139,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
         fireMesh.position.y = 0.04;
         grp.add(fireMesh);
 
-        // 5. Floating Upright 3D Holographic Shield Medallion with Real Portrait!
+        // 4. Clean Pearl-White Broadcast Player Shield Medallion w/ Real Portrait!
         const initTex = buildPlayerMedallionTexture({
           slotLbl,
           shortName: playerShortName(p.player || p.nameEn || p.name),
@@ -1222,8 +1154,8 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
           transparent: true,
           depthWrite: false,
         }));
-        medallion.scale.set(1.88, 2.32, 1);
-        medallion.position.set(0, 1.72, 0);
+        medallion.scale.set(1.82, 2.24, 1);
+        medallion.position.set(0, 1.48, 0);
         grp.add(medallion);
 
         grp.position.set(pt.x, 0, pt.z);
@@ -1231,28 +1163,29 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
 
         tk = {
           group: grp,
-          torus,
-          torusMat,
-          beam,
-          beamMat,
+          shadowMesh,
+          ring,
+          ringMat,
           fireMesh,
           fireMat,
           medallion,
           portraitImg: null,
           targetX: pt.x,
           targetZ: pt.z,
+          vx: 0,
+          vz: 0,
           jumpY: 0,
           jumpVel: 0,
+          airArc: null, // For true airborne rim-driving Slam Dunks!
+          stridePhase: Math.random() * Math.PI * 2,
           isHot,
           isActor,
           isBlue,
           slotLbl,
           stamBucket,
-          phase: Math.random() * Math.PI * 2,
         };
         inst.tokens.set(p.id, tk);
 
-        // Asynchronously composite the player's REAL CORS-safe headshot onto their 3D Medallion!
         loadCanvasHeadshot(p.player || p.id, { ver: p.ver, tm: p.tm, timeoutMs: 2200 }).then((img) => {
           if (!img || inst.disposed || inst.tokens.get(p.id) !== tk) return;
           tk.portraitImg = img;
@@ -1270,16 +1203,11 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
         }
       }
 
-      const ringHex = isHot ? 0xf97316 : isActor ? 0xfbbf24 : (isBlue ? 0x3b82f6 : 0xef4444);
-      tk.torusMat.color.setHex(ringHex);
-      tk.torusMat.emissive.setHex(ringHex);
-      tk.torusMat.emissiveIntensity = isActor ? 2.6 : isHot ? 2.3 : 1.5;
-      tk.beamMat.color.setHex(ringHex);
-      tk.beamMat.opacity = isActor ? 0.30 : isHot ? 0.24 : 0.13;
-      tk.torus.scale.setScalar(isActor ? 1.24 : 1.0);
-      tk.medallion.scale.set(isActor ? 2.12 : 1.88, isActor ? 2.62 : 2.32, 1);
-      tk.fireMat.opacity = isHot ? 0.88 : isActor ? 0.42 : 0;
-      tk.fireMat.color.setHex(isHot ? 0xf97316 : 0xfbbf24);
+      const ringHex = isHot ? 0xf97316 : isActor ? 0xf59e0b : (isBlue ? 0x2563eb : 0xdc2626);
+      tk.ringMat.color.setHex(ringHex);
+      tk.ring.scale.setScalar(isActor ? 1.24 : 1.0);
+      tk.medallion.scale.set(isActor ? 2.02 : 1.82, isActor ? 2.48 : 2.24, 1);
+      tk.fireMat.opacity = isHot ? 0.78 : 0;
     }
   }
 
@@ -1291,88 +1219,157 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     burstEl.classList.add('is-active', `kind-${kind}`);
   }
 
+  /**
+   * Build a fluid Multi-Phase Basketball Choreography Queue for every single possession!
+   * Stage 1 (Dribble setup) -> Stage 2 (Crisp Pass) -> Stage 3 (Drive/Dunk/Rainbow Shot/Block/Steal) -> Stage 4 (Swish Drop / Rim Ricochet Rebound)!
+   */
   inst.applyGameState = (nextG, { showTrophyNow = false } = {}) => {
     const frame = build3DFrame(nextG);
     ensurePlayerTokens(frame);
     inst.trophyGroup.visible = Boolean(showTrophyNow);
     playersGroup.visible = !showTrophyNow;
     ballGroup.visible = !showTrophyNow;
+    ballShadow.visible = !showTrophyNow;
 
     const ev = frame.ev;
     const sh = ev?.shooterId ? frame.targets.get(ev.shooterId) : null;
+    const ps = frame.passerId ? frame.targets.get(frame.passerId) : null;
     const def = ev?.defenderId ? frame.targets.get(ev.defenderId) : null;
     const reb = ev?.rebounderId ? frame.targets.get(ev.rebounderId) : null;
-
-    if (sh && inst.tokens.has(ev.shooterId)) {
-      inst.tokens.get(ev.shooterId).jumpVel = ev.type === 'dunk' ? 7.4 : 4.4;
-    }
-    if (def && ev?.type === 'block' && inst.tokens.has(ev.defenderId)) {
-      inst.tokens.get(ev.defenderId).jumpVel = 6.6;
-    }
-    if (reb && ['miss', 'oreb'].includes(ev?.type) && inst.tokens.has(ev.rebounderId)) {
-      inst.tokens.get(ev.rebounderId).jumpVel = 4.8;
-    }
-
-    const startV = sh ? new THREE.Vector3(sh.x, 2.2, sh.z) : new THREE.Vector3(0, 1.9, 0);
     const hoopV = frame.hoopPos.clone();
 
-    if (ev && ['made_3', 'made_2', 'dunk', 'and1', 'ft'].includes(ev.type)) {
-      const isBigPlay = ev.type === 'dunk' || ev.isGreen || ev.type === 'made_3' || ev.type === 'and1';
-      const trailHex = ev.isGreen ? 0x10b981 : ev.type === 'made_3' ? 0x38bdf8 : ev.type === 'dunk' ? 0xf97316 : 0xfbbf24;
-      inst.ballAnim = {
-        start: startV,
-        end: hoopV,
-        peakY: ev.type === 'made_3' ? 6.2 : ev.type === 'dunk' ? 3.9 : 4.8,
-        t: 0,
-        dur: ev.type === 'dunk' ? 0.40 : 0.60,
-        color: trailHex,
-        spin: ev.type === 'made_3' ? 15 : 10,
-      };
-      inst.vfxAnim = {
-        t: 0,
-        pos: new THREE.Vector3(hoopV.x, 0.08, hoopV.z),
-        rimPos: hoopV.clone(),
-        color: trailHex,
-        big: isBigPlay,
-      };
-      if (frame.attackLeft) inst.hoopShakeL = ev.type === 'dunk' ? 1.15 : 0.50;
-      else inst.hoopShakeR = ev.type === 'dunk' ? 1.15 : 0.50;
+    if (!ev || ['tipoff', 'quarter_end', 'game_end', 'timeout', 'sub', 'coach'].includes(ev.type)) {
+      inst.carrierId = frame.offList[0]?.id || null;
+      inst.choreo = null;
+    } else if (['made_3', 'made_2', 'dunk', 'and1', 'ft'].includes(ev.type)) {
+      const isDunk = ev.type === 'dunk';
+      const isThree = ev.type === 'made_3';
+      const color = ev.isGreen ? 0x10b981 : isThree ? 0x0ea5e9 : isDunk ? 0xf97316 : 0xf59e0b;
+      const shooterPt = sh ? new THREE.Vector3(sh.x, 2.0, sh.z) : new THREE.Vector3(0, 1.8, 0);
+      const passerPt = ps && ps.player.id !== ev.shooterId ? new THREE.Vector3(ps.x, 1.6, ps.z) : null;
 
-      // Erupt 3D GPU Spark Fountain right at the hoop!
-      const sparkPalette = ev.isGreen
-        ? [0x34d399, 0x10b981, 0xfef08a, 0xffffff]
-        : ev.type === 'dunk'
-          ? [0xf97316, 0xef4444, 0xfbbf24, 0xffffff]
-          : ev.type === 'made_3'
-            ? [0x38bdf8, 0x818cf8, 0xfde047, 0xffffff]
-            : [0xfbbf24, 0xfef08a, 0xffffff];
-      emit3DSparks(hoopV, sparkPalette, isBigPlay ? 88 : 44, isBigPlay ? 10.2 : 6.8, isBigPlay ? 6.2 : 4.0);
-
-      if (ev.type === 'dunk' || ev.isGreen || (ev.type === 'made_3' && ev.isClutch)) {
-        inst.camShake = ev.type === 'dunk' ? 0.62 : 0.38;
-        inst.zoomBoost = 1.0;
-        inst.zoomTarget.copy(hoopV);
-        triggerScreenBurst(ev.isGreen ? 'green' : ev.type === 'dunk' ? 'dunk' : 'three');
+      // For dunks: stage takeoff point 3.2m back from hoop so the dunker ACTUALLY DRIVES & FLIES to the rim!
+      let takeoffPt = shooterPt.clone();
+      if (isDunk && sh) {
+        const dirToHoop = new THREE.Vector3(hoopV.x - sh.x, 0, hoopV.z - sh.z);
+        const dist = dirToHoop.length();
+        if (dist < 2.6) {
+          takeoffPt.set(hoopV.x - Math.sign(hoopV.x) * 3.4, 0, sh.z * 0.7);
+          const tk = inst.tokens.get(ev.shooterId);
+          if (tk) { tk.group.position.x = takeoffPt.x; tk.group.position.z = takeoffPt.z; }
+        }
       }
-    } else if (ev?.type === 'block') {
-      const blkV = def ? new THREE.Vector3(def.x, 2.7, def.z) : hoopV;
-      inst.ballAnim = { start: startV, end: blkV, peakY: 3.5, t: 0, dur: 0.35, color: 0xef4444, spin: 16 };
-      inst.vfxAnim = { t: 0, pos: new THREE.Vector3(blkV.x, 0.08, blkV.z), rimPos: blkV.clone(), color: 0xef4444, big: true };
-      emit3DSparks(blkV, [0xef4444, 0xfca5a5, 0xfbbf24], 72, 9.5, 4.5);
-      inst.camShake = 0.48;
-      triggerScreenBurst('block');
-    } else if (ev && ['miss', 'oreb'].includes(ev.type)) {
-      const endV = reb ? new THREE.Vector3(reb.x, 1.9, reb.z) : hoopV;
-      inst.ballAnim = { start: startV, end: endV, peakY: 4.9, t: 0, dur: 0.66, color: 0x94a3b8, spin: 7 };
-      inst.vfxAnim = { t: 0, pos: new THREE.Vector3(hoopV.x, 0.08, hoopV.z), rimPos: hoopV.clone(), color: 0x94a3b8, big: false };
-    } else if (ev?.type === 'steal' && def) {
-      const stlV = new THREE.Vector3(def.x, 1.7, def.z);
-      inst.ballAnim = { start: startV, end: stlV, peakY: 2.3, t: 0, dur: 0.30, color: 0xfbbf24, spin: 12 };
-      inst.vfxAnim = { t: 0, pos: new THREE.Vector3(stlV.x, 0.08, stlV.z), rimPos: stlV.clone(), color: 0xfbbf24, big: false };
-      emit3DSparks(stlV, [0xfbbf24, 0xfef08a, 0x38bdf8], 42, 7.2, 3.6);
+
+      const stages = [];
+      // Stage 1: Live Dribble Lead-In (skip on Free Throws)
+      if (ev.type !== 'ft') {
+        stages.push({
+          kind: 'dribble',
+          actorId: passerPt ? frame.passerId : ev.shooterId,
+          dur: 0.24,
+        });
+      }
+      // Stage 2: Crisp Chest Pass to Shooter (when assisted or off-ball catch-and-shoot!)
+      if (passerPt && ev.type !== 'ft') {
+        stages.push({
+          kind: 'pass',
+          fromId: frame.passerId,
+          toId: ev.shooterId,
+          dur: 0.26,
+        });
+      }
+      // Stage 3: Signature Finish (Airborne Rim Dunk OR High Rainbow Jump Shot!)
+      if (isDunk) {
+        stages.push({
+          kind: 'dunk_flight',
+          actorId: ev.shooterId,
+          hoop: hoopV.clone(),
+          attackLeft: frame.attackLeft,
+          color,
+          dur: 0.44,
+          isGreen: Boolean(ev.isGreen),
+        });
+      } else {
+        stages.push({
+          kind: 'shot_make',
+          actorId: ev.shooterId,
+          hoop: hoopV.clone(),
+          attackLeft: frame.attackLeft,
+          peakY: isThree ? 6.6 : ev.type === 'ft' ? 4.9 : 5.2,
+          color,
+          dur: isThree ? 0.62 : 0.50,
+          isThree,
+          isGreen: Boolean(ev.isGreen),
+          isClutch: Boolean(ev.isClutch),
+        });
+      }
+      // Stage 4: Clean Net Swish & Post-Swish Drop Bounce to the Floor!
+      stages.push({
+        kind: 'swish_drop',
+        hoop: hoopV.clone(),
+        attackLeft: frame.attackLeft,
+        dur: 0.36,
+      });
+
+      inst.choreo = { stages, idx: 0, t: 0, started: false };
+      inst.carrierId = ev.shooterId;
+    } else if (ev.type === 'block') {
+      const blkPt = def ? new THREE.Vector3(def.x, 2.75, def.z) : hoopV.clone();
+      const deflectEnd = new THREE.Vector3(
+        blkPt.x - Math.sign(hoopV.x) * 4.5,
+        0.35,
+        blkPt.z + (blkPt.z >= 0 ? 3.2 : -3.2)
+      );
+      inst.choreo = {
+        stages: [
+          { kind: 'dribble', actorId: ev.shooterId, dur: 0.18 },
+          { kind: 'block_apex', actorId: ev.shooterId, defId: ev.defenderId, meet: blkPt, dur: 0.24 },
+          { kind: 'ricochet', start: blkPt, end: deflectEnd, peakY: 3.4, color: 0xef4444, dur: 0.46 },
+        ],
+        idx: 0,
+        t: 0,
+        started: false,
+      };
+      inst.carrierId = ev.defenderId || ev.shooterId;
+    } else if (ev.type === 'steal') {
+      inst.choreo = {
+        stages: [
+          { kind: 'dribble', actorId: ev.shooterId, dur: 0.16 },
+          { kind: 'steal_lunge', fromId: ev.shooterId, defId: ev.defenderId, dur: 0.30 },
+          { kind: 'dribble', actorId: ev.defenderId, dur: 0.34 },
+        ],
+        idx: 0,
+        t: 0,
+        started: false,
+      };
+      inst.carrierId = ev.defenderId;
+    } else if (ev.type === 'miss' || ev.type === 'oreb') {
+      const rebPt = reb ? new THREE.Vector3(reb.x, 2.1, reb.z) : new THREE.Vector3(hoopV.x - Math.sign(hoopV.x) * 2.8, 1.8, 1.4);
+      const stages = [];
+      if (ps && ps.player.id !== ev.shooterId) {
+        stages.push({ kind: 'pass', fromId: frame.passerId, toId: ev.shooterId, dur: 0.22 });
+      }
+      stages.push({
+        kind: 'shot_miss',
+        actorId: ev.shooterId,
+        hoop: hoopV.clone(),
+        attackLeft: frame.attackLeft,
+        peakY: ev.zone === 'three' ? 6.2 : 5.0,
+        dur: 0.48,
+      });
+      stages.push({
+        kind: 'rim_rebound',
+        start: hoopV.clone(),
+        end: rebPt,
+        rebId: ev.rebounderId,
+        peakY: 4.5,
+        dur: 0.42,
+      });
+      inst.choreo = { stages, idx: 0, t: 0, started: false };
+      inst.carrierId = ev.rebounderId || ev.shooterId;
     }
 
-    // Update HTML Callout Banner & Footer Ribbon
+    // Update HTML Broadcast Callout & Ticker Ribbon
     const callout = calloutForEvent(ev);
     const cw = stage.querySelector('#arena3d-callout-wrap');
     if (cw) {
@@ -1433,12 +1430,21 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     );
   };
 
-  // Seed initial positions
   inst.applyGameState(g, { showTrophyNow: showTrophy });
 
   const desiredCamPos = new THREE.Vector3();
   const desiredLook = new THREE.Vector3();
-  const curLook = new THREE.Vector3(0, 1.4, 0);
+  const curLook = new THREE.Vector3(0, 1.3, 0);
+
+  const pushBallTrail = (bx, by, bz, colorHex, alphaScale = 0.72) => {
+    for (let i = TRAIL_ORBS - 1; i > 0; i--) trailHistory[i].copy(trailHistory[i - 1]);
+    trailHistory[0].set(bx, by, bz);
+    for (let i = 0; i < TRAIL_ORBS; i++) {
+      trailOrbs[i].position.copy(trailHistory[i]);
+      trailOrbs[i].material.color.setHex(colorHex);
+      trailOrbs[i].material.opacity = (1 - i / TRAIL_ORBS) * alphaScale;
+    }
+  };
 
   const tick = (now) => {
     if (inst.disposed) return;
@@ -1447,87 +1453,311 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     inst.lastTs = now;
     const tSec = now * 0.001;
 
-    // 1. Glide all 10 3D Holographic Medallions + vertical jump & idle hover!
-    const damp = 1 - Math.exp(-8.5 * dt);
+    // 1. Update All 10 Player Medallions: Athletic Sprinting, Stride Bobbing, Velocity Lean & Airborne Contact Shadows!
+    const damp = 1 - Math.exp(-7.8 * dt);
     for (const tk of inst.tokens.values()) {
-      tk.group.position.x += (tk.targetX - tk.group.position.x) * damp;
-      tk.group.position.z += (tk.targetZ - tk.group.position.z) * damp;
-      if (tk.jumpY > 0 || tk.jumpVel > 0) {
-        tk.jumpY += tk.jumpVel * dt;
-        tk.jumpVel -= 19.0 * dt;
-        if (tk.jumpY <= 0) { tk.jumpY = 0; tk.jumpVel = 0; }
-      }
-      // Puck stays planted on court; medallion & light beam rise cleanly on jump + hover gently!
-      const idleBob = Math.sin(tSec * 3.1 + tk.phase) * 0.08;
-      tk.medallion.position.y = 1.72 + idleBob + tk.jumpY;
-      tk.beam.position.y = 0.56 + tk.jumpY * 0.45;
-      if (tk.fireMat.opacity > 0.01) {
-        tk.fireMesh.rotation.z += dt * (tk.isHot ? 2.4 : 1.1);
-      }
-    }
+      const prevX = tk.group.position.x;
+      const prevZ = tk.group.position.z;
 
-    // 2. Animate 3D Blender Basketball + Tapering HDR Comet Orbs!
-    const ba = inst.ballAnim;
-    if (ba.t < 1) {
-      ba.t = Math.min(1, ba.t + dt / Math.max(0.15, ba.dur));
-      const u = ba.t;
-      const bx = THREE.MathUtils.lerp(ba.start.x, ba.end.x, u);
-      const bz = THREE.MathUtils.lerp(ba.start.z, ba.end.z, u);
-      const by = (1 - u) * (1 - u) * ba.start.y + 2 * (1 - u) * u * ba.peakY + u * u * ba.end.y;
-      ballGroup.position.set(bx, Math.max(0.35, by), bz);
-      ballGroup.rotation.x += dt * ba.spin;
-      ballGroup.rotation.z += dt * (ba.spin * 0.65);
-
-      for (let i = TRAIL_ORBS - 1; i > 0; i--) {
-        trailHistory[i].copy(trailHistory[i - 1]);
-      }
-      trailHistory[0].set(bx, Math.max(0.35, by), bz);
-      for (let i = 0; i < TRAIL_ORBS; i++) {
-        trailOrbs[i].position.copy(trailHistory[i]);
-        trailOrbs[i].material.color.setHex(ba.color);
-        trailOrbs[i].material.opacity = Math.max(0, (1 - i / TRAIL_ORBS) * (1 - u * 0.45) * 0.85);
-      }
-    } else {
-      ballGroup.rotation.y += dt * 1.6;
-      for (let i = 0; i < TRAIL_ORBS; i++) {
-        trailOrbs[i].material.opacity = Math.max(0, trailOrbs[i].material.opacity - dt * 3.2);
-      }
-    }
-
-    // 3. Expanding Fire Floor Ring + Rim Supernova Burst + Hoop Spring Recoil
-    if (inst.vfxAnim.t < 1) {
-      inst.vfxAnim.t = Math.min(1, inst.vfxAnim.t + dt * 1.65);
-      const vt = inst.vfxAnim.t;
-      vfxPlane.position.copy(inst.vfxAnim.pos);
-      vfxPlane.scale.setScalar(0.6 + vt * (inst.vfxAnim.big ? 2.6 : 1.7));
-      vfxPlane.rotation.z = vt * 2.4;
-      vfxPlaneMat.color.setHex(inst.vfxAnim.color);
-      vfxPlaneMat.opacity = Math.max(0, (1 - vt) * 0.95);
-
-      if (inst.vfxAnim.big) {
-        rimBurstSprite.position.copy(inst.vfxAnim.rimPos);
-        const s = 1.4 + vt * 5.2;
-        rimBurstSprite.scale.set(s, s, 1);
-        rimBurstMat.color.setHex(inst.vfxAnim.color);
-        rimBurstMat.opacity = Math.max(0, (1 - vt) * 0.92);
+      if (tk.airArc) {
+        // True Airborne Rim-Driving Slam Dunk Trajectory!
+        tk.airArc.t = Math.min(1, tk.airArc.t + dt / tk.airArc.dur);
+        const u = tk.airArc.t;
+        tk.group.position.x = THREE.MathUtils.lerp(tk.airArc.sx, tk.airArc.ex, u);
+        tk.group.position.z = THREE.MathUtils.lerp(tk.airArc.sz, tk.airArc.ez, u);
+        tk.jumpY = Math.sin(u * Math.PI) * 1.95;
+        if (u >= 1) {
+          tk.airArc = null;
+          tk.jumpY = 0;
+        }
       } else {
-        rimBurstMat.opacity = 0;
+        tk.group.position.x += (tk.targetX - tk.group.position.x) * damp;
+        tk.group.position.z += (tk.targetZ - tk.group.position.z) * damp;
+        if (tk.jumpY > 0 || tk.jumpVel > 0) {
+          tk.jumpY += tk.jumpVel * dt;
+          tk.jumpVel -= 19.5 * dt;
+          if (tk.jumpY <= 0) { tk.jumpY = 0; tk.jumpVel = 0; }
+        }
       }
-    } else {
-      vfxPlaneMat.opacity = 0;
-      rimBurstMat.opacity = 0;
+
+      const vx = (tk.group.position.x - prevX) / dt;
+      const vz = (tk.group.position.z - prevZ) / dt;
+      const speed = Math.hypot(vx, vz);
+
+      // Rhythmic running stride bob when sprinting across the floor!
+      if (speed > 0.35 && tk.jumpY < 0.05) {
+        tk.stridePhase += dt * (9.5 + Math.min(10, speed * 1.1));
+      } else {
+        tk.stridePhase += dt * 2.2;
+      }
+      const strideBob = speed > 0.35 ? Math.abs(Math.sin(tk.stridePhase)) * Math.min(0.18, speed * 0.032) : Math.sin(tk.stridePhase) * 0.03;
+
+      // Medallion rises naturally with jump & stride + subtly leans in sprint direction!
+      tk.medallion.position.y = 1.48 + strideBob + tk.jumpY;
+      tk.medallion.material.rotation = THREE.MathUtils.clamp(-vx * 0.018, -0.16, 0.16);
+
+      // Realistic grounded shadow shrinks & softens as player gets airborne!
+      const shadowScale = Math.max(0.45, 1.0 - tk.jumpY * 0.22);
+      tk.shadowMesh.scale.setScalar(shadowScale);
+      tk.shadowMesh.material.opacity = Math.max(0.20, 0.65 - tk.jumpY * 0.18);
+
+      if (tk.fireMat.opacity > 0.01) {
+        tk.fireMesh.rotation.z += dt * 2.2;
+      }
     }
 
+    // 2. Execute Multi-Phase Continuous Basketball Choreography!
+    let trailActive = false;
+    if (inst.choreo && inst.choreo.idx < inst.choreo.stages.length) {
+      const ch = inst.choreo;
+      const st = ch.stages[ch.idx];
+      if (!ch.started) {
+        ch.started = true;
+        // Stage-entry one-shot triggers (jump, takeoff, ribbon draw, pass line!)
+        if (st.kind === 'pass') {
+          const fromTk = inst.tokens.get(st.fromId);
+          const toTk = inst.tokens.get(st.toId);
+          st.startV = fromTk ? new THREE.Vector3(fromTk.group.position.x, 1.45, fromTk.group.position.z) : ballGroup.position.clone();
+          st.endV = toTk ? new THREE.Vector3(toTk.targetX, 1.45, toTk.targetZ) : ballGroup.position.clone();
+          const pa = passLineGeo.attributes.position;
+          pa.setXYZ(0, st.startV.x, 0.06, st.startV.z);
+          pa.setXYZ(1, st.endV.x, 0.06, st.endV.z);
+          pa.needsUpdate = true;
+          inst.passAlpha = 0.85;
+        } else if (st.kind === 'dunk_flight') {
+          const tk = inst.tokens.get(st.actorId);
+          if (tk) {
+            const rimEdgeX = st.hoop.x - Math.sign(st.hoop.x) * 0.55;
+            tk.airArc = { sx: tk.group.position.x, sz: tk.group.position.z, ex: rimEdgeX, ez: 0, t: 0, dur: st.dur };
+            st.startV = new THREE.Vector3(tk.group.position.x, 1.7, tk.group.position.z);
+          } else {
+            st.startV = ballGroup.position.clone();
+          }
+          inst.zoomBoost = 0.95;
+        } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
+          const tk = inst.tokens.get(st.actorId);
+          if (tk) {
+            tk.jumpVel = st.isThree ? 5.2 : 4.5;
+            st.startV = new THREE.Vector3(tk.group.position.x, 2.25, tk.group.position.z);
+          } else {
+            st.startV = ballGroup.position.clone();
+          }
+          if (st.kind === 'shot_make') {
+            rebuildShotArcRibbon(st.startV, st.hoop, st.peakY, st.color);
+          }
+        } else if (st.kind === 'block_apex') {
+          const sTk = inst.tokens.get(st.actorId);
+          const dTk = inst.tokens.get(st.defId);
+          if (sTk) sTk.jumpVel = 4.6;
+          if (dTk) dTk.jumpVel = 6.8;
+          st.startV = sTk ? new THREE.Vector3(sTk.group.position.x, 1.7, sTk.group.position.z) : ballGroup.position.clone();
+        } else if (st.kind === 'steal_lunge') {
+          const fTk = inst.tokens.get(st.fromId);
+          const dTk = inst.tokens.get(st.defId);
+          st.startV = fTk ? new THREE.Vector3(fTk.group.position.x, 1.3, fTk.group.position.z) : ballGroup.position.clone();
+          st.endV = dTk ? new THREE.Vector3(dTk.targetX, 1.3, dTk.targetZ) : ballGroup.position.clone();
+          if (dTk) dTk.jumpVel = 3.2;
+        } else if (st.kind === 'rim_rebound') {
+          const rTk = inst.tokens.get(st.rebId);
+          if (rTk) rTk.jumpVel = 5.4;
+          if (st.attackLeft) inst.hoopShakeL = 0.4;
+          else inst.hoopShakeR = 0.4;
+        }
+      }
+
+      ch.t = Math.min(1, ch.t + dt / Math.max(0.10, st.dur));
+      const u = ch.t;
+
+      if (st.kind === 'dribble') {
+        const tk = inst.tokens.get(st.actorId);
+        const px = tk ? tk.group.position.x : 0;
+        const pz = tk ? tk.group.position.z : 0;
+        // Authentic rhythmic hardwood dribble bounce!
+        const bounce = Math.abs(Math.sin(tSec * 14.5));
+        const by = 0.28 + bounce * 1.12;
+        ballGroup.position.set(px + (tk?.isBlue ? 0.48 : -0.48), by, pz + 0.25);
+        ballGroup.rotation.x += dt * 7;
+        if (bounce < 0.14 && inst.impactAnim.t > 0.65) {
+          inst.impactAnim = { t: 0, pos: new THREE.Vector3(ballGroup.position.x, 0.04, ballGroup.position.z), color: 0xffffff };
+        }
+      } else if (st.kind === 'pass') {
+        const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
+        const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
+        const by = THREE.MathUtils.lerp(st.startV.y, st.endV.y, u) + Math.sin(u * Math.PI) * 0.72;
+        ballGroup.position.set(bx, by, bz);
+        ballGroup.rotation.x += dt * 11;
+        pushBallTrail(bx, by, bz, 0xfbbf24, 0.45);
+        trailActive = true;
+      } else if (st.kind === 'dunk_flight') {
+        const tk = inst.tokens.get(st.actorId);
+        const bx = tk ? tk.group.position.x + Math.sign(st.hoop.x) * 0.35 : THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
+        const bz = tk ? tk.group.position.z : THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
+        const by = Math.min(3.7, 1.7 + Math.sin(u * Math.PI) * 2.1);
+        ballGroup.position.set(bx, by, bz);
+        ballGroup.rotation.z += dt * 9;
+        pushBallTrail(bx, by, bz, st.color, 0.75);
+        trailActive = true;
+        if (u >= 1) {
+          if (st.attackLeft) { inst.hoopShakeL = 1.25; inst.netSwishL = 1.0; }
+          else { inst.hoopShakeR = 1.25; inst.netSwishR = 1.0; }
+          inst.camShake = 0.56;
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
+          emit3DSparks(st.hoop, [0xf97316, 0xfbbf24, 0xffffff], 76, 9.8, 5.2);
+          triggerScreenBurst(st.isGreen ? 'green' : 'dunk');
+        }
+      } else if (st.kind === 'shot_make' || st.kind === 'shot_miss') {
+        const bx = THREE.MathUtils.lerp(st.startV.x, st.hoop.x, u);
+        const bz = THREE.MathUtils.lerp(st.startV.z, st.hoop.z, u);
+        const by = (1 - u) * (1 - u) * st.startV.y + 2 * (1 - u) * u * st.peakY + u * u * st.hoop.y;
+        ballGroup.position.set(bx, Math.max(0.32, by), bz);
+        // Authentic backspin rotation!
+        ballGroup.rotation.z -= dt * (st.attackLeft ? -14 : 14);
+        ballGroup.rotation.x += dt * 4;
+        pushBallTrail(bx, by, bz, st.color || 0x94a3b8, st.kind === 'shot_make' ? 0.78 : 0.35);
+        trailActive = true;
+        if (u >= 1 && st.kind === 'shot_make') {
+          if (st.attackLeft) { inst.hoopShakeL = 0.45; inst.netSwishL = 1.0; }
+          else { inst.hoopShakeR = 0.45; inst.netSwishR = 1.0; }
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.hoop.x, 0.08, 0), color: st.color };
+          emit3DSparks(
+            st.hoop,
+            st.isGreen ? [0x10b981, 0x34d399, 0xfef08a] : st.isThree ? [0x0ea5e9, 0x38bdf8, 0xffffff] : [0xf59e0b, 0xfde047, 0xffffff],
+            st.isGreen || st.isThree ? 72 : 42,
+            st.isThree ? 9.2 : 6.4,
+            4.8
+          );
+          if (st.isGreen || st.isClutch) {
+            inst.camShake = 0.34;
+            inst.zoomBoost = 0.85;
+            triggerScreenBurst(st.isGreen ? 'green' : 'three');
+          }
+        }
+      } else if (st.kind === 'swish_drop') {
+        // Ball drops cleanly through the braided net and bounces once on the maple hardwood!
+        const dropY = u < 0.55
+          ? THREE.MathUtils.lerp(st.hoop.y, 0.30, (u / 0.55) * (u / 0.55))
+          : 0.30 + Math.sin(((u - 0.55) / 0.45) * Math.PI) * 0.95;
+        ballGroup.position.set(st.hoop.x - Math.sign(st.hoop.x) * (u * 0.55), dropY, 0);
+        ballGroup.rotation.x += dt * 5;
+      } else if (st.kind === 'block_apex') {
+        const bx = THREE.MathUtils.lerp(st.startV.x, st.meet.x, u);
+        const bz = THREE.MathUtils.lerp(st.startV.z, st.meet.z, u);
+        const by = THREE.MathUtils.lerp(st.startV.y, st.meet.y, u);
+        ballGroup.position.set(bx, by, bz);
+        if (u >= 1) {
+          inst.camShake = 0.45;
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.meet.x, 0.08, st.meet.z), color: 0xef4444 };
+          emit3DSparks(st.meet, [0xef4444, 0xfca5a5, 0xffffff], 60, 9.2, 4.2);
+          triggerScreenBurst('block');
+        }
+      } else if (st.kind === 'ricochet' || st.kind === 'rim_rebound') {
+        const bx = THREE.MathUtils.lerp(st.start.x, st.end.x, u);
+        const bz = THREE.MathUtils.lerp(st.start.z, st.end.z, u);
+        const by = (1 - u) * (1 - u) * st.start.y + 2 * (1 - u) * u * st.peakY + u * u * st.end.y;
+        ballGroup.position.set(bx, Math.max(0.30, by), bz);
+        ballGroup.rotation.x += dt * 13;
+        ballGroup.rotation.z += dt * 10;
+        if (st.kind === 'ricochet') {
+          pushBallTrail(bx, by, bz, st.color, 0.65);
+          trailActive = true;
+        }
+      } else if (st.kind === 'steal_lunge') {
+        const bx = THREE.MathUtils.lerp(st.startV.x, st.endV.x, u);
+        const bz = THREE.MathUtils.lerp(st.startV.z, st.endV.z, u);
+        ballGroup.position.set(bx, 1.35 + Math.sin(u * Math.PI) * 0.4, bz);
+        if (u >= 1) {
+          inst.swishAnim = { t: 0, pos: new THREE.Vector3(st.endV.x, 0.08, st.endV.z), color: 0xf59e0b };
+          emit3DSparks(st.endV, [0xf59e0b, 0xfef08a, 0x38bdf8], 42, 7.0, 3.2);
+        }
+      }
+
+      if (ch.t >= 1) {
+        ch.idx += 1;
+        ch.t = 0;
+        ch.started = false;
+      }
+    } else if (!inst.trophyGroup.visible) {
+      // Ambient live court life between clicks: current ball-carrier calmly dribbles on the floor!
+      const tk = inst.carrierId ? inst.tokens.get(inst.carrierId) : null;
+      if (tk) {
+        const bounce = Math.abs(Math.sin(tSec * 9.0));
+        ballGroup.position.set(tk.group.position.x + (tk.isBlue ? 0.45 : -0.45), 0.28 + bounce * 0.95, tk.group.position.z + 0.22);
+        ballGroup.rotation.x += dt * 4.5;
+      }
+    }
+
+    // Grounded shadow follows basketball dynamically!
+    ballShadow.position.set(ballGroup.position.x, 0.025, ballGroup.position.z);
+    const bShadowScale = Math.max(0.32, 1.0 - (ballGroup.position.y - 0.3) * 0.14);
+    ballShadow.scale.setScalar(bShadowScale);
+    ballShadow.material.opacity = Math.max(0.14, 0.62 - (ballGroup.position.y - 0.3) * 0.09);
+
+    if (!trailActive) {
+      for (let i = 0; i < TRAIL_ORBS; i++) {
+        trailOrbs[i].material.opacity = Math.max(0, trailOrbs[i].material.opacity - dt * 3.4);
+      }
+    }
+
+    // 3. Fade CourtOptix 3D Shot-Tracker Ribbon, Pass Vector & Floor Impact Rings
+    if (inst.shotArcAlpha > 0) {
+      inst.shotArcAlpha = Math.max(0, inst.shotArcAlpha - dt * 0.65);
+      arcRibbonMat.opacity = inst.shotArcAlpha * 0.68;
+      if (inst.shotArcAlpha <= 0 && activeShotTube) {
+        scene.remove(activeShotTube);
+        activeShotTube.geometry.dispose();
+        activeShotTube = null;
+      }
+    }
+    if (inst.passAlpha > 0) {
+      inst.passAlpha = Math.max(0, inst.passAlpha - dt * 1.8);
+      passLineMat.opacity = inst.passAlpha;
+    }
+
+    if (inst.impactAnim.t < 1) {
+      inst.impactAnim.t = Math.min(1, inst.impactAnim.t + dt * 3.4);
+      impactRing.position.copy(inst.impactAnim.pos);
+      impactRing.scale.setScalar(0.5 + inst.impactAnim.t * 1.8);
+      impactRingMat.opacity = (1 - inst.impactAnim.t) * 0.42;
+    } else {
+      impactRingMat.opacity = 0;
+    }
+
+    if (inst.swishAnim.t < 1) {
+      inst.swishAnim.t = Math.min(1, inst.swishAnim.t + dt * 1.75);
+      swishRing.position.copy(inst.swishAnim.pos);
+      swishRing.scale.setScalar(0.55 + inst.swishAnim.t * 2.2);
+      swishRing.rotation.z = inst.swishAnim.t * 2.2;
+      swishRingMat.color.setHex(inst.swishAnim.color);
+      swishRingMat.opacity = Math.max(0, (1 - inst.swishAnim.t) * 0.85);
+    } else {
+      swishRingMat.opacity = 0;
+    }
+
+    // 4. Authentic 3D Hoop Spring Recoil & Braided Net Swish Whip Physics!
     if (inst.hoopShakeL > 0 && leftHoopObj) {
-      inst.hoopShakeL = Math.max(0, inst.hoopShakeL - dt * 2.5);
-      leftHoopObj.rotation.z = Math.sin(now * 0.055) * 0.05 * inst.hoopShakeL;
+      inst.hoopShakeL = Math.max(0, inst.hoopShakeL - dt * 2.4);
+      leftHoopObj.rotation.z = Math.sin(now * 0.055) * 0.048 * inst.hoopShakeL;
     }
     if (inst.hoopShakeR > 0 && rightHoopObj) {
-      inst.hoopShakeR = Math.max(0, inst.hoopShakeR - dt * 2.5);
-      rightHoopObj.rotation.z = Math.sin(now * 0.055) * 0.05 * inst.hoopShakeR;
+      inst.hoopShakeR = Math.max(0, inst.hoopShakeR - dt * 2.4);
+      rightHoopObj.rotation.z = Math.sin(now * 0.055) * 0.048 * inst.hoopShakeR;
+    }
+    if (inst.netSwishL > 0 && leftNetObj) {
+      inst.netSwishL = Math.max(0, inst.netSwishL - dt * 2.2);
+      const w = Math.sin(now * 0.048) * 0.24 * inst.netSwishL;
+      leftNetObj.scale.set(1 + w, 1 - w * 0.65, 1 + w);
+    } else if (leftNetObj) {
+      leftNetObj.scale.set(1, 1, 1);
+    }
+    if (inst.netSwishR > 0 && rightNetObj) {
+      inst.netSwishR = Math.max(0, inst.netSwishR - dt * 2.2);
+      const w = Math.sin(now * 0.048) * 0.24 * inst.netSwishR;
+      rightNetObj.scale.set(1 + w, 1 - w * 0.65, 1 + w);
+    } else if (rightNetObj) {
+      rightNetObj.scale.set(1, 1, 1);
     }
 
-    // 4. Advance 3D GPU Spark Fountain Physics!
+    // 5. Advance 3D GPU Spark Fountain Physics
     let sparksDirty = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (sparkLife[i] <= 0) {
@@ -1538,7 +1768,7 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
       if (sparkLife[i] <= 0) {
         sparkPos[i * 3 + 1] = -999;
       } else {
-        sparkVel[i].y -= 14.5 * dt;
+        sparkVel[i].y -= 15.0 * dt;
         sparkPos[i * 3] += sparkVel[i].x * dt;
         sparkPos[i * 3 + 1] = Math.max(0.05, sparkPos[i * 3 + 1] + sparkVel[i].y * dt);
         sparkPos[i * 3 + 2] += sparkVel[i].z * dt;
@@ -1547,59 +1777,52 @@ export function mountArena3D(mountEl, g, { camMode = '2k', showTrophy = false } 
     }
     if (sparksDirty) sparkGeo.attributes.position.needsUpdate = true;
 
-    // 5. Gently sway volumetric stadium spotlights & rotate Overhead Jumbotron / Championship Trophy
-    spotlightCones.forEach((cone, i) => {
-      cone.rotation.z += Math.sin(tSec * 0.7 + i * 1.4) * dt * 0.04;
-    });
-    if (jumbotronObj) {
-      jumbotronObj.rotation.y = Math.sin(tSec * 0.25) * 0.12;
-    }
+    if (jumbotronObj) jumbotronObj.rotation.y = Math.sin(tSec * 0.22) * 0.10;
     if (inst.trophyGroup.visible) {
-      inst.trophyGroup.rotation.y += dt * 0.9;
-      if (inst.trophyFire) inst.trophyFire.rotation.z -= dt * 1.4;
+      inst.trophyGroup.rotation.y += dt * 0.85;
       inst.fireworkCd -= dt;
       if (inst.fireworkCd <= 0) {
         inst.fireworkCd = 0.85;
         emit3DSparks(
-          new THREE.Vector3((Math.random() - 0.5) * 4.5, 3.8 + Math.random() * 2.4, (Math.random() - 0.5) * 4.5),
-          [0xfde047, 0xf59e0b, 0x38bdf8, 0xef4444, 0xffffff],
-          54,
-          7.6,
-          4.8
+          new THREE.Vector3((Math.random() - 0.5) * 4.5, 3.8 + Math.random() * 2.2, (Math.random() - 0.5) * 4.5),
+          [0xfde047, 0xf59e0b, 0x3b82f6, 0xef4444, 0xffffff],
+          48,
+          7.2,
+          4.5
         );
       }
     }
-    flashMat.opacity = 0.28 + 0.18 * Math.sin(tSec * 4.2) + (inst.camShake > 0.05 ? 0.35 : 0);
+    flashMat.opacity = 0.22 + 0.14 * Math.sin(tSec * 3.8) + (inst.camShake > 0.05 ? 0.28 : 0);
 
-    // 6. Dynamic 3D Camera Choreography
-    const ballFocusX = THREE.MathUtils.clamp(ballGroup.position.x * 0.34, -5.2, 5.2);
+    // 6. Smooth Dynamic TV Broadcast Camera Director
+    const ballFocusX = THREE.MathUtils.clamp(ballGroup.position.x * 0.36, -5.6, 5.6);
     if (inst.trophyGroup.visible) {
-      desiredCamPos.set(Math.sin(tSec * 0.55) * 8.2, 4.8, Math.cos(tSec * 0.55) * 8.2);
-      desiredLook.set(0, 2.2, 0);
+      desiredCamPos.set(Math.sin(tSec * 0.52) * 8.0, 4.6, Math.cos(tSec * 0.52) * 8.0);
+      desiredLook.set(0, 2.0, 0);
     } else if (inst.camMode === 'courtside') {
       const sideSign = ballGroup.position.x >= 0 ? 1 : -1;
-      desiredCamPos.set(sideSign * 17.6, 5.0 + inst.orbitPitch * 5, 6.0 + inst.orbitYaw * 7);
-      desiredLook.set(sideSign * 7.8, 2.4, 0);
+      desiredCamPos.set(sideSign * 17.5, 4.8 + inst.orbitPitch * 5, 5.8 + inst.orbitYaw * 7);
+      desiredLook.set(sideSign * 7.8, 2.2, 0);
     } else if (inst.camMode === 'tactical') {
       desiredCamPos.set(ballFocusX * 0.25 + inst.orbitYaw * 6, 24.0, 5.4 + inst.orbitPitch * 6);
       desiredLook.set(ballFocusX * 0.2, 0.5, 0);
     } else {
-      const rad = 18.2 - inst.zoomBoost * 4.0;
+      const rad = 18.0 - inst.zoomBoost * 3.8;
       desiredCamPos.set(
-        ballFocusX + Math.sin(inst.orbitYaw) * rad * 0.62,
-        12.4 - inst.zoomBoost * 2.5 + inst.orbitPitch * 7,
+        ballFocusX + Math.sin(inst.orbitYaw) * rad * 0.60,
+        12.2 - inst.zoomBoost * 2.4 + inst.orbitPitch * 7,
         Math.cos(inst.orbitYaw) * rad
       );
-      desiredLook.set(ballFocusX * 0.88, 1.5 + inst.zoomBoost * 0.85, 0);
+      desiredLook.set(ballFocusX * 0.90, 1.45 + inst.zoomBoost * 0.85, 0);
     }
     inst.zoomBoost = Math.max(0, inst.zoomBoost - dt * 1.15);
 
-    const camDamp = 1 - Math.exp(-4.8 * dt);
+    const camDamp = 1 - Math.exp(-4.4 * dt);
     camera.position.lerp(desiredCamPos, camDamp);
     curLook.lerp(desiredLook, camDamp);
 
     if (inst.camShake > 0.005) {
-      inst.camShake = Math.max(0, inst.camShake - dt * 1.9);
+      inst.camShake = Math.max(0, inst.camShake - dt * 2.0);
       camera.position.x += (Math.random() - 0.5) * inst.camShake;
       camera.position.y += (Math.random() - 0.5) * inst.camShake * 0.7;
     }

@@ -328,7 +328,7 @@ def build_arena_jumbotron() -> None:
     gold_trim = make_pbr_mat("Jumbotron_Gold", (0.98, 0.76, 0.20, 1.0), metallic=0.92, roughness=0.18, emission=(0.98, 0.72, 0.15), emission_strength=0.65)
     screen_blue = make_pbr_mat("Jumbotron_ScreenBlue", (0.08, 0.28, 0.78, 1.0), metallic=0.10, roughness=0.20, emission=(0.14, 0.48, 1.0), emission_strength=2.2)
     screen_red = make_pbr_mat("Jumbotron_ScreenRed", (0.85, 0.10, 0.22, 1.0), metallic=0.10, roughness=0.20, emission=(1.0, 0.14, 0.26), emission_strength=2.0)
-    ring_led = make_pbr_mat("Jumbotron_RingLED", (0.96, 0.98, 1.0, 1.0), metallic=0.0, roughness=0.1, emission=(0.85, 0.92, 1.0), emission_strength=2.6)
+    ring_led = make_pbr_mat("Jumbotron_RingLED", (0.85, 0.88, 0.94, 1.0), metallic=0.6, roughness=0.25, emission=(0.45, 0.65, 1.0), emission_strength=0.65)
 
     def add_box(name, loc, scale, mat):
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
@@ -374,35 +374,35 @@ def build_arena_jumbotron() -> None:
 
 
 def build_mystery_pack_3d() -> None:
-    """Sculpt a real 3D metallic pillow-pouch NBA Booster Pack split into `PackTopCap` and `PackBody`!"""
+    """Sculpt a sleek Pearl-White & NBA Royal-Blue/Crimson 3D pillow-pouch Booster Pack split into `PackTopCap` and `PackBody`!"""
     clear_scene()
-    foil_navy = make_pbr_mat("Pack_FoilNavy", (0.06, 0.14, 0.34, 1.0), metallic=0.88, roughness=0.22)
-    foil_crimson = make_pbr_mat("Pack_FoilCrimson", (0.68, 0.06, 0.14, 1.0), metallic=0.85, roughness=0.24)
-    gold_crimp = make_pbr_mat("Pack_GoldCrimp", (0.98, 0.78, 0.22, 1.0), metallic=0.96, roughness=0.16, emission=(0.95, 0.70, 0.14), emission_strength=0.28)
-    gold_crest = make_pbr_mat("Pack_GoldCrest", (1.0, 0.82, 0.28, 1.0), metallic=0.96, roughness=0.14, emission=(1.0, 0.75, 0.18), emission_strength=0.42)
-    energy_core = make_pbr_mat("Pack_EnergyCore", (0.98, 0.88, 0.45, 1.0), metallic=0.1, roughness=0.1, emission=(1.0, 0.84, 0.32), emission_strength=3.5)
+    # Predominantly clean satin pearl-white metallic foil + authentic NBA Blue (#1D428A) & NBA Red (#C8102E) accents!
+    foil_white = make_pbr_mat("Pack_FoilWhite", (0.94, 0.95, 0.97, 1.0), metallic=0.28, roughness=0.20)
+    foil_nba_blue = make_pbr_mat("Pack_FoilBlue", (0.04, 0.16, 0.48, 1.0), metallic=0.58, roughness=0.22)
+    foil_nba_red = make_pbr_mat("Pack_FoilRed", (0.76, 0.04, 0.14, 1.0), metallic=0.58, roughness=0.22)
+    silver_chrome = make_pbr_mat("Pack_SilverCrimp", (0.86, 0.89, 0.94, 1.0), metallic=0.92, roughness=0.16)
+    gold_accent = make_pbr_mat("Pack_GoldAccent", (0.96, 0.78, 0.28, 1.0), metallic=0.94, roughness=0.16)
+    energy_core = make_pbr_mat("Pack_EnergyCore", (0.95, 0.97, 1.0, 1.0), metallic=0.05, roughness=0.1, emission=(0.75, 0.88, 1.0), emission_strength=2.2)
 
-    # 1. `PackBody`: Sculpted pillowed metallic pouch (width 1.8, height 2.35, depth puffed to 0.36 at center!)
+    # 1. `PackBody`: Sculpted pillowed pearl-white metallic pouch (width 1.84, height 2.34)
     body_mesh = bpy.data.meshes.new("PackBody_Mesh")
     bm = bmesh.new()
-    nx, nz = 18, 22
-    w_half, h_bot, h_top = 0.90, -1.35, 0.92
-    # Build front & back puffed pillow faces
+    nx, nz = 22, 26
+    w_half, h_bot, h_top = 0.92, -1.34, 0.92
     front_grid = []
     back_grid = []
     for iz in range(nz + 1):
         vz = iz / nz
         z = h_bot + vz * (h_top - h_bot)
-        # Smooth pinch to flat seal at bottom & slight pinch near tear line at top
-        z_puff = math.sin(vz * math.pi) ** 0.72
+        z_puff = math.sin(vz * math.pi) ** 0.70
         row_f = []
         row_b = []
         for ix in range(nx + 1):
             vx = ix / nx
             x = -w_half + vx * (2.0 * w_half)
-            x_puff = math.sin(vx * math.pi) ** 0.65
-            wrinkle = 0.014 * math.sin(vx * 11.0 + vz * 7.0)
-            y = 0.025 + 0.19 * z_puff * x_puff + wrinkle
+            x_puff = math.sin(vx * math.pi) ** 0.62
+            wrinkle = 0.011 * math.sin(vx * 10.0 + vz * 6.0)
+            y = 0.026 + 0.20 * z_puff * x_puff + wrinkle
             row_f.append(bm.verts.new((x, -y, z)))
             row_b.append(bm.verts.new((x, y, z)))
         front_grid.append(row_f)
@@ -412,77 +412,117 @@ def build_mystery_pack_3d() -> None:
         for ix in range(nx):
             f1 = bm.faces.new((front_grid[iz][ix], front_grid[iz][ix + 1], front_grid[iz + 1][ix + 1], front_grid[iz + 1][ix]))
             f2 = bm.faces.new((back_grid[iz][ix + 1], back_grid[iz][ix], back_grid[iz + 1][ix], back_grid[iz + 1][ix + 1]))
-            # Diagonal NBA navy-to-crimson luxury metallic split!
-            diag = (ix / nx) + (iz / nz) * 0.55
-            mat_i = 0 if diag < 0.78 else 1
+            # Clean predominantly PEARL-WHITE front with sleek NBA Blue upper-left & NBA Red lower-right corner stripes!
+            vx = (ix + 0.5) / nx
+            vz = (iz + 0.5) / nz
+            if (vx < 0.14 and vz > 0.42) or (vz > 0.88 and vx < 0.50):
+                mat_i = 1  # NBA Royal Blue accent band
+            elif (vx > 0.86 and vz < 0.58) or (vz < 0.12 and vx >= 0.50):
+                mat_i = 2  # NBA Crimson Red accent band
+            else:
+                mat_i = 0  # Clean Satin Pearl-White Foil Body!
             f1.material_index = mat_i
             f2.material_index = mat_i
-    # Stitch left/right/bottom/top edges
+
     for iz in range(nz):
-        bm.faces.new((back_grid[iz][0], front_grid[iz][0], front_grid[iz + 1][0], back_grid[iz + 1][0])).material_index = 0
-        bm.faces.new((front_grid[iz][nx], back_grid[iz][nx], back_grid[iz + 1][nx], front_grid[iz + 1][nx])).material_index = 1
+        bm.faces.new((back_grid[iz][0], front_grid[iz][0], front_grid[iz + 1][0], back_grid[iz + 1][0])).material_index = 1
+        bm.faces.new((front_grid[iz][nx], back_grid[iz][nx], back_grid[iz + 1][nx], front_grid[iz + 1][nx])).material_index = 2
     for ix in range(nx):
-        bm.faces.new((back_grid[0][ix], back_grid[0][ix + 1], front_grid[0][ix + 1], front_grid[0][ix])).material_index = 2
-        bm.faces.new((front_grid[nz][ix], front_grid[nz][ix + 1], back_grid[nz][ix + 1], back_grid[nz][ix])).material_index = 4
+        bm.faces.new((back_grid[0][ix], back_grid[0][ix + 1], front_grid[0][ix + 1], front_grid[0][ix])).material_index = 3
+        bm.faces.new((front_grid[nz][ix], front_grid[nz][ix + 1], back_grid[nz][ix + 1], back_grid[nz][ix])).material_index = 5
 
     bm.to_mesh(body_mesh)
     bm.free()
     body_obj = bpy.data.objects.new("PackBody", body_mesh)
     bpy.context.collection.objects.link(body_obj)
-    for m in (foil_navy, foil_crimson, gold_crimp, gold_crest, energy_core):
+    for m in (foil_white, foil_nba_blue, foil_nba_red, silver_chrome, gold_accent, energy_core):
         body_obj.data.materials.append(m)
     for poly in body_obj.data.polygons:
         poly.use_smooth = True
 
-    # Bottom Gold Crimp Seal Bar + Embossed 3D Golden Basketball Crest Medallion parented to PackBody
+    # Bottom Brushed Platinum Crimp Seal Bar parented to PackBody
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, h_bot - 0.11))
     bot_crimp = bpy.context.active_object
     bot_crimp.name = "PackBotCrimp"
-    bot_crimp.scale = (1.84, 0.055, 0.22)
+    bot_crimp.scale = (1.88, 0.055, 0.22)
     bpy.ops.object.transform_apply(scale=True)
-    bot_crimp.data.materials.append(gold_crimp)
+    bot_crimp.data.materials.append(silver_chrome)
     bot_crimp.parent = body_obj
 
-    bpy.ops.mesh.primitive_torus_add(major_radius=0.46, minor_radius=0.055, major_segments=32, minor_segments=10, location=(0, -0.22, -0.18), rotation=(math.pi / 2, 0, 0))
+    # Clean Modern NBA Tri-Color Vertical Shield Emblem + Sculpted Silver/Gold Basketball Relief on Front
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-0.18, -0.225, -0.14))
+    shield_l = bpy.context.active_object
+    shield_l.name = "PackShieldBlue"
+    shield_l.scale = (0.34, 0.04, 0.78)
+    bpy.ops.object.transform_apply(scale=True)
+    shield_l.data.materials.append(foil_nba_blue)
+    shield_l.parent = body_obj
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.18, -0.225, -0.14))
+    shield_r = bpy.context.active_object
+    shield_r.name = "PackShieldRed"
+    shield_r.scale = (0.34, 0.04, 0.78)
+    bpy.ops.object.transform_apply(scale=True)
+    shield_r.data.materials.append(foil_nba_red)
+    shield_r.parent = body_obj
+
+    # Sculpted Chrome Ring + Embossed Metallic Pearl/Gold Basketball Medallion centered over the NBA Shield
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.38, minor_radius=0.042, major_segments=36, minor_segments=12, location=(0, -0.245, -0.14), rotation=(math.pi / 2, 0, 0))
     crest_ring = bpy.context.active_object
     crest_ring.name = "PackCrestRing"
-    crest_ring.data.materials.append(gold_crest)
+    crest_ring.data.materials.append(silver_chrome)
     crest_ring.parent = body_obj
 
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14, radius=0.36, location=(0, -0.20, -0.18))
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=16, radius=0.30, location=(0, -0.235, -0.14))
     crest_ball = bpy.context.active_object
     crest_ball.name = "PackCrestBall"
-    crest_ball.scale = (1.0, 0.36, 1.0)
+    crest_ball.scale = (1.0, 0.34, 1.0)
     bpy.ops.object.transform_apply(scale=True)
-    crest_ball.data.materials.append(gold_crest)
+    crest_ball.data.materials.append(foil_white)
     crest_ball.parent = body_obj
 
-    # 8 sunburst rays radiating around the embossed crest!
-    for i in range(8):
-        ang = (i / 8) * math.tau
-        rx = math.cos(ang) * 0.56
-        rz = -0.18 + math.sin(ang) * 0.56
-        bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=0.075, radius2=0.0, depth=0.28, location=(rx, -0.21, rz), rotation=(0, -ang + math.pi / 2, 0))
-        ray = bpy.context.active_object
-        ray.name = f"CrestRay_{i}"
-        ray.data.materials.append(gold_crest)
-        ray.parent = body_obj
+    # Sleek Horizontal Metallic Accent Bars framing the white front face
+    for tag, zpos, mat in (("BarTopBlue", 0.56, foil_nba_blue), ("BarBotRed", -0.84, foil_nba_red)):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, -0.165, zpos))
+        bar = bpy.context.active_object
+        bar.name = tag
+        bar.scale = (1.42, 0.032, 0.055)
+        bpy.ops.object.transform_apply(scale=True)
+        bar.data.materials.append(mat)
+        bar.parent = body_obj
 
-    # 2. `PackTopCap`: Separate tearable top serrated gold foil seal + upper collar!
+    # 2. `PackTopCap`: Separate tearable Brushed Platinum Top Foil Strip with NBA Blue/Red tear notch accent!
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, h_top + 0.16))
     top_cap = bpy.context.active_object
     top_cap.name = "PackTopCap"
-    top_cap.scale = (1.84, 0.065, 0.30)
+    top_cap.scale = (1.88, 0.065, 0.30)
     bpy.ops.object.transform_apply(scale=True)
-    top_cap.data.materials.append(gold_crimp)
+    top_cap.data.materials.append(silver_chrome)
 
-    # 14 sculptural 3D serrated zigzag teeth along top edge of PackTopCap!
+    # Crisp NBA Blue & Red perforation trim bar right at the bottom edge of PackTopCap!
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-0.47, -0.038, h_top + 0.04))
+    t_blue = bpy.context.active_object
+    t_blue.name = "TearTrimBlue"
+    t_blue.scale = (0.94, 0.015, 0.045)
+    bpy.ops.object.transform_apply(scale=True)
+    t_blue.data.materials.append(foil_nba_blue)
+    t_blue.parent = top_cap
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.47, -0.038, h_top + 0.04))
+    t_red = bpy.context.active_object
+    t_red.name = "TearTrimRed"
+    t_red.scale = (0.94, 0.015, 0.045)
+    bpy.ops.object.transform_apply(scale=True)
+    t_red.data.materials.append(foil_nba_red)
+    t_red.parent = top_cap
+
+    # 14 sculptural 3D serrated platinum zigzag teeth along top edge of PackTopCap!
     for i in range(14):
-        tx = -0.845 + (i + 0.5) * (1.69 / 14)
+        tx = -0.865 + (i + 0.5) * (1.73 / 14)
         bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=0.065, radius2=0.0, depth=0.11, location=(tx, 0, h_top + 0.34))
         tooth = bpy.context.active_object
         tooth.name = f"TopTooth_{i}"
-        tooth.data.materials.append(gold_crimp)
+        tooth.data.materials.append(silver_chrome)
         tooth.parent = top_cap
 
     export_glb(OUT_DIR / "mystery_pack_3d.glb")

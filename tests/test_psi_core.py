@@ -959,6 +959,29 @@ class TestV30PlatformUnification(unittest.TestCase):
             self.assertNotIn("onclick=", src.lower(), f"CSP violation in {fname}")
             self.assertNotIn("onerror=", src.lower(), f"CSP violation in {fname}")
 
+    def test_v80_white_nba_editorial_tunnel_and_fullscreen_3d_pack(self):
+        # 1. Real NBA Arena Player Tunnel & all 4 White-Pearl NBA collector card frames exist on disk
+        game_dir = ROOT / "app" / "assets" / "game"
+        for gname in (
+            "nba_tunnel_bg.webp", "frame_white_goat.webp", "frame_white_opal.webp",
+            "frame_white_gold.webp", "frame_white_sapphire.webp",
+        ):
+            fp = game_dir / gname
+            self.assertTrue(fp.exists() and fp.stat().st_size > 8000, f"Missing/tiny v8.0 artwork: {fp}")
+
+        # 2. Zero cone spotlight meshes in arena3d.js + multi-phase choreography engine present
+        a3d_src = (ROOT / "app" / "arena3d.js").read_text(encoding="utf-8")
+        self.assertNotIn("ConeGeometry", a3d_src, "Spotlight cone meshes should be removed from arena3d.js")
+        self.assertIn("dunk_flight", a3d_src)
+        self.assertIn("rebuildShotArcRibbon", a3d_src)
+        self.assertIn("netSwishL", a3d_src)
+
+        # 3. Full-Screen Naked-Eye 3D Pack Fly-Out API & clean light theme (no is-arena-dark activation in app.js)
+        pv_src = (ROOT / "app" / "packVault3d.js").read_text(encoding="utf-8")
+        self.assertIn("export function launchFullscreenPack3D", pv_src)
+        app_src = (ROOT / "app" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("classList.toggle('is-arena-dark'", app_src)
+
 
 if __name__ == "__main__":
     unittest.main()

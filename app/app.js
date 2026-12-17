@@ -3595,7 +3595,7 @@ async function navigateTo(pillar, tab = null, opts = {}) {
 
   const sectionId = resolveSectionFor(nextPillar, nextTab);
   STATE.activeView = sectionId;
-  document.body.classList.toggle('is-arena-dark', nextPillar === 'arena');
+  document.body.classList.remove('is-arena-dark');
 
   document.querySelectorAll('.nav-tab, .mb-tab').forEach((el) => {
     const isAct = el.dataset.pillar === nextPillar;
