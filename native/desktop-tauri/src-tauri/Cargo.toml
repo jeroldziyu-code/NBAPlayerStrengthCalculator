@@ -1,6 +1,6 @@
 [package]
 name = "nba-draft-arena"
-version = "10.0.0"
+version = "10.1.0"
 description = "NBA Draft Arena — Standalone 3D Multi-Pack Draft & Live 5v5 Basketball Game"
 authors = ["Zhang Ziyu"]
 edition = "2021"

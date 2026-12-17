@@ -203,8 +203,8 @@ jobs:
       - name: Publish GitHub Release with direct downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.0' }}
-          name: "NBA Draft Arena v10.0 — Android APK & Windows EXE"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.1' }}
+          name: "NBA Draft Arena (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'game-v10.1' }}) — Android APK & Windows EXE"
           make_latest: true
           files: dist-release/*
           body: |
@@ -218,4 +218,4 @@ jobs:
             | **Android Phone / Tablet** | `NBA-Draft-Arena-Android.apk` | Signed APK — tap to install directly (enable *"Install unknown apps"* if prompted). |
             | **Windows PC (Zero-Install)** | `NBA-Draft-Arena-Windows-Portable.exe` | Double-click and play immediately — no installer or admin rights needed! |
             | **Windows PC (Installer)** | `NBA-Draft-Arena-Windows-Setup.exe` / `.msi` | Adds Start Menu & Desktop shortcut automatically (Windows 10/11 WebView2). |
-            | **Web / iPhone / WeChat** | [nba-psi-calculator.netlify.app/game.html](https://nba-psi-calculator.netlify.app/game.html) | Play instantly in browser or *"Add to Home Screen"* as a standalone PWA. |
+            | **Web / iPhone / WeChat** | [nba-psi-calculator.pages.dev/game.html](https://nba-psi-calculator.pages.dev/game.html) | Play instantly in browser or *"Add to Home Screen"* as a standalone PWA. |

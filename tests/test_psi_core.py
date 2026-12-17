@@ -1055,7 +1055,7 @@ class TestV30PlatformUnification(unittest.TestCase):
         self.assertTrue((ROOT / "dist_game" / "index.html").exists())
         nat_env = (ROOT / "dist_game" / "native_env.js").read_text(encoding="utf-8")
         self.assertIn("window.__NBA_NATIVE_APP__ = true;", nat_env)
-        self.assertIn("https://nba-psi-calculator.netlify.app", nat_env)
+        self.assertIn("https://nba-psi-calculator.pages.dev", nat_env)
 
         # 5. Automated GitHub Actions APK + Windows EXE Release workflow verified (quota-safe manual/tag trigger)
         wf_txt = (ROOT / ".github" / "workflows" / "release-game-apps.yml").read_text(encoding="utf-8")

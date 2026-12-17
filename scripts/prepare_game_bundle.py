@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = REPO_ROOT / "app"
 DIST_DIR = REPO_ROOT / "dist_game"
 
-PUBLIC_ORIGIN = "https://nba-psi-calculator.netlify.app"
+PUBLIC_ORIGIN = "https://nba-psi-calculator.pages.dev"
 
 # Root entry files exclusive to the full analytics site (not needed in standalone game app)
 EXCLUDE_ROOT_FILES = {
